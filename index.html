@@ -63,6 +63,11 @@
         <div class="stat-value" id="overallOpen">R$ 0,00</div>
         <div class="stat-breakdown" id="openByCompany"></div>
       </article>
+      <article class="stat-card tone-receipt" id="overallReceiptsCard">
+        <div class="stat-label">Recebimentos Previstos</div>
+        <div class="stat-value" id="overallReceipts">R$ 0,00</div>
+        <div class="stat-breakdown" id="receiptsByCompany"></div>
+      </article>
       <article class="stat-card tone-paid" id="overallPaidCard">
         <div class="stat-label">Total Pago</div>
         <div class="stat-value" id="overallPaid">R$ 0,00</div>
@@ -256,6 +261,44 @@
       </dialog>
     </section>
 
+    <!-- Previsão de Recebimentos (entradas) -->
+    <section class="panel" id="receiptsPanel">
+      <div class="panel-heading">
+        <div>
+          <h2 class="panel-title">📥 Previsão de Recebimentos</h2>
+          <p class="panel-description">Lance as entradas previstas (recebimentos de clientes, depósitos, transferências). Elas entram na projeção de saldo por data.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <colgroup>
+            <col class="payment-col-date">
+            <col class="payment-col-amount">
+            <col class="payment-col-description">
+            <col class="payment-col-actions">
+          </colgroup>
+          <thead>
+            <tr>
+              <th>Recebimento</th>
+              <th>Valor (R$)</th>
+              <th>Descrição / Origem</th>
+              <th style="text-align: center;">Ações</th>
+            </tr>
+          </thead>
+          <tbody id="receiptRows"></tbody>
+        </table>
+        <div class="table-empty hidden" id="emptyReceipts">Nenhum recebimento previsto para esta empresa. Adicione um lançamento de entrada.</div>
+      </div>
+      <div class="table-bottom-bar">
+        <div class="quick-batch-actions">
+          <button class="button small primary" id="addReceiptButton" type="button" title="Adicionar Recebimento">＋ Adicionar</button>
+          <button class="button small" id="openReceiptPrintDialogButton" type="button" title="Colar print para importar recebimentos">📷 Importar Print</button>
+          <button class="button small danger" id="clearReceiptsButton" type="button" title="Remover todos os recebimentos da empresa atual">🗑️ Limpar</button>
+        </div>
+        <div class="company-totals" id="companyReceiptsTotals"></div>
+      </div>
+    </section>
+
     <!-- Histórico de Levantamentos Salvos -->
     <section class="panel" id="historySection">
       <div class="panel-heading">
@@ -343,7 +386,7 @@
   <!-- Notificação Toast -->
   <div class="notice hidden" id="notice" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=20261124-fix" defer></script>
+  <script src="app.js?v=20261204-receipts" defer></script>
   <dialog class="pdf-dialog" id="pdfDialog" aria-labelledby="pdfDialogTitle">
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">

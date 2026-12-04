@@ -355,9 +355,15 @@
     /* Cards de Estatísticas / Resumo */
     .overview {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: 8px;
       margin-bottom: 20px;
+    }
+    @media (max-width: 1100px) {
+      .overview { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     .stat-card, .panel {
       border: 1px solid var(--line);
@@ -367,8 +373,8 @@
     }
     .stat-card {
       min-width: 0;
-      min-height: 112px;
-      padding: 14px 12px 12px;
+      min-height: 84px;
+      padding: 8px 10px 8px;
       display: flex;
       flex-direction: column;
       justify-content: flex-start;
@@ -386,20 +392,22 @@
     .stat-card.tone-paid { background: #eafaf0; border-color: #bfe3c9; border-left-color: #16a34a; }
     .stat-card.tone-paid .stat-label, .stat-card.tone-paid .stat-value, .stat-card.tone-paid .stat-breakdown-row strong { color: #166534; }
     .stat-card.tone-final { background: #eef7f2; border-color: #bddfcd; border-left-color: #15803d; }
+    .stat-card.tone-receipt { background: #eaf2ff; border-color: #bfd4ff; border-left-color: #2563eb; }
+    .stat-card.tone-receipt .stat-label, .stat-card.tone-receipt .stat-value, .stat-card.tone-receipt .stat-breakdown-row strong { color: #1e40af; }
     .stat-card.tone-final .stat-label, .stat-card.tone-final .stat-value, .stat-card.tone-final .stat-breakdown-row strong { color: #166534; }
     .stat-card.tone-final.is-negative { background: #fef2f2; border-color: #f3c2c2; border-left-color: #dc2626; }
     .stat-card.tone-final.is-negative .stat-label, .stat-card.tone-final.is-negative .stat-value, .stat-card.tone-final.is-negative .stat-breakdown-row strong { color: #991b1b; }
     .stat-card.tone-final.is-positive .stat-label, .stat-card.tone-final.is-positive .stat-value, .stat-card.tone-final.is-positive .stat-breakdown-row strong { color: #166534; }
     .stat-label {
       color: var(--muted);
-      font-size: 11px;
+      font-size: 9.5px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: .04em;
     }
     .stat-value {
-      margin-top: 4px;
-      font-size: clamp(14px, 1.4vw, 18px);
+      margin-top: 2px;
+      font-size: clamp(12px, 1.1vw, 14px);
       font-weight: 800;
       letter-spacing: -.03em;
       font-variant-numeric: tabular-nums;
@@ -409,9 +417,9 @@
     }
     .stat-breakdown {
       display: grid;
-      gap: 2px;
-      margin-top: 8px;
-      font-size: 10.5px;
+      gap: 1px;
+      margin-top: 5px;
+      font-size: 9.5px;
       line-height: 1.2;
       font-variant-numeric: tabular-nums;
     }
@@ -1000,6 +1008,8 @@
     .totals-item.tone-balance .totals-label, .totals-item.tone-balance .totals-value { color: var(--blue-badge-text); }
     .totals-item.tone-general { background: color-mix(in srgb, var(--ink-secondary) 8%, var(--paper-elevated)); border-color: color-mix(in srgb, var(--ink-secondary) 22%, var(--line)); }
     .totals-item.tone-general .totals-label, .totals-item.tone-general .totals-value { color: var(--ink-secondary); }
+    .totals-item.tone-receipt { background: color-mix(in srgb, #2563eb 10%, var(--paper-elevated)); border-color: color-mix(in srgb, #2563eb 28%, var(--line)); }
+    .totals-item.tone-receipt .totals-label, .totals-item.tone-receipt .totals-value { color: #1e40af; }
     .totals-item.tone-paid { background: color-mix(in srgb, var(--green) 10%, var(--paper-elevated)); border-color: color-mix(in srgb, var(--green) 28%, var(--line)); }
     .totals-item.tone-paid .totals-label, .totals-item.tone-paid .totals-value { color: var(--green-badge-text); }
     .totals-item.tone-open { background: color-mix(in srgb, var(--amber) 10%, var(--paper-elevated)); border-color: color-mix(in srgb, var(--amber) 28%, var(--line)); }
