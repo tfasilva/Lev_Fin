@@ -312,6 +312,55 @@
       </div>
     </section>
 
+    <!-- Seção de Prints / Melhorias Visuais -->
+    <section class="panel" id="printsSection">
+      <div class="panel-heading">
+        <div>
+          <h2 class="panel-title">🖼️ Prints e Melhorias Visuais</h2>
+          <p class="panel-description">Galeria de imagens de referência da pasta <code>prints/</code>. As classes <code>.img-overlay-dark</code>, <code>.img-overlay-light</code> e <code>.img-overlay-soft</code> garantem que o texto fique legível sobre qualquer imagem, resolvendo conflitos de cor.</p>
+        </div>
+      </div>
+
+      <!-- Hero com imagem de fundo -->
+      <div class="print-hero">
+        <img src="prints/hero-home.png" alt="LevFin — Home">
+        <div class="print-hero-content">
+          <h2>LevFin — Controle Financeiro</h2>
+          <p>Levantamentos diários, saldos bancários e previsão de recebimentos.</p>
+        </div>
+      </div>
+
+      <div class="print-gallery" id="printGallery">
+        <!-- Exemplos de uso — substitua pelos seus arquivos reais em prints/ -->
+        <figure>
+          <img src="prints/dashboard-home.png" alt="Dashboard inicial">
+          <figcaption>Dashboard inicial</figcaption>
+        </figure>
+        <figure class="img-overlay-dark">
+          <img src="prints/relatorio-mensal.png" alt="Relatório mensal">
+          <figcaption>Relatório mensal — texto claro</figcaption>
+        </figure>
+        <figure class="img-overlay-light">
+          <img src="prints/sidebar-menu.png" alt="Menu lateral">
+          <figcaption>Menu lateral — texto escuro</figcaption>
+        </figure>
+        <div class="print-placeholder">📷 Sua imagem aqui</div>
+      </div>
+
+      <p class="import-description" style="margin-top: 10px;">
+        Dica: adicione seus arquivos em <code>prints/</code> e atualize os caminhos <code>src</code> acima.
+        <br>
+        Classes disponíveis:
+        <strong>.img-overlay-dark</strong> (fundo escuro, texto branco),
+        <strong>.img-overlay-light</strong> (fundo claro, texto escuro),
+        <strong>.img-overlay-soft</strong> (gradiente suave),
+        <strong>.print-card</strong> (card com imagem de fundo),
+        <strong>.print-hero</strong> (destaque de seção),
+        <strong>.print-round</strong> (imagem redonda),
+        <strong>.print-placeholder</strong> (espaço vazio).
+      </p>
+    </section>
+
     <!-- Configurações das Empresas e Backup / Restauração -->
     <details class="custom-section" id="settingsDetails">
       <summary id="settingsSummary">
