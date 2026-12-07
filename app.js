@@ -2421,8 +2421,9 @@
             runningBalance -= dayOpenTotal;
             const balanceStatusBadge = isSufficient ? "🟢 Saldo Suficiente" : "🔴 Saldo Insuficiente";
 
-            lines.push(`➡️ *PARA ${dateBR(date)}:* ${balanceStatusBadge}${allPaid ? " ✅" : ""}`);
+            lines.push(`➡️ *PARA ${dateBR(date)}:*${allPaid ? " ✅" : ""}`);
             lines.push(`💵 *Total a pagar:* *${formatCurrencyBR(dayPayable)}*`);
+            lines.push(balanceStatusBadge);
             statusLines.forEach(({ s, val }) => {
               if (val > 0) lines.push(`${s.label}: *${formatCurrencyBR(val)}*`);
             });
