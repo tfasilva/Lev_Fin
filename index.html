@@ -453,7 +453,7 @@
     </div>
   </dialog>
   <section class="pdf-print-area hidden" id="pdfPrintArea"></section>
-  <dialog class="pdf-dialog" id="addPaymentDateDialog" aria-labelledby="addPaymentDateTitle">
+  <dialog class="pdf-dialog new-payment-dialog" id="addPaymentDateDialog" aria-labelledby="addPaymentDateTitle">
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">
         <div>
@@ -462,7 +462,7 @@
         </div>
         <button class="button small" id="closeAddPaymentDateButton" type="button">Fechar</button>
       </div>
-      <div class="field-grid" style="margin: 12px 0;">
+      <div class="field-grid new-payment-grid">
         <div class="field">
           <label for="newPaymentDueDateInput">Vencimento</label>
           <input id="newPaymentDueDateInput" type="date">
@@ -471,7 +471,7 @@
           <label for="newPaymentAmountInput">Valor (R$)</label>
           <input id="newPaymentAmountInput" type="text" inputmode="decimal" placeholder="R$ 0,00">
         </div>
-        <div class="field" style="grid-column: 1 / -1;">
+        <div class="field new-payment-full">
           <label for="newPaymentDescriptionInput">Descrição / Fornecedor</label>
           <input id="newPaymentDescriptionInput" type="text" maxlength="600" placeholder="Fornecedor, nota fiscal, histórico...">
         </div>
@@ -480,11 +480,11 @@
           <select id="newPaymentStatusInput"></select>
         </div>
         <div class="field" id="newPaymentRemittanceGroup">
-          <label for="newPaymentRemittanceTypeInput">Método no Banco / Remessa</label>
+          <label for="newPaymentRemittanceTypeInput">Método / Remessa</label>
           <select id="newPaymentRemittanceTypeInput"></select>
         </div>
         <div class="field hidden" id="newPaymentManualTypeGroup">
-          <label for="newPaymentManualTypeInput">Tipo (Boleto / PIX)</label>
+          <label for="newPaymentManualTypeInput">Tipo</label>
           <select id="newPaymentManualTypeInput">
             <option value="">Fila Lanç.</option>
             <option value="Boleto">Boleto</option>

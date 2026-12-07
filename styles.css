@@ -2158,7 +2158,7 @@
 /* ===== Mini-títulos de coluna (lançamentos) ===== */
 .payment-column-titles-row th.col-title {
   font-size: 9px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.3px;
   text-transform: uppercase;
   color: var(--muted);
@@ -2166,6 +2166,29 @@
   padding: 2px 8px 4px;
   text-align: center;
   border: none;
+}
+
+/* Alinhamento vertical das linhas de lançamentos */
+#paymentRows tr[data-payment] > td {
+  vertical-align: middle;
+}
+#paymentRows tr[data-payment] > td > * {
+  vertical-align: middle;
+}
+#paymentRows input[type="date"],
+#paymentRows input[type="text"],
+#paymentRows select {
+  display: block;
+  height: 36px;
+  box-sizing: border-box;
+}
+#paymentRows tr[data-payment] > td {
+  height: 46px;
+}
+#paymentRows .row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* Fila Lanç. — destaque vermelho suave com fundo transparente */
@@ -2178,4 +2201,90 @@ select.manual-type-select.is-empty {
 select.manual-type-select.is-empty option {
   color: var(--ink, #0f2a24);
   background: var(--paper, #fff);
+}
+
+/* ===== Janela Nova Parcela — padrão do site ===== */
+.new-payment-dialog {
+  width: min(560px, calc(100vw - 24px));
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 24px 60px rgba(10, 31, 25, .28);
+  padding: 0;
+}
+.new-payment-dialog .pdf-dialog-content {
+  padding: 22px 22px 18px;
+}
+.new-payment-dialog .print-dialog-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line-subtle);
+  margin-bottom: 16px;
+}
+.new-payment-dialog h3 {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.new-payment-dialog .print-dialog-heading p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.new-payment-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+  margin: 0 0 16px;
+}
+.new-payment-grid .field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.new-payment-grid .field.new-payment-full,
+.new-payment-grid .field[style*="grid-column"] {
+  grid-column: 1 / -1;
+}
+.new-payment-grid label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .2px;
+  text-transform: uppercase;
+  color: var(--ink-secondary);
+}
+.new-payment-grid input,
+.new-payment-grid select {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--paper-elevated);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-sizing: border-box;
+}
+.new-payment-grid input:focus,
+.new-payment-grid select:focus {
+  outline: none;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent);
+}
+.new-payment-grid input::placeholder {
+  color: var(--muted);
+}
+.new-payment-dialog .pdf-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-subtle);
+}
+@media (max-width: 520px) {
+  .new-payment-grid { grid-template-columns: 1fr; }
 }

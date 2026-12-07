@@ -1422,7 +1422,7 @@
               <th class="col-title">Descrição / Fornecedor</th>
               <th class="col-title">Situação</th>
               <th class="col-title">Método / Remessa</th>
-              <th class="col-title"></th>
+              <th class="col-title">Ações</th>
             </tr>` : "";
           const isLastOfDate = index === paymentsToRender.length - 1 || paymentsToRender[index + 1].dueDate !== payment.dueDate;
           const currentMethodKey = `${payment.dueDate || ""}__${payment.status}__${needsRemittance ? remType : "none"}`;
