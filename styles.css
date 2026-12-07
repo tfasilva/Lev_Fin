@@ -904,20 +904,24 @@
       justify-content: center;
       gap: 0;
       text-align: center;
-      height: 34px;
+      height: 100%;
+      min-height: 34px;
     }
     .remittance-cell .remittance-not-needed {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       height: 34px;
+      min-height: 34px;
+      box-sizing: border-box;
       white-space: nowrap;
+      padding: 6px 8px;
     }
     .remittance-cell.has-date {
       flex-direction: row;
       align-items: center;
       justify-content: stretch;
-      height: 34px;
+      min-height: 34px;
     }
     .remittance-cell select,
     .remittance-cell input[type="date"] {
@@ -1783,11 +1787,13 @@
     justify-content: center;
     gap: 6px;
     height: 34px;
+    min-height: 34px;
+    box-sizing: border-box;
     text-align: center;
     font-size: 11.5px;
     font-weight: 600;
     border-radius: 4px;
-    padding: 3px 8px;
+    padding: 6px 8px;
     border: 1px solid transparent;
     white-space: nowrap;
   }
@@ -2215,8 +2221,7 @@
   padding-bottom: 4px;
 }
 #paymentRows tr[data-payment] > td:nth-child(5) {
-  padding-top: 0;
-  padding-bottom: 0;
+  vertical-align: middle;
 }
 #paymentRows .row-actions {
   display: inline-flex;
