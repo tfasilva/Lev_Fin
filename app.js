@@ -1366,7 +1366,9 @@
         const statusSortOrder = (status) => {
           const cfg = getStatusConfig(status);
           const map = { paid: 0, authorized: 1, open: 2 };
-          return map[cfg.countAs] ?? 9;
+          const base = (map[cfg.countAs] ?? 9) * 100;
+          const idx = (state.config.statuses || []).findIndex((s) => s.id === cfg.id);
+          return base + (idx === -1 ? 99 : idx);
         };
         const remittanceSortOrder = (payment) => {
           const type = paymentRemittanceType(payment);
@@ -1411,7 +1413,7 @@
           const remType = paymentRemittanceType(payment) || firstRemittanceId();
           const needsRemittance = statusRequiresRemittance(statusCfg.id);
           const hidesDate = !needsRemittance || !methodRequiresDate(remType);
-          const remClass = hidesDate ? "remittance-cell" : "remittance-cell has-date";
+          const remClass = (hidesDate && remType !== "manual") ? "remittance-cell" : "remittance-cell has-date";
           const isLastOfDate = index === paymentsToRender.length - 1 || paymentsToRender[index + 1].dueDate !== payment.dueDate;
           const currentMethodKey = `${payment.dueDate || ""}__${payment.status}__${needsRemittance ? remType : "none"}`;
           const nextPayment = index < paymentsToRender.length - 1 ? paymentsToRender[index + 1] : null;
@@ -1423,7 +1425,7 @@
           const methodSubtotal = dateMethodTotals.get(currentMethodKey) || 0;
           const subtotalLabelText = needsRemittance ? `${statusCfg.label} - ${remittanceLabel(payment)}` : `${statusCfg.label}`;
           const subtotalRowHtml = isLastOfMethod ? `
-            <tr class="payment-subtotal-method-row">
+            <tr class="payment-subtotal-method-row" data-subtotal-key="${escapeHTML(currentMethodKey)}">
               <td colspan="6">
                 <div class="payment-subtotal-method-content">
                   <span>↳ Subtotal (${escapeHTML(subtotalLabelText)}):</span>
@@ -1461,6 +1463,11 @@
                 <select aria-label="Método bancário" data-field="remittanceType">
                   ${remittanceOptionsHTML(remType, false)}
                 </select>
+                ${remType === "manual" ? `<select aria-label="Tipo de lançamento manual" data-field="manualType">
+                  <option value=""${!payment.manualType ? " selected" : ""}>Boleto / PIX...</option>
+                  <option value="Boleto"${payment.manualType === "Boleto" ? " selected" : ""}>Boleto</option>
+                  <option value="PIX"${payment.manualType === "PIX" ? " selected" : ""}>PIX</option>
+                </select>` : ""}
                 <input aria-label="Data da remessa" type="date" data-field="remittanceDate" value="${escapeHTML(paymentRemittanceDate(payment))}"${hidesDate ? ' class="hidden"' : ""}>`}
               </td>
               <td style="text-align: center;">
@@ -1494,10 +1501,14 @@
             input.addEventListener("input", updatePaymentFromInput);
           }
           input.addEventListener("change", (event) => {
-            // Para dueDate valida formato ISO completo (AAAA-MM-DD) antes de processar
-            if (field === "dueDate" && !/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) return;
+            // Para dueDate valida formato ISO completo (AAAA-MM-DD) antes de processar, mas só reorganiza no blur/Tab
+            if (field === "dueDate") {
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) return;
+              updatePaymentFromInput(event);
+              return;
+            }
             updatePaymentFromInput(event);
-            if (field === "dueDate" || field === "status" || field === "remittanceType" || field === "remittanceDate") {
+            if (field === "status" || field === "remittanceType" || field === "remittanceDate" || field === "manualType") {
               renderPayments();
               renderOverview();
               renderTabs();
@@ -1506,6 +1517,17 @@
               return;
             }
           });
+          if (field === "dueDate") {
+            input.addEventListener("blur", (event) => {
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) return;
+              updatePaymentFromInput(event);
+              renderPayments();
+              renderOverview();
+              renderTabs();
+              updateWhatsAppPreview();
+              scheduleAutoSave();
+            });
+          }
           if (input.dataset.field === "amount") {
             input.addEventListener("input", updatePaymentDateTotals);
             input.addEventListener("blur", () => {
@@ -1570,6 +1592,21 @@
           const overallEl = totalRow.querySelector('[data-day-total="overall"]') || totalRow.querySelector("[data-day-total]");
           if (overallEl) overallEl.textContent = formatCurrencyBR(overall);
         });
+
+        const methodTotals = new Map();
+        payments.forEach((p) => {
+          const date = p.dueDate || "";
+          const amt = Number(p.amount) || 0;
+          const remType = paymentRemittanceType(p) || "";
+          const isRemReq = statusRequiresRemittance(p.status);
+          const key = `${date}__${p.status}__${isRemReq ? remType : "none"}`;
+          methodTotals.set(key, (methodTotals.get(key) || 0) + amt);
+        });
+        $("paymentRows").querySelectorAll(".payment-subtotal-method-row[data-subtotal-key]").forEach((subRow) => {
+          const key = subRow.dataset.subtotalKey;
+          const strong = subRow.querySelector("strong");
+          if (strong) strong.textContent = formatCurrencyBR(methodTotals.get(key) || 0);
+        });
       }
 
       function totalsMarkup(company) {
@@ -1597,11 +1634,16 @@
           payment[field] = parsePaymentAmount(event.target.value);
         } else if (field === "remittanceType") {
           payment.remittanceType = event.target.value;
+          if (event.target.value !== "manual") {
+            payment.manualType = "";
+          }
           if (!methodRequiresDate(event.target.value)) {
             payment.remittanceDate = "";
           } else if (!payment.remittanceDate) {
             payment.remittanceDate = payment.dueDate || state.draft.endDate || "";
           }
+        } else if (field === "manualType") {
+          payment.manualType = event.target.value;
         } else if (field === "remittanceDate") {
           payment.remittanceDate = event.target.value;
         } else if (field === "status") {
@@ -1609,6 +1651,7 @@
           if (!statusRequiresRemittance(payment.status)) {
             payment.remittanceType = "";
             payment.remittanceDate = "";
+            payment.manualType = "";
           } else if (!payment.remittanceType) {
             payment.remittanceType = firstRemittanceId();
             payment.remittanceDate = methodRequiresDate(payment.remittanceType) ? (payment.dueDate || state.draft.endDate || "") : "";
@@ -2347,6 +2390,7 @@
         lines.push("");
 
         const allDates = getRelevantPaymentDates(company);
+        let runningBalance = Number(company.balance) || 0;
         if (allDates.length === 0) {
           const period = getCompanyPeriod(company);
           lines.push(formatNoMovementLine(period.startDate));
@@ -2370,8 +2414,14 @@
                 return { s, val };
               });
             const allPaid = dayPayable > 0 && paymentsForDate.every((p) => statusCountAs(p.status) === "paid");
+            const dayOpenTotal = paymentsForDate
+              .filter((p) => statusCountAs(p.status) !== "paid")
+              .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+            const isSufficient = runningBalance >= dayOpenTotal;
+            runningBalance -= dayOpenTotal;
+            const balanceStatusBadge = isSufficient ? "🟢 Saldo Suficiente" : "🔴 Saldo Insuficiente";
 
-            lines.push(`➡️ *PARA ${dateBR(date)}:*${allPaid ? " ✅" : ""}`);
+            lines.push(`➡️ *PARA ${dateBR(date)}:* ${balanceStatusBadge}${allPaid ? " ✅" : ""}`);
             lines.push(`💵 *Total a pagar:* *${formatCurrencyBR(dayPayable)}*`);
             statusLines.forEach(({ s, val }) => {
               if (val > 0) lines.push(`${s.label}: *${formatCurrencyBR(val)}*`);
@@ -2689,22 +2739,25 @@
       }
 
       /* Adicionar e Manipular Lançamentos */
-      function addPayment() {
+      function createPaymentWithDate(chosenDueDate) {
         readActiveCompany();
         const company = state.draft.companies[state.activeCompany];
         const createdAt = new Date().toISOString();
         if (!company.referenceTime) company.referenceTime = createdAt.slice(11, 16);
         const defStatus = (state.config.statuses.find((s) => s.id === "pending") || state.config.statuses[0] || { id: "pending" }).id;
         const defMethod = firstRemittanceId();
-        company.payments.push({
-          dueDate: "",
+        const needsRem = statusRequiresRemittance(defStatus);
+        const newPayment = {
+          dueDate: chosenDueDate || "",
           amount: "",
           description: "",
           status: defStatus,
-          remittanceType: statusRequiresRemittance(defStatus) ? defMethod : "",
-          remittanceDate: "",
+          remittanceType: needsRem ? defMethod : "",
+          remittanceDate: needsRem && methodRequiresDate(defMethod) ? (chosenDueDate || "") : "",
           createdAt
-        });
+        };
+        company.payments.push(newPayment);
+        const newIndex = company.payments.length - 1;
         autoAdjustCompanyPeriod(company);
         renderPayments();
         renderTabs();
@@ -2712,12 +2765,25 @@
         updateWhatsAppPreview();
         scheduleAutoSave();
 
-        const rows = $("paymentRows").querySelectorAll("tr");
-        if (rows.length) {
-          const lastRow = rows[rows.length - 1];
-          const dateInput = lastRow.querySelector('[data-field="dueDate"]');
-          if (dateInput) dateInput.focus();
+        const targetRow = $("paymentRows").querySelector(`tr[data-payment="${newIndex}"]`);
+        if (targetRow) {
+          const amountInput = targetRow.querySelector('[data-field="amount"]');
+          if (amountInput) amountInput.focus();
         }
+      }
+
+      function addPayment() {
+        const dialog = $("addPaymentDateDialog");
+        const dateInput = $("newPaymentDueDateInput");
+        if (!dialog || !dateInput) {
+          createPaymentWithDate("");
+          return;
+        }
+        const company = state.draft.companies[state.activeCompany];
+        const period = getCompanyPeriod(company);
+        dateInput.value = period.endDate || todayISO();
+        dialog.showModal();
+        dateInput.focus();
       }
 
       function markAllCompanyPayments(newStatus) {
@@ -3389,6 +3455,32 @@
       $("addReceiptButton").addEventListener("click", addReceipt);
       $("clearReceiptsButton").addEventListener("click", clearCompanyReceipts);
       $("addPaymentButton").addEventListener("click", addPayment);
+      if ($("confirmAddPaymentDateButton")) {
+        $("confirmAddPaymentDateButton").addEventListener("click", () => {
+          const val = $("newPaymentDueDateInput").value;
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+            notify("Informe uma data de vencimento válida.", true);
+            $("newPaymentDueDateInput").focus();
+            return;
+          }
+          $("addPaymentDateDialog").close();
+          createPaymentWithDate(val);
+        });
+      }
+      if ($("cancelAddPaymentDateButton")) {
+        $("cancelAddPaymentDateButton").addEventListener("click", () => $("addPaymentDateDialog").close());
+      }
+      if ($("closeAddPaymentDateButton")) {
+        $("closeAddPaymentDateButton").addEventListener("click", () => $("addPaymentDateDialog").close());
+      }
+      if ($("newPaymentDueDateInput")) {
+        $("newPaymentDueDateInput").addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            $("confirmAddPaymentDateButton").click();
+          }
+        });
+      }
       $("markAllAuthorizedButton").addEventListener("click", () => markAllCompanyPayments("authorized"));
       $("markAllPaidButton").addEventListener("click", () => markAllCompanyPayments("paid"));
       $("clearCompanyPaymentsButton").addEventListener("click", clearCompanyPayments);

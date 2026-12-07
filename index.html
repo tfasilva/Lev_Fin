@@ -453,5 +453,24 @@
     </div>
   </dialog>
   <section class="pdf-print-area hidden" id="pdfPrintArea"></section>
+  <dialog class="pdf-dialog" id="addPaymentDateDialog" aria-labelledby="addPaymentDateTitle">
+    <div class="pdf-dialog-content">
+      <div class="print-dialog-heading">
+        <div>
+          <h3 id="addPaymentDateTitle">Nova Parcela — Data de Vencimento</h3>
+          <p>Informe a data de vencimento para já organizar o lançamento no grupo correto.</p>
+        </div>
+        <button class="button small" id="closeAddPaymentDateButton" type="button">Fechar</button>
+      </div>
+      <div class="field" style="margin: 12px 0;">
+        <label for="newPaymentDueDateInput">Data de Vencimento</label>
+        <input id="newPaymentDueDateInput" type="date">
+      </div>
+      <div class="pdf-dialog-actions">
+        <button class="button small" id="cancelAddPaymentDateButton" type="button">Cancelar</button>
+        <button class="button primary" id="confirmAddPaymentDateButton" type="button">Adicionar Parcela</button>
+      </div>
+    </div>
+  </dialog>
 </body>
 </html>
