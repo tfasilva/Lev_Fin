@@ -697,7 +697,7 @@
     .payment-col-amount { width: 112px; }
     .payment-col-description { width: 480px; }
     .payment-col-status { width: 150px; }
-    .payment-col-remittance { width: 210px; }
+    .payment-col-remittance { width: 250px; }
     .payment-col-actions { width: 60px; }
     #paymentRows td:first-child,
     #paymentRows th:first-child {
@@ -906,10 +906,12 @@
       text-align: center;
     }
     .remittance-cell .remittance-not-needed {
-      display: flex;
+      display: inline-flex;
       align-items: center;
       justify-content: center;
-      height: 34px;
+      min-height: 34px;
+      height: auto;
+      white-space: nowrap;
     }
     .remittance-cell.has-date {
       flex-direction: row;
@@ -1775,17 +1777,19 @@
 
   /* Caixa "não se aplica" no Método/Remessa, com cor por status */
   .remittance-not-needed {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    width: 100%;
+    min-height: 34px;
+    height: auto;
     text-align: center;
     font-size: 11.5px;
     font-weight: 600;
     border-radius: 4px;
     padding: 3px 8px;
     border: 1px solid transparent;
+    white-space: nowrap;
   }
   .remittance-status-authorized { color: var(--blue); background: var(--blue-pale, rgba(59, 130, 246, .14)); border-color: rgba(59, 130, 246, .35); }
   .remittance-status-paid { color: var(--green); background: var(--green-pale, rgba(34, 197, 94, .14)); border-color: rgba(34, 197, 94, .35); }
