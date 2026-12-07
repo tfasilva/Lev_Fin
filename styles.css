@@ -2155,19 +2155,7 @@
   }
     
 
-/* ===== Cabeçalho de dia + títulos pequenos de coluna (lançamentos) ===== */
-.payment-day-header-row td {
-  padding: 6px 8px 2px;
-  background: var(--green-pale);
-  border-top: 1px solid var(--line);
-}
-.day-header-title {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: var(--green-badge-text);
-}
+/* ===== Mini-títulos de coluna (lançamentos) ===== */
 .payment-column-titles-row th.col-title {
   font-size: 9px;
   font-weight: 600;
@@ -2175,7 +2163,19 @@
   text-transform: uppercase;
   color: var(--muted);
   background: var(--green-pale);
-  padding: 0 8px 4px;
-  text-align: left;
+  padding: 2px 8px 4px;
+  text-align: center;
   border: none;
+}
+
+/* Fila Lanç. — destaque vermelho suave com fundo transparente */
+select.manual-type-select.is-empty {
+  color: var(--danger, #b3261e);
+  background: transparent;
+  border: 1px dashed var(--danger, #b3261e);
+  font-weight: 600;
+}
+select.manual-type-select.is-empty option {
+  color: var(--ink, #0f2a24);
+  background: var(--paper, #fff);
 }

@@ -1415,10 +1415,7 @@
           const hidesDate = !needsRemittance || !methodRequiresDate(remType);
           const remClass = (hidesDate && remType !== "manual") ? "remittance-cell" : "remittance-cell has-date";
           const isFirstOfDate = index === 0 || paymentsToRender[index - 1].dueDate !== payment.dueDate;
-          const dayHeaderHtml = isFirstOfDate ? `
-            <tr class="payment-day-header-row" data-day-header="${escapeHTML(payment.dueDate || "")}">
-              <td colspan="6"><span class="day-header-title">📅 ${escapeHTML(payment.dueDate ? dateBR(payment.dueDate) : "Data não informada")}</span></td>
-            </tr>
+          const dayHeaderHtml = isFirstOfDate && index !== 0 ? `
             <tr class="payment-column-titles-row">
               <th class="col-title">Vencimento</th>
               <th class="col-title">Valor</th>
@@ -1476,8 +1473,8 @@
                 <select aria-label="Método bancário" data-field="remittanceType">
                   ${remittanceOptionsHTML(remType, false)}
                 </select>
-                ${remType === "manual" ? `<select aria-label="Tipo de lançamento manual" data-field="manualType">
-                  <option value=""${!payment.manualType ? " selected" : ""}>Boleto / PIX...</option>
+                ${remType === "manual" ? `<select aria-label="Tipo de lançamento manual" data-field="manualType" class="manual-type-select${!payment.manualType ? " is-empty" : ""}">
+                  <option value=""${!payment.manualType ? " selected" : ""}>Fila Lanç.</option>
                   <option value="Boleto"${payment.manualType === "Boleto" ? " selected" : ""}>Boleto</option>
                   <option value="PIX"${payment.manualType === "PIX" ? " selected" : ""}>PIX</option>
                 </select>` : ""}
@@ -3541,7 +3538,7 @@
           const manualSel = $("newPaymentManualTypeInput");
           const manualVal = manualSel ? manualSel.value : "";
           if (statusRequiresRemittance(statusVal) && remVal === "manual" && !manualVal) {
-            notify("Selecione o tipo (Boleto / PIX).", true);
+            notify("Selecione o tipo: Fila Lanç., Boleto ou PIX.", true);
             manualSel.focus();
             return;
           }
