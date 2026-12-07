@@ -1414,6 +1414,19 @@
           const needsRemittance = statusRequiresRemittance(statusCfg.id);
           const hidesDate = !needsRemittance || !methodRequiresDate(remType);
           const remClass = (hidesDate && remType !== "manual") ? "remittance-cell" : "remittance-cell has-date";
+          const isFirstOfDate = index === 0 || paymentsToRender[index - 1].dueDate !== payment.dueDate;
+          const dayHeaderHtml = isFirstOfDate ? `
+            <tr class="payment-day-header-row" data-day-header="${escapeHTML(payment.dueDate || "")}">
+              <td colspan="6"><span class="day-header-title">📅 ${escapeHTML(payment.dueDate ? dateBR(payment.dueDate) : "Data não informada")}</span></td>
+            </tr>
+            <tr class="payment-column-titles-row">
+              <th class="col-title">Vencimento</th>
+              <th class="col-title">Valor</th>
+              <th class="col-title">Descrição / Fornecedor</th>
+              <th class="col-title">Situação</th>
+              <th class="col-title">Método / Remessa</th>
+              <th class="col-title"></th>
+            </tr>` : "";
           const isLastOfDate = index === paymentsToRender.length - 1 || paymentsToRender[index + 1].dueDate !== payment.dueDate;
           const currentMethodKey = `${payment.dueDate || ""}__${payment.status}__${needsRemittance ? remType : "none"}`;
           const nextPayment = index < paymentsToRender.length - 1 ? paymentsToRender[index + 1] : null;
@@ -1442,7 +1455,7 @@
               const tone = s.countAs === "paid" ? "tone-paid" : s.countAs === "authorized" ? "tone-authorized" : "tone-open";
               return `<div class="day-total-chip ${tone} clickable-filter" data-status-filter="${escapeHTML(s.id)}" data-status-id="${escapeHTML(s.id)}"><span class="day-total-chip-label">${escapeHTML(s.label)}</span><strong>${formatCurrencyBR(val)}</strong></div>`;
             }).join("");
-          return `
+          return `${dayHeaderHtml}
             <tr data-payment="${originalIndex}">
               <td data-label="Vencimento">
                 <input aria-label="Vencimento" type="date" data-field="dueDate" value="${escapeHTML(payment.dueDate || "")}">
@@ -2740,23 +2753,28 @@
       }
 
       /* Adicionar e Manipular Lançamentos */
-      function createPaymentWithDate(chosenDueDate) {
+      function createPaymentWithDate(data) {
         readActiveCompany();
         const company = state.draft.companies[state.activeCompany];
+        const info = data && typeof data === "object" ? data : {};
+        const chosenDueDate = info.dueDate || "";
         const createdAt = new Date().toISOString();
         if (!company.referenceTime) company.referenceTime = createdAt.slice(11, 16);
         const defStatus = (state.config.statuses.find((s) => s.id === "pending") || state.config.statuses[0] || { id: "pending" }).id;
         const defMethod = firstRemittanceId();
-        const needsRem = statusRequiresRemittance(defStatus);
+        const statusId = info.status || defStatus;
+        const needsRem = statusRequiresRemittance(statusId);
+        const remType = needsRem ? (info.remittanceType || defMethod) : "";
         const newPayment = {
-          dueDate: chosenDueDate || "",
-          amount: "",
-          description: "",
-          status: defStatus,
-          remittanceType: needsRem ? defMethod : "",
-          remittanceDate: needsRem && methodRequiresDate(defMethod) ? (chosenDueDate || "") : "",
+          dueDate: chosenDueDate,
+          amount: info.amount || "",
+          description: info.description || "",
+          status: statusId,
+          remittanceType: remType,
+          remittanceDate: needsRem && methodRequiresDate(remType) ? (info.remittanceDate || chosenDueDate || "") : "",
           createdAt
         };
+        if (remType === "manual" && info.manualType) newPayment.manualType = info.manualType;
         company.payments.push(newPayment);
         const newIndex = company.payments.length - 1;
         autoAdjustCompanyPeriod(company);
@@ -2773,16 +2791,45 @@
         }
       }
 
+      function updateNewPaymentDialogGroups() {
+        const statusSel = $("newPaymentStatusInput");
+        const remSel = $("newPaymentRemittanceTypeInput");
+        if (!statusSel || !remSel) return;
+        const statusId = statusSel.value;
+        const remId = remSel.value;
+        const needsRem = statusRequiresRemittance(statusId);
+        const remGroup = $("newPaymentRemittanceGroup");
+        if (remGroup) remGroup.classList.toggle("hidden", !needsRem);
+        const manualGroup = $("newPaymentManualTypeGroup");
+        if (manualGroup) manualGroup.classList.toggle("hidden", !(needsRem && remId === "manual"));
+        const remDateGroup = $("newPaymentRemittanceDateGroup");
+        if (remDateGroup) remDateGroup.classList.toggle("hidden", !(needsRem && methodRequiresDate(remId)));
+      }
+
       function addPayment() {
         const dialog = $("addPaymentDateDialog");
         const dateInput = $("newPaymentDueDateInput");
         if (!dialog || !dateInput) {
-          createPaymentWithDate("");
+          createPaymentWithDate({});
           return;
         }
         const company = state.draft.companies[state.activeCompany];
         const period = getCompanyPeriod(company);
-        dateInput.value = period.endDate || todayISO();
+        const defaultDate = period.endDate || todayISO();
+        dateInput.value = defaultDate;
+        const amountInput = $("newPaymentAmountInput");
+        if (amountInput) amountInput.value = "";
+        const descInput = $("newPaymentDescriptionInput");
+        if (descInput) descInput.value = "";
+        const statusSel = $("newPaymentStatusInput");
+        if (statusSel) statusSel.innerHTML = statusOptionsHTML(firstStatusId());
+        const remSel = $("newPaymentRemittanceTypeInput");
+        if (remSel) remSel.innerHTML = remittanceOptionsHTML(firstRemittanceId(), false);
+        const manualSel = $("newPaymentManualTypeInput");
+        if (manualSel) manualSel.value = "";
+        const remDateInput = $("newPaymentRemittanceDateInput");
+        if (remDateInput) remDateInput.value = defaultDate;
+        updateNewPaymentDialogGroups();
         dialog.showModal();
         dateInput.focus();
       }
@@ -3456,6 +3503,18 @@
       $("addReceiptButton").addEventListener("click", addReceipt);
       $("clearReceiptsButton").addEventListener("click", clearCompanyReceipts);
       $("addPaymentButton").addEventListener("click", addPayment);
+      $("newPaymentStatusInput").addEventListener("change", updateNewPaymentDialogGroups);
+      $("newPaymentRemittanceTypeInput").addEventListener("change", updateNewPaymentDialogGroups);
+      ["newPaymentDueDateInput", "newPaymentAmountInput", "newPaymentDescriptionInput", "newPaymentManualTypeInput"].forEach((id) => {
+        const el = $(id);
+        if (!el) return;
+        el.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            $("confirmAddPaymentDateButton").click();
+          }
+        });
+      });
       if ($("confirmAddPaymentDateButton")) {
         $("confirmAddPaymentDateButton").addEventListener("click", () => {
           const val = $("newPaymentDueDateInput").value;
@@ -3464,8 +3523,38 @@
             $("newPaymentDueDateInput").focus();
             return;
           }
+          const amountVal = parseReviewAmount($("newPaymentAmountInput").value || "");
+          if (amountVal === null || !Number.isFinite(amountVal) || amountVal < 0) {
+            notify("Informe um valor válido.", true);
+            $("newPaymentAmountInput").focus();
+            return;
+          }
+          const descVal = String($("newPaymentDescriptionInput").value || "").trim();
+          if (!descVal) {
+            notify("Informe a descrição / fornecedor.", true);
+            $("newPaymentDescriptionInput").focus();
+            return;
+          }
+          const statusVal = $("newPaymentStatusInput").value;
+          const remSel = $("newPaymentRemittanceTypeInput");
+          const remVal = remSel ? remSel.value : "";
+          const manualSel = $("newPaymentManualTypeInput");
+          const manualVal = manualSel ? manualSel.value : "";
+          if (statusRequiresRemittance(statusVal) && remVal === "manual" && !manualVal) {
+            notify("Selecione o tipo (Boleto / PIX).", true);
+            manualSel.focus();
+            return;
+          }
           $("addPaymentDateDialog").close();
-          createPaymentWithDate(val);
+          createPaymentWithDate({
+            dueDate: val,
+            amount: amountVal,
+            description: descVal,
+            status: statusVal,
+            remittanceType: remVal,
+            manualType: manualVal,
+            remittanceDate: $("newPaymentRemittanceDateInput") ? $("newPaymentRemittanceDateInput").value : ""
+          });
         });
       }
       if ($("cancelAddPaymentDateButton")) {
