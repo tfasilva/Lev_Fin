@@ -855,8 +855,14 @@
     .day-total-chip.is-overall strong { color: var(--ink); }
     td input, td select {
       min-height: 34px;
+      height: 34px;
       border-radius: 6px;
       font-size: 12.5px;
+      box-sizing: border-box;
+      margin: 0;
+    }
+    td .description-cell, td.description-cell {
+      vertical-align: middle;
     }
     #paymentRows td:nth-child(4) select {
       padding-left: 5px;
@@ -2169,26 +2175,37 @@
 }
 
 /* Alinhamento vertical das linhas de lançamentos */
-#paymentRows tr[data-payment] > td {
-  vertical-align: middle;
-}
-#paymentRows tr[data-payment] > td > * {
+/* Linhas de lançamento: alturas uniformes e sem quebra entre colunas */
+#paymentRows tr[data-payment] > td,
+#paymentRows tr[data-payment] > td > *,
+#paymentRows .remittance-cell {
   vertical-align: middle;
 }
 #paymentRows input[type="date"],
 #paymentRows input[type="text"],
 #paymentRows select {
   display: block;
-  height: 36px;
+  height: 34px;
+  min-height: 34px;
   box-sizing: border-box;
 }
+#paymentRows .remittance-cell input[type="date"],
+#paymentRows .remittance-cell select {
+  height: 34px;
+}
+#paymentRows .action-btn-sm {
+  height: 34px;
+}
 #paymentRows tr[data-payment] > td {
-  height: 46px;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 #paymentRows .row-actions {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  height: 34px;
 }
 
 /* Fila Lanç. — destaque vermelho suave com fundo transparente */
