@@ -902,8 +902,9 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 4px;
+      gap: 0;
       text-align: center;
+      min-height: 34px;
     }
     .remittance-cell .remittance-not-needed {
       display: inline-flex;
@@ -917,6 +918,7 @@
       flex-direction: row;
       align-items: center;
       justify-content: stretch;
+      min-height: 34px;
     }
     .remittance-cell select,
     .remittance-cell input[type="date"] {
