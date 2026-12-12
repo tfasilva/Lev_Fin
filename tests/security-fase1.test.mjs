@@ -6,7 +6,7 @@ import vm from "node:vm";
 const root = new URL("../", import.meta.url);
 const appSource = await readFile(new URL("app.js", root), "utf8");
 const indexSource = await readFile(new URL("index.html", root), "utf8");
-const apiSource = await readFile(new URL("api.php", root), "utf8");
+const readmeSource = await readFile(new URL("README.md", root), "utf8");
 const swSource = await readFile(new URL("sw.js", root), "utf8");
 
 function extractFunction(source, name) {
@@ -225,7 +225,7 @@ test("CSV neutraliza fórmulas mesmo após espaços e tabulações", () => {
   assert.equal(levfin.csvSafeCell("Fornecedor"), "Fornecedor");
 });
 
-test("contratos estáticos de CSP, SRI, cache e API protegida", () => {
+test("contratos estáticos de CSP, SRI, cache e modelo estático", () => {
   assert.match(indexSource, /Content-Security-Policy/);
   assert.match(indexSource, /app\.js\?v=20261212-fase1/);
   assert.match(indexSource, /styles\.css\?v=20261212-fase1/);
@@ -233,9 +233,9 @@ test("contratos estáticos de CSP, SRI, cache e API protegida", () => {
   assert.match(appSource, /script\.crossOrigin = "anonymous"/);
   assert.match(swSource, /levfin-v2-20261212-fase1/);
   assert.match(swSource, /networkFirst/);
-  assert.match(apiSource, /requireStrongApiConfiguration/);
-  assert.match(apiSource, /auth_sessions/);
-  assert.match(apiSource, /revokeAllSessions/);
-  assert.match(apiSource, /enforceAuthRateLimit/);
+  assert.match(readmeSource, /site estático/);
+  assert.match(readmeSource, /localStorage/);
+  assert.match(readmeSource, /sem sincronização|Não há servidor/);
+  assert.doesNotMatch(appSource + indexSource, /api\.php|schema\.sql|deploy-xampp/);
   assert.doesNotMatch(appSource, /auth_master_token_secure|MASTER_SIGNATURE|OPERATIONAL_SIGNATURE/);
 });

@@ -1,7 +1,6 @@
 node_modules/
 .env
 .env.*
-!.env.example
 npm-debug.log*
 
 # Backups e dados locais nunca devem ir para o repositório público
@@ -24,3 +23,8 @@ apply_all_fixes.py
 fix_*.py
 fix_*.js
 fix_*.mjs
+
+# Arquivos de servidor não fazem parte do LevFin estático
+api.php
+schema.sql
+deploy-xampp.ps1
