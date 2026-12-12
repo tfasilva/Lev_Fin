@@ -1,38 +1,54 @@
-# LevFin com XAMPP ou GitHub Pages
+# LevFin — Levantamento Financeiro
 
-A página funciona por padrão em modo local, usando o IndexedDB do navegador. O servidor PHP/MySQL permanece apenas como código opcional para instalações futuras.
+O LevFin funciona como página local no navegador. Os dados do levantamento, o histórico e as configurações ficam no **localStorage deste navegador e desta origem** — não é IndexedDB e **não há sincronização automática entre computadores** nesta versão.
 
-No modo local, os dados ficam neste navegador e dispositivo. Para não perder informações ao trocar de computador ou limpar os dados do site, use regularmente os botões **Baixar Backup JSON** e **Restaurar Backup JSON**.
+Cada navegador/origem mantém seus próprios dados. GitHub Pages, Live Server e XAMPP são origens diferentes e, portanto, têm armazenamentos separados. Para transportar dados, use **Baixar Backup JSON** e **Restaurar Backup JSON** com o perfil Master. O backup é um arquivo JSON **em texto claro, sem criptografia**: guarde em local privado e só restaure arquivos de fonte confiável.
 
-Cada navegador mantém seu próprio rascunho, nomes de empresas e histórico. Um navegador ou computador novo começa vazio; o mesmo navegador preserva os dados criados nele. Para guardar ou transportar um levantamento, use **Salvar PDF** ou **Exportar Excel**.
+## Senhas Master e Operacional
 
-## Requisitos
+Na primeira abertura após a atualização de segurança, o LevFin pede para definir uma senha **Master** e uma senha **Operacional** novas, diferentes e com pelo menos 8 caracteres. Nenhuma senha vem embutida no código.
 
-- XAMPP com Apache e MySQL/MariaDB ativos (Apache na porta 80 e MySQL na 3306)
-- PHP com `PDO` e `pdo_mysql` habilitados
+- **Master:** manuseio do sistema, configurações, empresas/bancos, backup e troca de senhas.
+- **Operacional:** manuseio do levantamento, sem configurações, empresas/bancos ou backup.
+- A troca posterior fica em **Configurações → Senhas de Acesso** e exige a senha Master atual.
+- A sessão local expira em 12 horas e a tela bloqueia após 30 minutos de inatividade. Tentativas incorretas repetidas geram espera progressiva.
 
-## Uso no GitHub Pages
+As senhas não são gravadas em texto claro: o navegador guarda verificadores PBKDF2-HMAC-SHA256 com salt aleatório por perfil. Mesmo assim, os dados financeiros locais continuam em texto claro no localStorage. A trava protege contra uso casual da interface; quem tem acesso técnico ao perfil do navegador pode ler os dados locais.
 
-Publique `index.html`, `app.js`, `styles.css` e `por.traineddata` no GitHub Pages. A aplicação inicia diretamente em **Somente Neste Navegador (Offline / Sem servidor)**.
+> As senhas antigas que estavam no código público devem ser consideradas comprometidas para sempre. Não as reutilize no LevFin nem em outro sistema.
 
-O GitHub Pages não executa PHP nem fornece MySQL. Para usar a mesma senha e os mesmos dados em computadores diferentes, mantenha a API PHP/MySQL publicada em um servidor HTTPS e informe a URL da API nas configurações. O GitHub Pages sozinho continua limitado ao banco local de cada navegador.
+## Uso no GitHub Pages ou Live Server
 
-## Configuração local com XAMPP
+Publique/abre `index.html`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `icons/` e `por.traineddata`. O OCR carrega a biblioteca principal do Tesseract.js de uma CDN fixada por versão e SRI; por isso, importar print exige internet. O worker/core do OCR ainda vem da mesma CDN e não recebe SRI direto pela API atual da biblioteca.
 
-O banco `levfin`, as tabelas `reports` e `settings`, o usuário `levfin_app` e o `.env` são usados pelo MySQL local do XAMPP. A senha do usuário deve permanecer no `.env`, fora da pasta pública do Apache.
+Para a definição e verificação das senhas, abra por **HTTPS ou localhost**, onde o WebCrypto está disponível.
+
+## API PHP/MySQL opcional
+
+`api.php` e `schema.sql` são uma API opcional e **o frontend atual não a chama**. Ela não sincroniza os dados da página. Não publique a API se não for utilizá-la; se publicar, trate-a como serviço administrativo protegido.
+
+Requisitos para usar a API:
+
+- XAMPP/servidor com Apache, MySQL/MariaDB, PHP, `PDO` e `pdo_mysql`.
+- Banco criado/migrado com `schema.sql` (faça backup antes em banco existente).
+- `.env` privado fora da pasta pública, baseado em `.env.example`.
+- `API_TOKEN` e `AUTH_SECRET` aleatórios, diferentes e com pelo menos 32 caracteres cada.
+- HTTPS e firewall para qualquer acesso fora da máquina local.
+
+Comportamento de segurança da API:
+
+- O setup inicial (`POST /auth/setup`) sempre exige `Authorization: Bearer <API_TOKEN>` e senha do servidor com pelo menos 12 caracteres. Sem token forte configurado, o setup é recusado.
+- O login (`POST /auth/login`) emite um token de sessão aleatório por login, válido por 12 horas. O servidor guarda somente um hash HMAC do token.
+- `POST /auth/logout` revoga a sessão atual.
+- `POST /auth/change-password`, com sessão válida e senha atual, troca a senha do servidor e revoga todas as sessões.
+- Setup, login e troca de senha têm limite de tentativas por IP.
+- Rotas de dados e `/health` exigem `API_TOKEN` ou uma sessão válida.
+- O corpo JSON tem limite de 5 MB.
+
+### XAMPP local
 
 O ponto de entrada Apache em `C:\xampp\htdocs\levfin-api.php` carrega a API em `C:\xampp\levfin\api.php`. A pasta `C:\xampp\levfin` fica fora da raiz pública do Apache e contém o `.env` privado.
 
-Abra `index.html` com o Live Server do VS Code (`http://127.0.0.1:5500`). A página envia as chamadas à API PHP do Apache em `http://127.0.0.1/levfin-api.php`. Para validar a conexão, acesse essa URL com `?path=%2Fhealth`; a resposta esperada é `{"ok":true,"database":"mysql"}`.
+Se atualizar `api.php`, `schema.sql` ou `.env` no projeto, execute `deploy-xampp.ps1` para copiar as versões atuais para a pasta privada do XAMPP e atualizar o ponto de entrada. Depois, importe/migre `schema.sql` no phpMyAdmin e confira a API com uma requisição autenticada para `?path=%2Fhealth`; a resposta esperada é `{"ok":true,"database":"mysql"}`.
 
-Se atualizar `api.php` ou `.env` no projeto, execute `deploy-xampp.ps1` para copiar as versões atuais para a pasta privada do XAMPP e atualizar o ponto de entrada.
-
-O reconhecimento de texto usa o arquivo local `por.traineddata`, que deve permanecer na mesma pasta de `index.html`. A leitura faz uma segunda tentativa quando faltam campos. A biblioteca principal do OCR ainda vem da CDN, portanto é necessária conexão com a internet.
-
-Ao importar um print com vencimentos reconhecidos, as datas inicial e final do levantamento são preenchidas automaticamente pelo menor e maior vencimento encontrados. Prints adicionais ampliam o intervalo sem remover lançamentos já existentes.
-
-## Segurança
-
-O usuário MySQL `levfin_app` tem somente permissões de leitura e gravação no banco `levfin`. A API aceita chamadas do Live Server local configuradas em `WEB_ORIGIN`. Para acesso pela rede, defina `API_TOKEN` com pelo menos 24 caracteres, ajuste `WEB_ORIGIN` e proteja o Apache com HTTPS e firewall. Nunca publique `.env` ou tokens no GitHub Pages.
-
-Para a proteção combinada entre computadores, a API cria a senha do servidor no primeiro acesso e armazena somente um hash usando `password_hash`. Depois do login, o navegador usa um token de sessão derivado no servidor; a senha não é enviada nas consultas de relatórios. Configure `AUTH_SECRET` no `.env` com um segredo longo e privado (ou mantenha `API_TOKEN` configurado para que ele seja usado como segredo de fallback). A proteção da interface não substitui HTTPS, controle de acesso ao servidor ou criptografia do disco: alguém com acesso técnico ao perfil do navegador ainda pode inspecionar o IndexedDB local.
+O usuário MySQL `levfin_app` deve ter somente as permissões necessárias no banco `levfin`. Nunca publique `.env`, `API_TOKEN`, `AUTH_SECRET` ou backups JSON.
