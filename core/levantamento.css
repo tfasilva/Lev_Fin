@@ -1798,7 +1798,8 @@
       #paymentRows tr.payment-subtotal-method-row {
         display: block;
         width: 100%;
-        padding: 0;
+        padding: 0 2mm;
+        box-sizing: border-box;
       }
       #paymentRows tr.payment-date-total td,
       #paymentRows tr.payment-subtotal-method-row td {
@@ -1849,6 +1850,7 @@
     /* Impressão: só a área do levantamento (gerada no beforeprint).
        visibility em vez de display para funcionar dentro da casca. */
     @media print {
+      @page { size: A4; margin: 12mm 12mm 16mm 12mm; }
       body { background: #fff; color: #111; }
       body * { visibility: hidden; }
       .pdf-print-area, .pdf-print-area * { visibility: visible; }
@@ -1857,7 +1859,8 @@
         position: absolute;
         inset: 0 auto auto 0;
         width: 100%;
-        padding: 0;
+        padding: 0 2mm;
+        box-sizing: border-box;
         background: #fff;
         color: #111;
         font-size: 11px;
@@ -1874,12 +1877,19 @@
         text-transform: none;
         letter-spacing: normal;
       }
-      .pdf-kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
-      .pdf-kpi-card { border: 1px solid #cbd5d0; border-radius: 8px; padding: 8px 10px; break-inside: avoid; }
+      .pdf-kpi-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+      .pdf-kpi-card { flex: 1 1 150px; display: flex; flex-direction: column; justify-content: center; text-align: center; border: 1px solid #cbd5d0; border-radius: 8px; padding: 8px 10px; break-inside: avoid; page-break-inside: avoid; }
+      .pdf-company-head, .pdf-company-compact, .pdf-observation { break-inside: avoid; page-break-inside: avoid; }
+      .pdf-company-head { break-after: avoid; page-break-after: avoid; }
+      .pdf-compact-summary { padding: 7px 10px; border: 1px solid #dfe9e3; border-top: none; border-radius: 0 0 8px 8px; color: #415a51; }
+      .pdf-observation { margin-top: 8px; padding: 8px 10px; border: 1px solid #dfe9e3; border-radius: 6px; background: #f8fbfa; }
+      .pdf-observation h4 { margin: 0 0 4px; font-size: 11px; color: #153d31; }
+      .pdf-observation ul { margin: 0; padding-left: 16px; }
+      .pdf-out-note { margin: 6px 0; padding: 6px 10px; border: 1px solid #f2d7a2; border-radius: 6px; background: #fff7e6; color: #92400e; font-weight: 600; }
       .pdf-kpi-label { display: block; font-size: 10px; text-transform: uppercase; font-weight: 700; color: #4f685d; }
       .pdf-kpi-value { font-size: 14px; font-weight: 800; }
-      .pdf-company-section { break-inside: avoid; margin-top: 16px; }
-      .pdf-date-group { margin: 12px 0; break-inside: avoid; }
+      .pdf-company-section { break-inside: auto; page-break-inside: auto; margin-top: 16px; }
+      .pdf-date-group { margin: 12px 0; break-inside: auto; page-break-inside: auto; }
       .pdf-date-heading {
         display: flex;
         justify-content: space-between;

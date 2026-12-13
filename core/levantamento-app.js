@@ -2805,8 +2805,15 @@
             return (rank[a.status] ?? 9) - (rank[b.status] ?? 9);
           });
           const line = (payment) => {
-            const methodText = statusRequiresRemittance(payment.status)
-              ? remittanceLabel(payment)
+            /* Método com ícone e formato exato do manual
+               ("📝 Lançamento Manual - Por Pix/Boleto"), como no
+               relatório do WhatsApp. */
+            const methodConfig = statusRequiresRemittance(payment.status)
+              ? getRemittanceMethodConfig(paymentRemittanceType(payment)) : null;
+            const remittanceDate = methodConfig && methodConfig.requiresDate
+              ? paymentRemittanceDate(payment) : "";
+            const methodText = methodConfig
+              ? `${methodConfig.label}${manualTypeSuffix(payment)}${remittanceDate ? ` - ${dateBR(remittanceDate)}` : ""}`
               : `${getStatusConfig(payment.status).label || statusLabel(payment)} (não se aplica)`;
             return `
             <tr class="${statusClass(payment)}">
@@ -2817,8 +2824,7 @@
             </tr>`;
           };
           const totalsBy = (list) => list.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0) / 100;
-          const pending = payments.filter((p) => statusCountAs(p.status) === "open");
-          const settled = payments.filter((p) => statusCountAs(p.status) !== "open");
+          const byKind = (kind) => payments.filter((p) => statusCountAs(p.status) === kind);
           const footer = (list, label) => {
             if (!list.length) return "";
             return `<tr class="pdf-subtotal-row"><td colspan="3">${escapeHTML(label)}</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(list))}</td></tr>`;
@@ -2828,8 +2834,9 @@
               <thead><tr><th class="pdf-col-amount">Valor</th><th>Fornecedor | Histórico</th><th class="pdf-col-status">Situação</th><th class="pdf-col-method">Método / Remessa</th></tr></thead>
               <tbody>${sorted.map(line).join("")}</tbody>
               <tfoot>
-                ${footer(settled, "Subtotal autorizados/pagos")}
-                ${footer(pending, "Subtotal a autorizar/confirmação")}
+                ${footer(byKind("paid"), "✅ Pago")}
+                ${footer(byKind("authorized"), "✳️ Autorizado")}
+                ${footer(byKind("open"), "✴️ A Autorizar")}
                 <tr class="pdf-total-row"><td colspan="3">Total do dia</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(payments))}</td></tr>
               </tfoot>
             </table>`;
@@ -2849,6 +2856,34 @@
           </div>`;
         }).join("");
 
+        /* Cards de totais do PDF: Recebimentos/Projetado só quando
+           houver recebimentos, como no relatório aprovado. A grade
+           flexível estica a última linha, sem card órfão nem espaço
+           sobrando à direita. */
+        const kpiCards = (summary, hasReceipts) => `
+              <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">Saldo bancário atual</span><strong class="pdf-kpi-value">${formatCentsBR(summary.balanceCents)}</strong></div>
+              <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCentsBR(summary.payableCents)}</strong></div>
+              <div class="pdf-kpi-card tone-open"><span class="pdf-kpi-label">Total em Aberto</span><strong class="pdf-kpi-value">${formatCentsBR(summary.openForBalanceCents)}</strong></div>
+              <div class="pdf-kpi-card tone-paid"><span class="pdf-kpi-label">Total Pago</span><strong class="pdf-kpi-value">${formatCentsBR(summary.paidCents)}</strong></div>
+              ${hasReceipts ? `<div class="pdf-kpi-card tone-receipt-pdf"><span class="pdf-kpi-label">Recebimentos Previstos</span><strong class="pdf-kpi-value">${formatCentsBR(summary.receiptsCents)}</strong></div>` : ""}
+              <div class="pdf-kpi-card tone-final ${moneyClass(summary.afterOpenCents)}"><span class="pdf-kpi-label">Saldo após pagamentos em aberto</span><strong class="pdf-kpi-value">${formatCentsBR(summary.afterOpenCents)}</strong></div>
+              ${hasReceipts ? `<div class="pdf-kpi-card tone-final ${moneyClass(summary.projectedCents)}"><span class="pdf-kpi-label">Saldo projetado com recebimentos</span><strong class="pdf-kpi-value">${formatCentsBR(summary.projectedCents)}</strong></div>` : ""}`;
+        const companyHasReceipts = (company) => companyDayData(company).byDate.some((day) => day.receipts.length);
+        const companyHasMovement = (company) => companyDayData(company).byDate.some((day) => day.payments.length || day.receipts.length);
+        /* Observação do saldo por data, mesma do WhatsApp, sem a
+           formatação de texto (negrito/itálico viram HTML simples). */
+        const observationForCompany = (company) => {
+          const days = companyDayData(company).byDate.map((day) => ({
+            date: day.date,
+            hasMovement: Boolean(day.payments.length || day.receipts.length),
+            balanceAfterCents: day.balanceAfterCents
+          }));
+          if (!days.some((day) => day.hasMovement)) return "";
+          const items = Core.whatsappBalanceObservationLines(days)
+            .map((line) => `<li>${escapeHTML(line.replace(/[*_]/g, ""))}</li>`).join("");
+          return `<div class="pdf-observation"><h4>💰 Observação do saldo</h4><ul>${items}</ul></div>`;
+        };
+
         const generatedAt = new Date().toLocaleString("pt-BR");
         const companyPeriods = companies.map((company) => getCompanyPeriod(company)).filter((period) => period.startDate && period.endDate);
         const generalStart = companyPeriods.map((period) => period.startDate).sort()[0] || state.draft.startDate;
@@ -2867,14 +2902,7 @@
 
           <section class="pdf-section-block">
             <h3 class="pdf-section-title">Consolidado</h3>
-            <div class="pdf-kpi-row">
-              <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">Saldo bancário atual</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.balanceCents)}</strong></div>
-              <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.payableCents)}</strong></div>
-              <div class="pdf-kpi-card tone-open"><span class="pdf-kpi-label">Total em Aberto</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.openForBalanceCents)}</strong></div>
-              <div class="pdf-kpi-card tone-paid"><span class="pdf-kpi-label">Total Pago</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.paidCents)}</strong></div>
-              <div class="pdf-kpi-card tone-receipt-pdf"><span class="pdf-kpi-label">Recebimentos Previstos</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.receiptsCents)}</strong></div>
-              <div class="pdf-kpi-card tone-final ${moneyClass(consolidated.afterOpenCents)}"><span class="pdf-kpi-label">Saldo após pagamentos em aberto</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.afterOpenCents)}</strong></div>
-              <div class="pdf-kpi-card tone-final ${moneyClass(consolidated.projectedCents)}"><span class="pdf-kpi-label">Saldo projetado com recebimentos</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.projectedCents)}</strong></div>
+            <div class="pdf-kpi-row">${kpiCards(consolidated, companies.some(companyHasReceipts))}
             </div>
           </section>
 
@@ -2882,23 +2910,33 @@
             ${companies.map((company, index) => {
               const summary = companyFinance(company);
               const companyPeriod = getCompanyPeriod(company);
-              return `<article class="pdf-company-section">
-                <div class="pdf-company-header">
+              const header = `<div class="pdf-company-header">
                   <div>
                     <h2>${index + 1}. ${escapeHTML(company.name || `Empresa ${index + 1}`)}</h2>
-                    <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · ${escapeHTML(companyPeriod.referenceTime)}` : ""}</p>
+                    <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · Corte ${escapeHTML(companyPeriod.referenceTime)}` : ""}</p>
                   </div>
+                </div>`;
+              /* Empresa sem lançamento continua no relatório, mas
+                 compacta: cabeçalho e uma linha de resumo, sem grade
+                 de cards alongando o PDF. */
+              const outOfPeriod = summary.outOfPeriodPayments + summary.outOfPeriodReceipts;
+              const outNote = outOfPeriod ? `<p class="pdf-out-note">⚠️ ${outOfPeriod} lançamento${outOfPeriod === 1 ? "" : "s"} fora do período não entra${outOfPeriod === 1 ? "" : "m"} nestes totais.</p>` : "";
+              if (!companyHasMovement(company)) {
+                return `<article class="pdf-company-section pdf-company-compact">
+                ${header}
+                ${outNote}
+                <p class="pdf-compact-summary">Sem lançamentos no período. · Saldo bancário atual: <strong>${formatCentsBR(summary.balanceCents)}</strong> · Total Geral: <strong>${formatCentsBR(summary.payableCents)}</strong></p>
+              </article>`;
+              }
+              return `<article class="pdf-company-section">
+                <div class="pdf-company-head">
+                ${header}
+                <div class="pdf-kpi-row pdf-kpi-row-company">${kpiCards(summary, companyHasReceipts(company))}
                 </div>
-                <div class="pdf-kpi-row pdf-kpi-row-company">
-                  <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">Saldo bancário atual</span><strong class="pdf-kpi-value">${formatCentsBR(summary.balanceCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCentsBR(summary.payableCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-open"><span class="pdf-kpi-label">Total em Aberto</span><strong class="pdf-kpi-value">${formatCentsBR(summary.openForBalanceCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-paid"><span class="pdf-kpi-label">Total Pago</span><strong class="pdf-kpi-value">${formatCentsBR(summary.paidCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-receipt-pdf"><span class="pdf-kpi-label">Recebimentos Previstos</span><strong class="pdf-kpi-value">${formatCentsBR(summary.receiptsCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-final ${moneyClass(summary.afterOpenCents)}"><span class="pdf-kpi-label">Saldo após pagamentos em aberto</span><strong class="pdf-kpi-value">${formatCentsBR(summary.afterOpenCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-final ${moneyClass(summary.projectedCents)}"><span class="pdf-kpi-label">Saldo projetado com recebimentos</span><strong class="pdf-kpi-value">${formatCentsBR(summary.projectedCents)}</strong></div>
                 </div>
+                ${outNote}
                 <div class="pdf-dates">${datesForCompany(company) || '<div class="pdf-empty">Sem lançamentos no período.</div>'}</div>
+                ${observationForCompany(company)}
               </article>`;
             }).join("")}
           </section>`;
@@ -2908,15 +2946,19 @@
       function printSelectedCompanies() {
         const selectedIndexes = [...$("pdfCompanyOptions").querySelectorAll("input:checked")].map((input) => Number(input.value));
         if (!selectedIndexes.length) throw new Error("Selecione pelo menos uma empresa para gerar o PDF.");
+        /* Gerar o PDF é enviar: carimba o horário de cópia das
+           empresas selecionadas, como copiar/WhatsApp. */
+        const stampWhen = new Date();
+        selectedIndexes.forEach((index) => stampCompanyCopyTime(state.draft.companies[index], stampWhen));
         renderPdfArea(selectedIndexes);
         $("pdfDialog").close();
         const printWindow = window.open("", "_blank");
         if (!printWindow) throw new Error("O navegador bloqueou a janela de impressão. Permita pop-ups para gerar o PDF.");
         const footerText = "Site Criado por Thiago de Freitas (contato: tfasilva92@gmail.com)";
         const printStyles = `
-          @page { size: A4; margin: 10mm 10mm 16mm 10mm; }
+          @page { size: A4; margin: 12mm 12mm 16mm 12mm; }
           * { box-sizing: border-box; }
-          body { margin: 0; color: #10231d; background: #fff; font-family: "Segoe UI", Arial, sans-serif; font-size: 11px; line-height: 1.4; }
+          body { margin: 0; padding: 0 2mm; color: #10231d; background: #fff; font-family: "Segoe UI", Arial, sans-serif; font-size: 11px; line-height: 1.4; }
           h1 { margin: 0; font-size: 24px; color: #0f2a22; letter-spacing: -.02em; }
           h2 { margin: 0; font-size: 17px; color: #12362b; }
           h3 { margin: 0; }
@@ -2926,11 +2968,11 @@
           .pdf-report-meta { text-align: right; color: #5b7268; font-size: 10.5px; display: flex; flex-direction: column; gap: 2px; }
           .pdf-section-block { margin-bottom: 14px; }
           .pdf-section-title { font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: #35584a; margin: 0 0 8px; }
-          .pdf-kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+          .pdf-kpi-row { display: flex; flex-wrap: wrap; gap: 8px; }
           .pdf-kpi-card.tone-receipt-pdf { background: #eaf2ff; border-color: #bfd4ff; border-left-color: #2563eb; }
           .pdf-kpi-card.tone-receipt-pdf .pdf-kpi-label, .pdf-kpi-card.tone-receipt-pdf .pdf-kpi-value { color: #1e40af; }
           .pdf-kpi-row-company { margin-bottom: 10px; }
-          .pdf-kpi-card { border: 1px solid #d6e2dc; border-radius: 10px; padding: 10px 12px; background: #f7faf8; border-left: 5px solid #9bb8ab; break-inside: avoid; }
+          .pdf-kpi-card { flex: 1 1 150px; display: flex; flex-direction: column; justify-content: center; text-align: center; border: 1px solid #d6e2dc; border-radius: 10px; padding: 10px 12px; background: #f7faf8; border-left: 5px solid #9bb8ab; break-inside: avoid; page-break-inside: avoid; }
           .pdf-kpi-label { display: block; font-size: 10px; color: #4f685d; text-transform: uppercase; letter-spacing: .3px; margin-bottom: 4px; font-weight: 700; }
           .pdf-kpi-value { font-size: 15px; color: #10231d; font-weight: 800; }
           .pdf-kpi-card.tone-balance { background: #eaf3ff; border-color: #bfd4ff; border-left-color: #2563eb; }
@@ -2949,12 +2991,21 @@
           .pdf-negative { color: #991b1b; }
           .pdf-company-list { display: block; }
           .pdf-company-section { margin: 0 0 14px; break-inside: auto; page-break-inside: auto; }
+          .pdf-company-head { break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; }
+          .pdf-company-compact { break-inside: avoid; page-break-inside: avoid; }
+          .pdf-company-compact .pdf-company-header { border-radius: 8px 8px 0 0; margin-bottom: 0; }
+          .pdf-compact-summary { padding: 7px 10px; border: 1px solid #dfe9e3; border-top: none; border-radius: 0 0 8px 8px; color: #415a51; }
+          .pdf-observation { margin-top: 8px; padding: 8px 10px; border: 1px solid #dfe9e3; border-radius: 6px; background: #f8fbfa; break-inside: avoid; page-break-inside: avoid; }
+          .pdf-observation h4 { margin: 0 0 4px; font-size: 11px; color: #153d31; }
+          .pdf-observation ul { margin: 0; padding-left: 16px; }
+          .pdf-observation li { margin: 2px 0; }
+          .pdf-out-note { margin: 6px 0; padding: 6px 10px; border: 1px solid #f2d7a2; border-radius: 6px; background: #fff7e6; color: #92400e; font-weight: 600; }
           .pdf-company-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 8px; padding: 8px 10px; background: #12362b; color: #fff; border-radius: 8px 8px 0 0; break-inside: avoid; page-break-inside: avoid; }
           .pdf-company-header h2 { color: #fff; }
           .pdf-company-period { margin-top: 2px; font-size: 11px; color: #d8ebe3; }
           .pdf-dates { display: block; }
           .pdf-date-group { margin: 8px 0; border: 1px solid #dfe9e3; border-radius: 6px; overflow: hidden; break-inside: auto; page-break-inside: auto; }
-          .pdf-date-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 10px; background: #edf5f0; color: #153d31; font-weight: 700; border-bottom: 1px solid #dfe9e3; break-inside: avoid; page-break-inside: avoid; }
+           .pdf-date-heading { break-after: avoid; page-break-after: avoid; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 10px; background: #edf5f0; color: #153d31; font-weight: 700; border-bottom: 1px solid #dfe9e3; break-inside: avoid; page-break-inside: avoid; }
           .pdf-date-meta { font-weight: 600; font-size: 10.5px; color: #35584a; }
           .pdf-table { width: 100%; border-collapse: collapse; font-size: 10.5px; table-layout: fixed; }
           .pdf-table th, .pdf-table td { border-bottom: 1px solid #e6ece8; padding: 6px 8px; text-align: left; vertical-align: top; }
