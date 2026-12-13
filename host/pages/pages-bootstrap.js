@@ -4,7 +4,7 @@
 (() => {
   "use strict";
 
-  const VERSION_QUERY = "20261213-relatorio-whatsapp";
+  const VERSION_QUERY = "20261213-relatorio-ocr-ajustes";
   const root = document.getElementById("levantamentoRoot");
   const shell = window.LevFinPagesHost.createShellAdapter({}, window, null);
 

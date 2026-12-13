@@ -412,7 +412,12 @@
             var score = matchEntryScore(phrase, entry.phrase);
             if (score > bestScore) bestScore = score;
           });
-          if ((len >= 2 && bestScore >= 85) || (len === 1 && bestScore >= 100)) {
+          /* Tabela compacta: rótulos vizinhos ("Situação Vencimento",
+             "Fornecedor Histórico") só contêm um sinônimo e pontuam
+             ~87; travar isso fundiria duas colunas numa só e perderia
+             a situação. Frase de cabeçalho de verdade ("Data de
+             Vencimento", "Valor líquido") casa quase exata. */
+          if ((len >= 2 && bestScore >= 92) || (len === 1 && bestScore >= 100)) {
             lockedHere = { words: slice, length: len };
             break;
           }
@@ -550,10 +555,55 @@
     });
   }
 
-  /* Fronteira no meio do vão real entre colunas: entre os centros
-     dos cabeçalhos vizinhos, escolhe o ponto que menos palavras
-     atravessa, perto do meio do vão do cabeçalho. */
-  function refineZones(cells, dataWords) {
+  /* Fronteira entre colunas vizinhas. O meio do vão entre os
+     rótulos do cabeçalho NÃO serve para coluna larga de texto com
+     rótulo curto ("Fornecedor" com nome comprido, "Histórico" ao
+     lado): esse meio cai dentro do texto e a fronteira acabava num
+     espaço entre palavras do fornecedor, vazando o fim do nome
+     (ex.: "CÂN...") para o histórico. A fronteira é ancorada no
+     início da próxima coluna (o x do rótulo seguinte, nas colunas
+     alinhadas à esquerda) e refinada pelo vão vertical persistente
+     entre as linhas, pelo alinhamento dos inícios/fins de palavra e
+     pelo padrão do campo (valor/data/situação não aceitam texto
+     solto do vizinho). */
+  function refineZones(cells, dataWords, medianHeight, options) {
+    var height = medianHeight || 14;
+    /* agrupa as palavras de dados por linha para medir o vão */
+    var sorted = dataWords.slice().sort(function (a, b) {
+      return wordCenterY(a) - wordCenterY(b) || a.bbox.x0 - b.bbox.x0;
+    });
+    var dataLines = [];
+    sorted.forEach(function (word) {
+      var y = wordCenterY(word);
+      var line = dataLines[dataLines.length - 1];
+      if (!line || Math.abs(line.centerY - y) > Math.max(5, height * 0.65)) {
+        line = { centerY: y, words: [] };
+        dataLines.push(line);
+      }
+      line.words.push(word);
+    });
+    dataLines.forEach(function (line) {
+      line.words.sort(function (a, b) { return a.bbox.x0 - b.bbox.x0; });
+    });
+    var wordInfo = dataWords.map(function (word) {
+      var text = word.text || "";
+      return {
+        word: word,
+        center: wordCenterX(word),
+        isDate: findDateCandidates(text).length > 0,
+        isMoney: /[.,]/.test(text) && Boolean(parseMoneyToken(text, options)),
+        isStatus: Boolean(parseStatusText(text, options && options.mode).status),
+        isAlpha: /[A-Za-zÀ-ÿ]{3,}/.test(text)
+      };
+    });
+    function semanticPenalty(info, cell) {
+      if (!cell || !cell.field) return 0;
+      if (cell.field === "amount" && info.isAlpha && !info.isMoney) return 600;
+      if (cell.field === "dueDate" && info.isAlpha && !info.isDate && !info.isStatus) return 300;
+      if (cell.field === "status" && info.isAlpha && !info.isStatus) return 300;
+      if (cell.field !== "dueDate" && info.isDate && cell.field !== "description") return 300;
+      return 0;
+    }
     var boundaries = [];
     for (var i = 0; i < cells.length - 1; i++) {
       var left = cells[i];
@@ -564,27 +614,55 @@
         ? (left.x1 + right.x0) / 2
         : (left.centerX + right.centerX) / 2;
       ideal = clamp(ideal, lo, hi);
-      var candidates = [ideal];
+      var prior;
+      if (right.field === "amount") {
+        /* Valor é alinhado à direita: o rótulo fica longe do início
+           da coluna. Ancora no primeiro valor lido abaixo. */
+        var moneyStarts = wordInfo.filter(function (info) {
+          return info.isMoney && info.word.bbox.x0 > left.centerX;
+        }).map(function (info) { return info.word.bbox.x0; });
+        prior = moneyStarts.length
+          ? clamp(Math.min.apply(null, moneyStarts) - height * 1.2, lo, hi)
+          : ideal;
+      } else {
+        prior = clamp(right.x0 - height * 0.35, lo, hi);
+      }
+      var candidates = [ideal, prior, right.x0 - height * 0.35, left.x1 + height * 0.35];
       dataWords.forEach(function (word) {
         [word.bbox.x0, word.bbox.x1].forEach(function (edge) {
           if (edge > lo && edge < hi) candidates.push(edge);
         });
       });
-      candidates = Array.from(new Set(candidates)).sort(function (a, b) {
-        return a - b;
-      });
-      var points = [ideal];
+      candidates = Array.from(new Set(candidates.map(function (point) {
+        return Math.round(point * 10) / 10;
+      }))).sort(function (a, b) { return a - b; });
+      var points = [prior, ideal];
       for (var c = 1; c < candidates.length; c++) {
         points.push((candidates[c - 1] + candidates[c]) / 2);
       }
-      var best = ideal;
+      var best = prior;
       var bestCost = Infinity;
       points.forEach(function (point) {
-        var crossings = 0;
-        dataWords.forEach(function (word) {
-          if (word.bbox.x0 < point - 1 && word.bbox.x1 > point + 1) crossings++;
+        if (point <= lo || point >= hi) return;
+        var cost = Math.abs(point - prior) * 10;
+        wordInfo.forEach(function (info) {
+          var word = info.word;
+          if (word.bbox.x0 < point - 1 && word.bbox.x1 > point + 1) cost += 300;
+          cost += semanticPenalty(info, info.center < point ? left : right);
         });
-        var cost = crossings * 10000 + Math.abs(point - ideal);
+        dataLines.forEach(function (line) {
+          var prevEnd = null;
+          var nextStart = null;
+          line.words.forEach(function (word) {
+            if (word.bbox.x1 <= point && (prevEnd === null || word.bbox.x1 > prevEnd)) prevEnd = word.bbox.x1;
+            if (word.bbox.x0 >= point && (nextStart === null || word.bbox.x0 < nextStart)) nextStart = word.bbox.x0;
+          });
+          if (prevEnd !== null && nextStart !== null) {
+            cost -= Math.min(nextStart - prevEnd, height * 4) * 1.5;
+          }
+          if (nextStart !== null && nextStart - point <= height * 1.2) cost -= 80;
+          if (prevEnd !== null && point - prevEnd <= height * 1.2) cost -= 40;
+        });
         if (cost < bestCost) { bestCost = cost; best = point; }
       });
       boundaries.push(best);
@@ -595,10 +673,14 @@
     });
   }
 
+  /* Palavra pertence à coluna onde ela COMEÇA: nome truncado da
+     coluna do fornecedor ("...COM CÂN...") pode encostar na zona do
+     histórico, mas começou no fornecedor e fica lá; o mesmo vale
+     para a última palavra do histórico encostando no valor. */
   function wordsInZone(words, cell) {
     return words.filter(function (word) {
-      var center = wordCenterX(word);
-      return center >= cell.zoneLeft && center < cell.zoneRight;
+      return word.bbox.x0 >= cell.zoneLeft - 1 &&
+        word.bbox.x0 < cell.zoneRight - 1;
     }).sort(function (a, b) { return a.bbox.x0 - b.bbox.x0; });
   }
 
@@ -1274,6 +1356,158 @@
     return null;
   }
 
+  /* Palavra grudada pelo OCR ("CASADAS" por "CASA DAS"): só separa
+     quando os dois lados são palavras comuns do português de
+     fornecedor/histórico. Nome próprio fora do vocabulário não é
+     mexido. */
+  var GLUED_VOCAB = {};
+  ("casa das dos de da do cores tintas comercio material materiais " +
+   "compra venda servico servicos pagamento fornecedor cliente banco " +
+   "conta nota fiscal doacao associacao amigos criancas loja papelaria " +
+   "central energia eletrica agua aluguel internet telefone parcela " +
+   "boleto pix transferencia deposito saque tarifa juros multa desconto " +
+   "diversos diversas pintura impermeabilizantes betoneira periodo")
+    .split(" ").forEach(function (word) { GLUED_VOCAB[word] = true; });
+
+  function splitGluedWords(text) {
+    return String(text || "").split(" ").map(function (token) {
+      var match = token.match(/^([^A-Za-zÀ-ÿ]*)([A-Za-zÀ-ÿ]{6,})([^A-Za-zÀ-ÿ]*)$/);
+      if (!match) return token;
+      var core = match[2];
+      var norm = normalizeText(core).replace(/ /g, "");
+      if (norm.length !== core.length) return token;
+      for (var at = 2; at <= norm.length - 2; at++) {
+        var leftPart = norm.slice(0, at);
+        var rightPart = norm.slice(at);
+        if (GLUED_VOCAB[leftPart] && GLUED_VOCAB[rightPart]) {
+          return match[1] + core.slice(0, at) + " " + core.slice(at) + match[3];
+        }
+      }
+      return token;
+    }).join(" ");
+  }
+
+  /* ---------------- fusão das duas passadas de OCR ----------------
+     A segunda passada (PSM 6) pode ler melhor um campo e pior
+     outro. Fundir linha inteira pela confiança descartava a
+     leitura boa de fornecedor/histórico ("CASA DAS" virava
+     "CASADAS", "DIVERSOS" perdia o S). Aqui cada campo fica com a
+     melhor leitura: campo vazio completa, texto com espaços vence
+     o grudado de mesmo conteúdo, texto mais completo vence o
+     truncado que é prefixo dele. */
+  function detailTextScore(text) {
+    var value = String(text || "").trim();
+    if (!value) return -1;
+    var spaces = (value.match(/\s/g) || []).length;
+    var ellipsis = /\.\.\.|…/.test(value) ? 1 : 0;
+    return value.length + spaces * 4 - ellipsis * 6;
+  }
+
+  function betterDetailText(a, b) {
+    var left = String(a || "").trim();
+    var right = String(b || "").trim();
+    if (!left) return right;
+    if (!right) return left;
+    var normLeft = normalizeText(left).replace(/ /g, "");
+    var normRight = normalizeText(right).replace(/ /g, "");
+    if (normLeft === normRight) {
+      return detailTextScore(left) >= detailTextScore(right) ? left : right;
+    }
+    if (normRight.indexOf(normLeft) === 0) return right;
+    if (normLeft.indexOf(normRight) === 0) return left;
+    return detailTextScore(left) >= detailTextScore(right) ? left : right;
+  }
+
+  function mergeOcrRowPair(first, second) {
+    var best = (second.confidence || 0) > (first.confidence || 0) ? second : first;
+    var other = best === first ? second : first;
+    var supplier = betterDetailText(first.supplier, second.supplier);
+    var history = betterDetailText(first.history, second.history);
+    if (!supplier && !history) {
+      var description = betterDetailText(first.description, second.description);
+      var pipeAt = description.indexOf("|");
+      if (pipeAt >= 0) {
+        supplier = description.slice(0, pipeAt).trim();
+        history = description.slice(pipeAt + 1).trim();
+      } else {
+        supplier = description;
+      }
+    }
+    var dueDate = best.dueDate || other.dueDate || "";
+    var amount = best.amount !== "" && best.amount !== null && best.amount !== undefined
+      ? best.amount : other.amount;
+    var status = best.status || other.status || "";
+    var recovered = Number(!best.dueDate && Boolean(other.dueDate)) +
+      Number((best.amount === "" || best.amount === null) &&
+        other.amount !== "" && other.amount !== null) +
+      Number(!best.status && Boolean(other.status));
+    var issues = [];
+    (first.issues || []).concat(second.issues || []).forEach(function (issue) {
+      if (dueDate && /Vencimento não lido|Data não lida/.test(issue)) return;
+      if (status && /Situação não lida/.test(issue)) return;
+      if (amount !== "" && amount !== null && /Valor não lido/.test(issue)) return;
+      if ((supplier || history) && /Descrição não lida/.test(issue)) return;
+      if (issues.indexOf(issue) < 0) issues.push(issue);
+    });
+    return Object.assign({}, best, {
+      dueDate: dueDate,
+      amount: amount,
+      amountCents: amount === "" || amount === null
+        ? null : Math.round(Number(amount) * 100),
+      supplier: supplier,
+      history: history,
+      description: [supplier, history].filter(Boolean).join(" | "),
+      status: status,
+      confirmed: Boolean(first.confirmed || second.confirmed),
+      issues: issues,
+      confidence: Math.max(25, Math.min(100,
+        Math.max(first.confidence || 0, second.confidence || 0) - recovered * 5)),
+      ocrAmountMissing: amount === "" || amount === null
+    });
+  }
+
+  function mergeOcrRows(firstRows, secondRows) {
+    var first = Array.isArray(firstRows) ? firstRows : [];
+    var second = Array.isArray(secondRows) ? secondRows : [];
+    if (!first.length) return second;
+    if (!second.length) return first;
+    var usedSecond = {};
+    var merged = first.map(function (row, index) {
+      var bestIndex = -1;
+      var bestScore = -Infinity;
+      second.forEach(function (candidate, candidateIndex) {
+        if (usedSecond[candidateIndex]) return;
+        var score = 0;
+        var rowCents = row.amountCents !== null && row.amountCents !== undefined
+          ? row.amountCents : Math.round(Number(row.amount || 0) * 100);
+        var candCents = candidate.amountCents !== null && candidate.amountCents !== undefined
+          ? candidate.amountCents : Math.round(Number(candidate.amount || 0) * 100);
+        if (rowCents && candCents && rowCents === candCents) score += 50;
+        if (row.dueDate && candidate.dueDate && row.dueDate === candidate.dueDate) score += 20;
+        var a = normalizeText(row.description || row.supplier || "");
+        var b = normalizeText(candidate.description || candidate.supplier || "");
+        if (a && b) score += similarity(a, b) * 40;
+        score -= Math.abs(index - candidateIndex) * 2;
+        if (score > bestScore) { bestScore = score; bestIndex = candidateIndex; }
+      });
+      if (bestIndex < 0 || bestScore < 20) return row;
+      usedSecond[bestIndex] = true;
+      return mergeOcrRowPair(row, second[bestIndex]);
+    });
+    /* Linhas só da segunda passada entram se forem lançamento de
+       verdade (valor ou vencimento), sem duplicar as fundidas. */
+    second.forEach(function (row, index) {
+      if (usedSecond[index]) return;
+      var duplicate = merged.some(function (item) {
+        return item.amountCents !== null && row.amountCents !== null &&
+          item.amountCents === row.amountCents &&
+          normalizeText(item.description) === normalizeText(row.description);
+      });
+      if (!duplicate && (row.amountCents !== null || row.dueDate)) merged.push(row);
+    });
+    return merged;
+  }
+
   /* ---------------- função principal ---------------- */
 
   function emptyDiagnostics(explanation) {
@@ -1398,8 +1632,7 @@
       if (normalizeText(line.text) === normalizeText(best.headerText.replace(/\|/g, " "))) return;
       zoneWords = zoneWords.concat(line.words);
     });
-    cells.forEach(function (cell) { zoneWords = zoneWords.concat(cell.words); });
-    refineZones(cells, zoneWords);
+    refineZones(cells, zoneWords, medianHeight, opts);
 
     /* colunas usadas / ignoradas / opções de mapeamento */
     var usedCells = FIELDS.map(function (field) { return mapping.used[field]; })
@@ -1566,14 +1799,33 @@
         ? parseStatusText(extracted.status.text, mode)
         : { status: "", confirmed: false, issues: [] };
       function cleanDetailText(text) {
-        return String(text || "").replace(/\s+/g, " ")
-          .replace(/^[\s\-–—|•·]+|[\s|•·]+$/g, "").trim();
+        return splitGluedWords(String(text || "").replace(/\s+/g, " ")
+          .replace(/^[\s\-–—|•·]+|[\s|•·]+$/g, "").trim());
       }
       function extractDetailCell(cell) {
         if (!cell) return "";
         var chunks = splitChunks(wordsInZone(line.words, cell), medianHeight);
         var chunk = chooseChunk(chunks, cell, "description", opts);
-        return cleanDetailText(chunk ? chunk.text : "");
+        if (!chunk) return "";
+        var text = chunk.text;
+        var lastChunk = chunk;
+        for (var ci = chunks.indexOf(chunk) + 1; ci < chunks.length; ci++) {
+          var nextChunk = chunks[ci];
+          var gap = nextChunk.x0 - lastChunk.x1;
+          if (gap > medianHeight * 4) break;
+          /* Última letra separada pelo OCR ("DIVERSO" + "S") continua
+             a palavra, não é outra coluna: junta sem espaço. Trecho
+             vizinho dentro da mesma coluna reconhecida (nome
+             truncado "...COM CÂN...") também fica no campo; trecho
+             depois de vão grande continua fora (regra do espaço). */
+          if (/^[A-Za-zÀ-ÿ]$/.test(nextChunk.text.trim())) {
+            text += nextChunk.text.trim();
+          } else {
+            text += " " + nextChunk.text;
+          }
+          lastChunk = nextChunk;
+        }
+        return cleanDetailText(text);
       }
       var supplierText = "";
       var historyText = "";
@@ -1748,6 +2000,7 @@
 
   var api = {
     parsePrintWords: parsePrintWords,
+    mergeOcrRows: mergeOcrRows,
     version: "1.0.0",
     /* expostos para o hospedeiro/testes reutilizarem a mesma regra */
     _internals: {

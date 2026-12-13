@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v9-20261213-relatorio-whatsapp";
+const CACHE_NAME = "levfin-v10-20261213-relatorio-ocr-ajustes";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261213-relatorio-whatsapp",
-  "./core/ocr-print.js?v=20261212-layout-ocr",
-  "./core/levantamento-app.js?v=20261213-relatorio-whatsapp",
-  "./core/levantamento.css?v=20261213-relatorio-whatsapp",
-  "./core/levantamento.html?v=20261213-relatorio-whatsapp",
+  "./core/finance-core.js?v=20261213-relatorio-ocr-ajustes",
+  "./core/ocr-print.js?v=20261213-relatorio-ocr-ajustes",
+  "./core/levantamento-app.js?v=20261213-relatorio-ocr-ajustes",
+  "./core/levantamento.css?v=20261213-relatorio-ocr-ajustes",
+  "./core/levantamento.html?v=20261213-relatorio-ocr-ajustes",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261213-relatorio-whatsapp",
+  "./host/pages/pages-bootstrap.js?v=20261213-relatorio-ocr-ajustes",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

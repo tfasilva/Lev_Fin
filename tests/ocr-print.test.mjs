@@ -683,3 +683,91 @@ test("print separa fornecedor e histórico: colunas separadas e coluna única co
   assert.equal(parsedSingle.rows[0].supplier, "Papelaria Central");
   assert.equal(parsedSingle.rows[0].history, "NF 123");
 });
+
+test("print real compacto: Situação|Vencimento|Fornecedor|Histórico|Valor sem fundir colunas", () => {
+  /* Caso real do Thiago (13/12/2026): tabela compacta com setas de
+     ordenação no cabeçalho, situação em pílula "A pagar", fornecedor
+     comprido encostando no histórico e palavra grudada pelo OCR. */
+  const word = (text, x, y, w) => ({
+    text, confidence: 88,
+    bbox: { x0: x, y0: y, x1: x + (w || Math.max(18, text.length * 15)), y1: y + 27 }
+  });
+  const cell = (text, x, y) => {
+    const out = [];
+    let cursor = x;
+    text.split(/\s+/).filter(Boolean).forEach((token) => {
+      const w = Math.max(18, token.length * 15);
+      out.push(word(token, cursor, y, w));
+      cursor += w + 12;
+    });
+    return out;
+  };
+  const words = [
+    ...cell("Situação ..", 15, 15), ...cell("Vencimento ..", 189, 15),
+    ...cell("Fornecedor", 435, 15), ...cell("Histórico", 1158, 15),
+    ...cell("Valor", 2130, 15)
+  ];
+  const data = [
+    ["CASADAS CORES COMERCIO DE TINTAS LTDA", "6/6 NF 365865 MAT PINTURA - DEB. AUT.", "1.300,00"],
+    ["ASSOCIAÇÃO DOS AMIGOS DAS CRIANÇAS COM", "12/12 DOAÇÃO AACC", "500,00"],
+    ["CASADAS CORES COMERCIO DE TINTAS LTDA", "2/6 NF 373878 COMPRA DE TINTAS DIVERSOS", "2.483,00"],
+    ["HIDROIMPER IMPERMEABILIZANTES", "NF 32936 BROXA/MC-PROOF 100", "250,00"],
+    ["SAKUMA E CARAMELAC LTDA", "FL 60872 BETONEIRA - PERÍODO 12/11/2026 A 12/12/2026", "350,00"]
+  ];
+  data.forEach((row, index) => {
+    const y = 75 + index * 60;
+    words.push(...cell("A pagar", 15, y));
+    words.push(...cell("14/12/2026", 189, y));
+    words.push(...cell(row[0], 435, y));
+    words.push(...cell(row[1], 1158, y));
+    words.push(word(row[2], 2250 - row[2].length * 15, y));
+  });
+  /* fim truncado do fornecedor encostando na zona do histórico */
+  words.push(word("CÂN...", 1090, 135, 90));
+
+  const { rows, diagnostics } = OcrPrint.parsePrintWords(words, {
+    mode: "payments", imageWidth: 2283, imageHeight: 420,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents
+  });
+  assert.equal(diagnostics.found, true);
+  assert.deepEqual(diagnostics.usedColumns.map((c) => c.label),
+    ["Vencimento ..", "Valor", "Fornecedor", "Situação ..", "Histórico"]);
+  assert.equal(rows.length, 5);
+  assert.deepEqual(rows.map((r) => r.dueDate),
+    ["2026-12-14", "2026-12-14", "2026-12-14", "2026-12-14", "2026-12-14"]);
+  assert.deepEqual(rows.map((r) => r.status),
+    ["pending", "pending", "pending", "pending", "pending"]);
+  assert.deepEqual(rows.map((r) => r.amountCents),
+    [130000, 50000, 248300, 25000, 35000]);
+  assert.equal(rows[0].supplier, "CASA DAS CORES COMERCIO DE TINTAS LTDA");
+  assert.equal(rows[0].history, "6/6 NF 365865 MAT PINTURA - DEB. AUT.");
+  assert.equal(rows[1].supplier, "ASSOCIAÇÃO DOS AMIGOS DAS CRIANÇAS COM CÂN...");
+  assert.equal(rows[1].history, "12/12 DOAÇÃO AACC");
+  assert.equal(rows[2].supplier, "CASA DAS CORES COMERCIO DE TINTAS LTDA");
+  assert.equal(rows[2].history, "2/6 NF 373878 COMPRA DE TINTAS DIVERSOS");
+  assert.ok(rows.every((r) => !r.issues.some((i) => /não lido|não lida/.test(i))));
+});
+
+test("fusão das passadas fica com o melhor de cada campo, sem perder espaço nem letra final", () => {
+  const first = [{
+    dueDate: "", amount: 2483, amountCents: 248300, status: "",
+    supplier: "CASA DAS CORES COMERCIO DE TINTAS LTDA",
+    history: "2/6 NF 373878 COMPRA DE TINTAS DIVERSOS",
+    description: "CASA DAS CORES COMERCIO DE TINTAS LTDA | 2/6 NF 373878 COMPRA DE TINTAS DIVERSOS",
+    confidence: 70, issues: ["Vencimento não lido — confira", "Situação não lida — confirme"]
+  }];
+  const second = [{
+    dueDate: "2026-12-14", amount: 2483, amountCents: 248300, status: "pending",
+    supplier: "CASADAS CORES COMERCIO DE TINTAS LTDA",
+    history: "2/6 NF 373878 COMPRA DE TINTAS DIVERSO",
+    description: "CASADAS CORES COMERCIO DE TINTAS LTDA | 2/6 NF 373878 COMPRA DE TINTAS DIVERSO",
+    confidence: 88, issues: []
+  }];
+  const merged = OcrPrint.mergeOcrRows(first, second);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].dueDate, "2026-12-14");
+  assert.equal(merged[0].status, "pending");
+  assert.equal(merged[0].supplier, "CASA DAS CORES COMERCIO DE TINTAS LTDA");
+  assert.equal(merged[0].history, "2/6 NF 373878 COMPRA DE TINTAS DIVERSOS");
+  assert.deepEqual(merged[0].issues, []);
+});

@@ -656,7 +656,12 @@
     if (data.bank) lines.push(` · ${data.bank}`);
     lines.push(`💵 Saldo Atual: *${formatCentsBR(data.balanceCents)}*`);
     lines.push(`${data.finalCents >= 0 ? "🟢" : "🔴"} Saldo Final: *${formatCentsBR(data.finalCents)}*`);
-    if (data.receiptsCents) {
+    var hasReceipts = data.hasReceipts === true ||
+      (data.hasReceipts === undefined &&
+        (Boolean(data.receiptsCents) || days.some(function (day) {
+          return Array.isArray(day.receipts) && day.receipts.length > 0;
+        })));
+    if (hasReceipts) {
       lines.push(`📈 Saldo projetado com recebimentos: *${formatCentsBR(data.projectedCents)}*`);
     }
     days.filter((day) => day.hasMovement && day.balanceAfterCents < 0).forEach((day) => {
@@ -685,10 +690,18 @@
         lines.push("🆗 Sem lançamento para o dia.");
         return;
       }
-      (day.receipts || []).forEach((receipt) => {
-        lines.push(`📥 ${formatCentsBR(receipt.cents)} | ${receipt.description || "Recebimento"}${receipt.confirmed ? " (confirmado)" : ""}`);
+      /* Detalhe por data só com o que ainda precisa de aprovação:
+         pago/autorizado já foram analisados e ficam só nos totais
+         gerais. Recebimento também não entra no detalhe; ele aparece
+         no saldo projetado (quando existe) e na observação. */
+      var pendingGroups = (day.groups || []).filter((group) => {
+        if (group.kind) return group.kind === "open";
+        return /a autorizar|confirma/i.test(group.label || "");
       });
-      (day.groups || []).forEach((group) => {
+      if (!pendingGroups.length) {
+        lines.push("🆗 Sem lançamento a autorizar para o dia.");
+      }
+      pendingGroups.forEach((group) => {
         lines.push("");
         lines.push(`*${group.label}* | *${formatCentsBR(group.cents)}*`);
         (group.items || []).forEach((item) => {
@@ -699,8 +712,6 @@
       lines.push(`Total: *${formatCentsBR(day.totalCents)}* — ${sufficient
         ? "🟢 saldo suficiente para a data"
         : `🔴 saldo insuficiente para a data (faltam ${formatCentsBR(-day.balanceAfterCents)})`}`);
-      if (day.paidCents) lines.push(`Pago: *${formatCentsBR(day.paidCents)}*`);
-      if (day.authorizedCents) lines.push(`Autorizado: *${formatCentsBR(day.authorizedCents)}*`);
       if (day.pendingCents) lines.push(`A Autorizar: *${formatCentsBR(day.pendingCents)}*`);
     });
     lines.push(WHATSAPP_REPORT_SEPARATOR);

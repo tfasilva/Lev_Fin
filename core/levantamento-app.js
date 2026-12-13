@@ -1170,32 +1170,11 @@
       }
 
       function chooseMoreReliableRows(firstRows, secondRows) {
-        if (!firstRows.length) return secondRows;
-        if (!secondRows.length) return firstRows;
-        if (secondRows.length !== firstRows.length) return secondRows.length > firstRows.length ? secondRows : firstRows;
-        return firstRows.map((first, index) => {
-          const second = secondRows[index];
-          const best = second.confidence > first.confidence ? second : first;
-          const other = best === first ? second : first;
-          const dueDate = best.dueDate || other.dueDate;
-          const amount = best.amount !== "" ? best.amount : other.amount;
-          const description = best.description || other.description;
-          const status = best.status || other.status;
-          const recoveredFields = Number(!best.dueDate && Boolean(other.dueDate))
-            + Number(best.amount === "" && other.amount !== "")
-            + Number(!best.description && Boolean(other.description))
-            + Number(!best.status && Boolean(other.status));
-          const confidence = Math.max(best.confidence, other.confidence) - recoveredFields * 5;
-          return {
-            ...best,
-            dueDate,
-            amount,
-            description,
-            status,
-            confidence: Math.max(25, Math.min(100, confidence)),
-            ocrAmountMissing: amount === ""
-          };
-        });
+        const engine = typeof LevFinOcrPrint !== "undefined" ? LevFinOcrPrint : null;
+        if (engine && typeof engine.mergeOcrRows === "function") {
+          return engine.mergeOcrRows(firstRows, secondRows);
+        }
+        return secondRows.length > firstRows.length ? secondRows : firstRows;
       }
       async function refineOcrAmounts(rows, sourceCanvas, worker) {
         for (let index = 0; index < rows.length; index++) {
@@ -1331,7 +1310,7 @@
 
           const worker = await getOcrWorker();
           $("ocrStatus").textContent = "Identificando colunas e linhas financeiras…";
-          const result = await worker.recognize(canvas, {}, { blocks: true });
+          const result = await worker.recognize(canvas, { preserve_interword_spaces: "1" }, { blocks: true });
           const words = result.data.words || [];
           state.importWords = words;
           state.importImageSize = { width: canvas.width, height: canvas.height };
@@ -1339,10 +1318,10 @@
           let parsed = parsePrintWords(words, canvas.width, canvas.height, state.importMapping);
           state.importRows = parsed.rows;
           state.importDiagnostics = parsed.diagnostics;
-          const needsSecondPass = !state.importRows.length || state.importRows.some((row) => !row.dueDate || row.amount === "" || !row.description);
+          const needsSecondPass = !state.importRows.length || state.importRows.some((row) => !row.dueDate || row.amount === "" || !row.description || (state.importMode !== "receipts" && !row.status) || row.confidence < 80);
           if (needsSecondPass) {
             $("ocrStatus").textContent = "Conferindo campos não reconhecidos…";
-            const secondPass = await worker.recognize(canvas, { tessedit_pageseg_mode: "6" }, { blocks: true });
+            const secondPass = await worker.recognize(canvas, { tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" }, { blocks: true });
             const secondWords = secondPass.data.words || [];
             const secondParsed = parsePrintWords(secondWords, canvas.width, canvas.height, state.importMapping);
             const mergedRows = chooseMoreReliableRows(state.importRows, secondParsed.rows);
@@ -1392,27 +1371,27 @@
               </div>
             </div>
             <div class="import-fields">
-              <div>
+              <div class="import-field import-field-date">
                 <label>${isReceiptImport ? "Data do recebimento" : "Vencimento"}</label>
                 <input type="date" class="${row.dueDate ? "" : "ocr-field-missing"}" data-import-field="dueDate" value="${escapeHTML(row.dueDate)}">
               </div>
-              <div>
+              <div class="import-field import-field-amount">
                 <label>Valor (R$)</label>
                 ${row.amountConflict ? `<small class="import-conflict-hint">Tabela: ${escapeHTML(formatReviewAmount(row.ocrAmountOriginal))} | releitura: ${escapeHTML(formatReviewAmount(row.ocrAmountSuggestion))}</small>` : ""}
                 <input type="text" inputmode="decimal" class="${row.amount === "" ? "ocr-field-missing" : ""}" data-import-field="amount" value="${escapeHTML(formatReviewAmount(row.amount))}">
               </div>
-              <div>
+              <div class="import-field import-field-supplier">
                 <label>${isReceiptImport ? "Cliente / Origem" : "Fornecedor"}</label>
                 <input type="text" maxlength="300" class="${ensureDetailParts(row).supplier ? "" : "ocr-field-missing"}" data-import-field="supplier" value="${escapeHTML(row.supplier || "")}">
               </div>
-              <div>
+              <div class="import-field import-field-history">
                 <label>Histórico</label>
                 <input type="text" maxlength="300" data-import-field="history" value="${escapeHTML(row.history || "")}">
               </div>
-              ${isReceiptImport ? `<div>
+              ${isReceiptImport ? `<div class="import-field import-field-status">
                 <label>Confirmado</label>
                 <label class="receipt-confirmed"><input type="checkbox" data-import-field="confirmed"${row.confirmed ? " checked" : ""}> Recebimento confirmado</label>
-              </div>` : `<div>
+              </div>` : `<div class="import-field import-field-status">
                 <label>Situação</label>
                 <select data-import-field="status" class="${row.status ? "" : "ocr-field-missing"}">
                   <option value=""${!row.status ? " selected" : ""}>⚠️ Confirme a situação</option>
@@ -3112,7 +3091,9 @@
         const lines = Core.whatsappBalanceObservationLines(days);
         lines.push(WHATSAPP_SEPARATOR);
         lines.push(`💵 Saldo após pagamentos em aberto: *${formatCentsBR(summary.afterOpenCents)}*`);
-        lines.push(`📈 Saldo projetado com recebimentos: *${formatCentsBR(summary.projectedCents)}*`);
+        if (byDate.some((day) => day.receipts.length)) {
+          lines.push(`📈 Saldo projetado com recebimentos: *${formatCentsBR(summary.projectedCents)}*`);
+        }
         return lines.join("\n");
       }
 
@@ -3175,6 +3156,7 @@
               const methodConfig = type ? getRemittanceMethodConfig(type) : null;
               const label = `${getStatusConfig(payment.status).label}${methodConfig ? " · " + methodConfig.label : ""}${remittanceDate ? " " + dateBR(remittanceDate) : ""}`;
               groupsByKey.set(key, {
+                kind: statusCountAs(payment.status),
                 label,
                 order: statusDisplayOrder[statusCountAs(payment.status)] ?? 9,
                 cents: 0,
@@ -3213,6 +3195,7 @@
           finalCents: summary.afterOpenCents,
           projectedCents: summary.projectedCents,
           receiptsCents: summary.receiptsCents,
+          hasReceipts: byDate.some((day) => day.receipts.length),
           paidAfterBalanceUpdateCents: summary.paidAfterBalanceUpdateCents,
           outOfPeriodCount: summary.outOfPeriodPayments + summary.outOfPeriodReceipts,
           totalGeneralCents: summary.payableCents,
@@ -3251,8 +3234,9 @@
           ...focus.receipts.map((receipt) => ({ cents: Core.amountCentsOf(receipt), text: (receipt.description || "Recebimento").trim(), receipt: true }))
         ] : [];
         const shown = items.slice(0, 8);
+        const hasReceipts = byDate.some((day) => day.receipts.length);
         const width = 1080;
-        const height = 1180 + shown.length * 64 + (items.length > shown.length ? 56 : 0);
+        const height = (hasReceipts ? 1180 : 1006) + shown.length * 64 + (items.length > shown.length ? 56 : 0);
         const canvas = document.createElement("canvas");
         canvas.width = width; canvas.height = height;
         const ctx = canvas.getContext("2d");
@@ -3287,7 +3271,9 @@
           y += 174;
         };
         balanceBox("Saldo Final", summary.afterOpenCents, summary.afterOpenCents >= 0 ? green : red);
-        balanceBox("Saldo projetado com recebimentos", summary.projectedCents, summary.projectedCents >= 0 ? green : red);
+        if (hasReceipts) {
+          balanceBox("Saldo projetado com recebimentos", summary.projectedCents, summary.projectedCents >= 0 ? green : red);
+        }
         ctx.fillStyle = muted; ctx.font = "500 32px system-ui, sans-serif";
         ctx.fillText(`Saldo Atual: ${formatCentsBR(summary.balanceCents)}`, 56, y + 6); y += 58;
         if (pendingPayments.length || insufficient.length) {
