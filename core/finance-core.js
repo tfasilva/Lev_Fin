@@ -160,6 +160,7 @@
       paidAfterBalanceUpdateCents: 0,
       openForBalanceCents: 0,
       receiptsCents: 0,
+      receiptsAlreadyInBalanceCents: 0,
       afterOpenCents: 0,
       projectedCents: 0,
       outOfPeriodPayments: 0,
@@ -206,7 +207,11 @@
       }
       const cents = amountCentsOf(receipt);
       if (cents < 0) summary.invalidAmounts += 1;
-      summary.receiptsCents += cents;
+      // Recebimento confirmado que já entrou no saldo informado não soma
+      // de novo na projeção (espelho da regra dos pagos já debitados).
+      // Sem a marca (manual/OCR/Pages), o comportamento é o de sempre.
+      if (receipt && receipt.jaNoSaldo === true) summary.receiptsAlreadyInBalanceCents += cents;
+      else summary.receiptsCents += cents;
     });
     summary.afterOpenCents = summary.balanceCents - summary.openForBalanceCents;
     summary.projectedCents = summary.afterOpenCents + summary.receiptsCents;
@@ -218,7 +223,7 @@
     const total = {
       balanceCents: 0, payableCents: 0, paidCents: 0, authorizedCents: 0,
       pendingCents: 0, openStatusCents: 0, paidAlreadyDebitedCents: 0,
-      paidAfterBalanceUpdateCents: 0, openForBalanceCents: 0, receiptsCents: 0,
+      paidAfterBalanceUpdateCents: 0, openForBalanceCents: 0, receiptsCents: 0, receiptsAlreadyInBalanceCents: 0,
       afterOpenCents: 0, projectedCents: 0, outOfPeriodPayments: 0,
       outOfPeriodReceipts: 0, undatedPayments: 0, invalidAmounts: 0, inconsistent: false
     };
@@ -466,6 +471,156 @@
     return { accepted, duplicates };
   }
 
+
+  /* ---------------------------------------------------------------------
+     Etapa 3 da interligação: semente externa (parcelas/saldo/previsão do
+     gestão) mesclada ao dia sem duplicar e sem apagar linha manual/OCR.
+     O vínculo é `origemLancamentoId`; atualizar de novo atualiza a mesma
+     linha. Autorização local é preservada enquanto a parcela segue aberta;
+     baixa/reabertura vindas do gestão vencem a situação local. Linha
+     vinculada que some da semente NÃO é apagada em silêncio: fica marcada
+     `origemAusente` para conferência. Pages não usa esta função. */
+  function externalOriginKey(item) {
+    const id = item && typeof item.origemLancamentoId === "string"
+      ? item.origemLancamentoId.trim() : "";
+    return id ? "gestao:" + id : "";
+  }
+
+  function clonePlain(value) {
+    return JSON.parse(JSON.stringify(value || {}));
+  }
+
+  function validInstantISO(value) {
+    return typeof value === "string" && !Number.isNaN(Date.parse(value))
+      ? new Date(value).toISOString() : "";
+  }
+
+  function mergeExternalSeed(company, seed, options) {
+    const opts = options || {};
+    const statusKind = typeof opts.statusKind === "function" ? opts.statusKind : () => "open";
+    const paidStatusId = opts.paidStatusId || "paid";
+    const openStatusId = opts.openStatusId || "pending";
+    const next = clonePlain(company);
+    if (!Array.isArray(next.payments)) next.payments = [];
+    if (!Array.isArray(next.receipts)) next.receipts = [];
+    const stats = {
+      paymentsAdded: 0, paymentsUpdated: 0, receiptsAdded: 0, receiptsUpdated: 0,
+      reopened: 0, settled: 0, missingLinked: 0, rejected: 0,
+      balanceApplied: false, balanceDivergenceCents: null
+    };
+    const seedCompany = seed && seed.company && typeof seed.company === "object" ? seed.company : {};
+    const generatedAtISO = validInstantISO(seed && seed.generatedAtISO) || new Date().toISOString();
+    if (Number.isSafeInteger(seedCompany.balanceCents)) {
+      next.externalBalanceCents = seedCompany.balanceCents;
+      stats.balanceDivergenceCents = seedCompany.balanceCents - balanceCentsOf(next);
+      if (opts.applyBalance === true) {
+        next.balanceCents = seedCompany.balanceCents;
+        next.balance = seedCompany.balanceCents / 100;
+        next.balanceUpdatedAtISO = validInstantISO(seedCompany.balanceUpdatedAtISO) || generatedAtISO;
+        stats.balanceApplied = true;
+        stats.balanceDivergenceCents = 0;
+      }
+    }
+    if (Number.isSafeInteger(seedCompany.forecastCents)) next.externalForecastCents = seedCompany.forecastCents;
+    if (typeof seedCompany.balanceSourceLabel === "string") next.externalBalanceSourceLabel = seedCompany.balanceSourceLabel.slice(0, 200);
+    if (typeof seedCompany.forecastLabel === "string") next.externalForecastLabel = seedCompany.forecastLabel.slice(0, 200);
+    next.externalGeneratedAtISO = generatedAtISO;
+    next.externalWarnings = Array.isArray(seed && seed.warnings)
+      ? seed.warnings.filter((w) => typeof w === "string").slice(0, 20).map((w) => w.slice(0, 300)) : [];
+    const balanceUpdatedMs = balanceUpdatedAtMs(next);
+
+    const mergeList = (current, incoming, isReceipt) => {
+      const byOrigin = new Map();
+      current.forEach((item) => {
+        const key = externalOriginKey(item);
+        if (key && !byOrigin.has(key)) byOrigin.set(key, item);
+      });
+      const seen = new Set();
+      (Array.isArray(incoming) ? incoming : []).forEach((raw) => {
+        const key = externalOriginKey(raw);
+        const date = isReceipt ? raw && raw.date : raw && raw.dueDate;
+        const cents = raw && Number.isSafeInteger(raw.amountCents) ? raw.amountCents : null;
+        if (!key || seen.has(key) || !isValidISODate(date) || cents === null || cents < 0) {
+          stats.rejected += 1;
+          return;
+        }
+        seen.add(key);
+        let item = byOrigin.get(key);
+        const existed = Boolean(item);
+        if (!item) {
+          item = {};
+          current.push(item);
+          byOrigin.set(key, item);
+        }
+        const wasPaid = isReceipt ? item.confirmed === true : statusKind(item) === "paid";
+        item.origemLancamentoId = raw.origemLancamentoId.trim();
+        item.origemTipo = isReceipt ? "receber" : "pagar";
+        if (typeof raw.origemParcelaInfo === "string" && raw.origemParcelaInfo) item.origemParcelaInfo = raw.origemParcelaInfo.slice(0, 20);
+        else delete item.origemParcelaInfo;
+        if (typeof raw.origemFaturaId === "string" && raw.origemFaturaId) item.origemFaturaId = raw.origemFaturaId.slice(0, 120);
+        else delete item.origemFaturaId;
+        if (typeof raw.origemConta === "string" && raw.origemConta) item.origemConta = raw.origemConta.slice(0, 160);
+        else delete item.origemConta;
+        if (typeof raw.origemSituacao === "string") item.origemSituacao = raw.origemSituacao.slice(0, 80);
+        delete item.origemAusente;
+        item.amountCents = cents;
+        item.amount = cents / 100;
+        item.supplier = typeof raw.supplier === "string" ? raw.supplier.slice(0, 300) : "";
+        item.history = typeof raw.history === "string" ? raw.history.slice(0, 300) : "";
+        item.description = composeDetail(item.supplier, item.history) ||
+          (typeof raw.description === "string" ? raw.description.slice(0, 600) : "");
+        if (isReceipt) {
+          item.date = date;
+          item.confirmed = raw.confirmed === true;
+          const confirmedAt = validInstantISO(raw.confirmedAt);
+          if (item.confirmed && confirmedAt) item.confirmedAt = confirmedAt;
+          else delete item.confirmedAt;
+          const confirmedMs = confirmedAt ? Date.parse(confirmedAt) : null;
+          item.jaNoSaldo = Boolean(item.confirmed && (
+            (confirmedMs !== null && balanceUpdatedMs !== null && confirmedMs <= balanceUpdatedMs) ||
+            (confirmedMs === null && raw.jaNoSaldo === true)
+          ));
+          if (!item.jaNoSaldo) delete item.jaNoSaldo;
+          if (existed) stats.receiptsUpdated += 1; else stats.receiptsAdded += 1;
+        } else {
+          item.dueDate = date;
+          const seedPaid = statusKind(raw) === "paid" || raw.paid === true;
+          if (seedPaid) {
+            item.status = paidStatusId;
+            item.paidAt = validInstantISO(raw.paidAt) || item.paidAt || generatedAtISO;
+            item.remittanceType = "";
+            item.remittanceDate = "";
+            item.manualType = "";
+            if (!wasPaid && existed) stats.settled += 1;
+          } else {
+            if (wasPaid) stats.reopened += 1;
+            if (!existed || wasPaid || statusKind(item) === "paid") item.status = raw.status || openStatusId;
+            delete item.paidAt;
+            if (typeof raw.remittanceType === "string" && raw.remittanceType && !item.remittanceType) {
+              item.remittanceType = raw.remittanceType.slice(0, 80);
+            }
+            if (!item.remittanceType) item.remittanceType = "gestao";
+          }
+          if (existed) stats.paymentsUpdated += 1; else stats.paymentsAdded += 1;
+        }
+        if (!wasPaid && (isReceipt ? item.confirmed === true : statusKind(item) === "paid") && existed && isReceipt) stats.settled += 1;
+      });
+      current.forEach((item) => {
+        const key = externalOriginKey(item);
+        const expectedType = isReceipt ? "receber" : "pagar";
+        if (key && item.origemTipo === expectedType && !seen.has(key)) {
+          item.origemAusente = true;
+          stats.missingLinked += 1;
+        }
+      });
+      return current;
+    };
+
+    next.payments = mergeList(next.payments, seed && seed.payments, false);
+    next.receipts = mergeList(next.receipts, seed && seed.receipts, true);
+    return { company: next, stats };
+  }
+
   const api = {
     parseMoneyToCents,
     centsFromValue,
@@ -496,7 +651,9 @@
     splitDetailParts,
     composeDetail,
     importKey,
-    dedupeImportRows
+    dedupeImportRows,
+    externalOriginKey,
+    mergeExternalSeed
   };
 
   global.LevFinCore = api;

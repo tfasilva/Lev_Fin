@@ -10,6 +10,7 @@
       </div>
       <div class="actions">
         <button class="button" id="newReportButton" type="button" title="Novo Levantamento">＋ Novo</button>
+        <button class="button hidden" id="refreshExternalButton" type="button" title="Montar o dia com parcelas, saldo e previsão do gestão, sem duplicar">↻ Atualizar do gestão</button>
         <button class="button" id="exportCsvButton" type="button" title="Exportar dados para Excel/Sheets">📊 Excel</button>
         <button class="button" id="printPdfButton" type="button" title="Salvar PDF">📄 PDF</button>
         <button class="button primary" id="saveReportButton" type="button" title="Salvar Levantamento">💾 Salvar</button>
@@ -88,6 +89,8 @@
           <p class="panel-description">Selecione a empresa, informe o saldo disponível e lance os pagamentos com status e remessa.</p>
         </div>
       </div>
+
+      <div class="external-seed-info hidden" id="externalSeedInfo" aria-live="polite"></div>
 
       <nav class="company-tabs-container">
         <div class="company-tabs" id="companyTabs" aria-label="Selecionar empresa"></div>
