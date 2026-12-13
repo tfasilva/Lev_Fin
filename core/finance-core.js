@@ -416,6 +416,25 @@
       .join(" | ");
   }
 
+  /* Detalhes em dois campos: "Fornecedor" e "Histórico". O sistema monta
+     "Fornecedor | Histórico" na exibição e em todas as saídas; registro
+     antigo salvo num campo só com "|" manual abre dividido no primeiro
+     "|". Lado vazio não deixa separador sobrando. */
+  function splitDetailParts(value) {
+    const text = String(value || "");
+    const at = text.indexOf("|");
+    if (at < 0) return { supplier: normalizeDetailSeparators(text), history: "" };
+    return {
+      supplier: normalizeDetailSeparators(text.slice(0, at)),
+      history: normalizeDetailSeparators(text.slice(at + 1))
+    };
+  }
+
+  function composeDetail(supplier, history) {
+    return [normalizeDetailSeparators(supplier), normalizeDetailSeparators(history)]
+      .filter(Boolean).join(" | ");
+  }
+
   function normalizeDescription(value) {
     return String(value || "")
       .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -474,6 +493,8 @@
     previousDayRolloverPlan,
     normalizeDescription,
     normalizeDetailSeparators,
+    splitDetailParts,
+    composeDetail,
     importKey,
     dedupeImportRows
   };

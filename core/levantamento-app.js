@@ -826,6 +826,21 @@
         });
       }
 
+      /* Garante Fornecedor/Histórico separados no item (registro antigo
+         com "|" manual abre dividido no primeiro "|") e mantém
+         description sempre montada "Fornecedor | Histórico" para tela,
+         WhatsApp, cartão, PDF, Excel, backup e deduplicação. */
+      function ensureDetailParts(item) {
+        if (!item) return item;
+        if (typeof item.supplier !== "string" || typeof item.history !== "string") {
+          const parts = Core.splitDetailParts(item.description || "");
+          if (typeof item.supplier !== "string") item.supplier = parts.supplier;
+          if (typeof item.history !== "string") item.history = parts.history;
+        }
+        item.description = Core.composeDetail(item.supplier, item.history);
+        return item;
+      }
+
       function parseBrazilianAmount(value) {
         const cents = Core.parseMoneyToCents(value, { ocr: true });
         return cents === null ? null : cents / 100;
@@ -1174,9 +1189,13 @@
                 ${row.amountConflict ? `<small class="import-conflict-hint">Tabela: ${escapeHTML(formatReviewAmount(row.ocrAmountOriginal))} | releitura: ${escapeHTML(formatReviewAmount(row.ocrAmountSuggestion))}</small>` : ""}
                 <input type="text" inputmode="decimal" class="${row.amount === "" ? "ocr-field-missing" : ""}" data-import-field="amount" value="${escapeHTML(formatReviewAmount(row.amount))}">
               </div>
-              <div class="wide">
-                <label>${isReceiptImport ? "Cliente / Origem" : "Fornecedor / Histórico"}</label>
-                <input type="text" maxlength="600" class="${row.description ? "" : "ocr-field-missing"}" data-import-field="description" value="${escapeHTML(row.description)}">
+              <div>
+                <label>${isReceiptImport ? "Cliente / Origem" : "Fornecedor"}</label>
+                <input type="text" maxlength="300" class="${ensureDetailParts(row).supplier ? "" : "ocr-field-missing"}" data-import-field="supplier" value="${escapeHTML(row.supplier || "")}">
+              </div>
+              <div>
+                <label>Histórico</label>
+                <input type="text" maxlength="300" data-import-field="history" value="${escapeHTML(row.history || "")}">
               </div>
               ${isReceiptImport ? `<div>
                 <label>Confirmado</label>
@@ -1219,9 +1238,11 @@
               const parsedAmount = parseReviewAmount(input.value);
               state.importRows[index].amount = input.value.trim() === "" ? "" : (parsedAmount !== null && Number.isFinite(parsedAmount) ? parsedAmount : "");
             } else if (field === "confirmed") state.importRows[index].confirmed = input.checked;
-            else if (field === "description" && event.type === "blur") {
-              state.importRows[index].description = Core.normalizeDetailSeparators(input.value);
-              input.value = state.importRows[index].description;
+            else if (field === "supplier" || field === "history") {
+              ensureDetailParts(state.importRows[index]);
+              state.importRows[index][field] = event.type === "blur" ? Core.normalizeDetailSeparators(input.value) : input.value;
+              if (event.type === "blur") input.value = state.importRows[index][field];
+              state.importRows[index].description = Core.composeDetail(state.importRows[index].supplier, state.importRows[index].history);
             }
             else state.importRows[index][field] = input.value;
             if (field === "dueDate" && methodRequiresDate(state.importRows[index].remittanceType)) {
@@ -1234,13 +1255,13 @@
               return;
             }
 
-            const needsValue = ["dueDate", "amount", "description", "status"].includes(field);
+            const needsValue = ["dueDate", "amount", "supplier", "status"].includes(field);
             input.classList.toggle("ocr-field-missing", needsValue && !input.value);
             renderOcrSummary();
           };
           input.addEventListener("input", update);
           input.addEventListener("change", update);
-          if (input.dataset.importField === "description") {
+          if (input.dataset.importField === "supplier" || input.dataset.importField === "history") {
             bindDetailSeparator(input, () => update({ type: "blur" }));
           }
           if (input.dataset.importField === "amount") {
@@ -1330,7 +1351,7 @@
           }
         });
         const { accepted, duplicates } = Core.dedupeImportRows(state.importRows, company.payments || [], true);
-        company.payments.push(...accepted.map(({ dueDate, amount, description, status }) => {
+        company.payments.push(...accepted.map((row) => { const { dueDate, amount, description, status } = row; const parts = Core.splitDetailParts(description);
           const needsRem = statusRequiresRemittance(status);
           const method = firstRemittanceId();
           const amountCents = Core.centsFromValue(amount);
@@ -1338,7 +1359,9 @@
             dueDate,
             amount: amountCents / 100,
             amountCents,
-            description: description.trim(),
+            description: Core.composeDetail(row.supplier ?? parts.supplier, row.history ?? parts.history),
+            supplier: row.supplier ?? parts.supplier,
+            history: row.history ?? parts.history,
             status,
             remittanceType: needsRem ? method : "",
             remittanceDate: needsRem && methodRequiresDate(method) ? dueDate : "",
@@ -1368,7 +1391,7 @@
         const { accepted, duplicates } = Core.dedupeImportRows(state.importRows, existing, false);
         getCompanyReceipts(company).push(...accepted.map((row) => { const { dueDate, amount, description } = row;
           const amountCents = Core.centsFromValue(amount);
-          return { date: dueDate, amount: amountCents / 100, amountCents, description: description.trim(), confirmed: row.confirmed === true };
+          const parts = Core.splitDetailParts(description); return { date: dueDate, amount: amountCents / 100, amountCents, description: Core.composeDetail(row.supplier ?? parts.supplier, row.history ?? parts.history), supplier: row.supplier ?? parts.supplier, history: row.history ?? parts.history, confirmed: row.confirmed === true };
         }));
         state.importRows = [];
         state.importMode = "payments";
@@ -1431,7 +1454,7 @@
                 <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(receipt.amount))}">
               </td>
               <td class="description-cell" data-label="Descrição / Origem">
-                <input aria-label="Descrição do recebimento" type="text" maxlength="600" placeholder="Cliente  depósito  transferência (dois espaços viram |)" data-field="description" value="${escapeHTML(receipt.description || "")}">
+                <div class="detail-fields"><input aria-label="Cliente / Origem" type="text" maxlength="300" placeholder="Cliente / Origem" data-field="supplier" value="${escapeHTML(ensureDetailParts(receipt).supplier || "")}"><input aria-label="Histórico do recebimento" type="text" maxlength="300" placeholder="Histórico" data-field="history" value="${escapeHTML(receipt.history || "")}"></div>
               </td>
               <td class="col-center" data-label="Confirmado">
                 <label class="confirm-toggle" title="Recebimento confirmado">
@@ -1452,7 +1475,7 @@
           const field = input.dataset.field;
           input.addEventListener("change", updateReceiptFromInput);
           if (field !== "date") input.addEventListener("input", updateReceiptFromInput);
-          if (field === "description") {
+          if (field === "supplier" || field === "history") {
             bindDetailSeparator(input, () => updateReceiptFromInput({ target: input }));
           }
           if (field === "amount") {
@@ -1507,6 +1530,10 @@
           receipt.amountCents = parseAmountCents(event.target.value);
         } else if (field === "confirmed") {
           receipt.confirmed = Boolean(event.target.checked);
+        } else if (field === "supplier" || field === "history") {
+          ensureDetailParts(receipt);
+          receipt[field] = event.target.value;
+          receipt.description = Core.composeDetail(receipt.supplier, receipt.history);
         } else if (field === "date") {
           if (!/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) return;
           receipt[field] = event.target.value;
@@ -1666,7 +1693,7 @@
             <tr class="payment-column-titles-row">
               <th class="col-title">Vencimento</th>
               <th class="col-title">Valor</th>
-              <th class="col-title">Descrição / Fornecedor</th>
+              <th class="col-title">Fornecedor / Histórico</th>
               <th class="col-title">Situação</th>
               <th class="col-title">Método / Remessa</th>
               <th class="col-title">Ações</th>
@@ -1707,8 +1734,11 @@
               <td data-label="Valor (R$)">
                 <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(payment.amount))}">
               </td>
-              <td class="description-cell" data-label="Descrição / Fornecedor">
-                <input aria-label="Descrição" type="text" maxlength="600" placeholder="Fornecedor  nota fiscal  histórico (dois espaços viram |)" data-field="description" value="${escapeHTML(payment.description || "")}">
+              <td class="description-cell" data-label="Fornecedor / Histórico">
+                <div class="detail-fields">
+                  <input aria-label="Fornecedor" type="text" maxlength="300" placeholder="Fornecedor" data-field="supplier" value="${escapeHTML(ensureDetailParts(payment).supplier || "")}">
+                  <input aria-label="Histórico" type="text" maxlength="300" placeholder="Histórico" data-field="history" value="${escapeHTML(payment.history || "")}">
+                </div>
               </td>
               <td data-label="Situação">
                 <select aria-label="Situação" data-field="status">
@@ -1785,7 +1815,7 @@
               scheduleAutoSave();
             });
           }
-          if (field === "description") {
+          if (field === "supplier" || field === "history") {
             bindDetailSeparator(input, () => updatePaymentFromInput({ target: input }));
           }
           if (input.dataset.field === "amount") {
@@ -1930,6 +1960,10 @@
           } else if (!methodRequiresDate(payment.remittanceType)) {
             payment.remittanceDate = "";
           }
+        } else if (field === "supplier" || field === "history") {
+          ensureDetailParts(payment);
+          payment[field] = event.target.value;
+          payment.description = Core.composeDetail(payment.supplier, payment.history);
         } else {
           payment[field] = event.target.value;
           if (field === "dueDate") {
@@ -3280,7 +3314,9 @@
           dueDate: chosenDueDate,
           amount: amountCents === "" ? "" : amountCents / 100,
           amountCents,
-          description: info.description || "",
+          description: Core.composeDetail(info.supplier ?? Core.splitDetailParts(info.description || "").supplier, info.history ?? Core.splitDetailParts(info.description || "").history),
+          supplier: info.supplier ?? Core.splitDetailParts(info.description || "").supplier,
+          history: info.history ?? Core.splitDetailParts(info.description || "").history,
           status: statusId,
           remittanceType: remType,
           remittanceDate: needsRem && methodRequiresDate(remType) ? (info.remittanceDate || chosenDueDate || "") : "",
@@ -3331,7 +3367,7 @@
         dateInput.value = defaultDate;
         const amountInput = $("newPaymentAmountInput");
         if (amountInput) amountInput.value = "";
-        const descInput = $("newPaymentDescriptionInput");
+        const descInput = $("newPaymentSupplierInput", "newPaymentHistoryInput");
         if (descInput) descInput.value = "";
         const statusSel = $("newPaymentStatusInput");
         if (statusSel) statusSel.innerHTML = statusOptionsHTML(firstStatusId());
@@ -4025,7 +4061,7 @@
         $("addPaymentButton").addEventListener("click", addPayment);
         $("newPaymentStatusInput").addEventListener("change", updateNewPaymentDialogGroups);
         $("newPaymentRemittanceTypeInput").addEventListener("change", updateNewPaymentDialogGroups);
-        ["newPaymentDueDateInput", "newPaymentAmountInput", "newPaymentDescriptionInput", "newPaymentManualTypeInput"].forEach((id) => {
+        ["newPaymentDueDateInput", "newPaymentAmountInput", "newPaymentSupplierInput", "newPaymentHistoryInput", "newPaymentManualTypeInput"].forEach((id) => {
           const el = $(id);
           if (!el) return;
           el.addEventListener("keydown", (e) => {
@@ -4049,10 +4085,12 @@
               $("newPaymentAmountInput").focus();
               return;
             }
-            const descVal = Core.normalizeDetailSeparators($("newPaymentDescriptionInput").value || "");
+            const supplierVal = Core.normalizeDetailSeparators($("newPaymentSupplierInput").value || "");
+            const historyVal = Core.normalizeDetailSeparators($("newPaymentHistoryInput").value || "");
+            const descVal = Core.composeDetail(supplierVal, historyVal);
             if (!descVal) {
               notify("Informe a descrição / fornecedor.", true);
-              $("newPaymentDescriptionInput").focus();
+              $("newPaymentSupplierInput").focus();
               return;
             }
             const statusVal = $("newPaymentStatusInput").value;
@@ -4070,6 +4108,8 @@
               dueDate: val,
               amount: amountVal,
               description: descVal,
+              supplier: supplierVal,
+              history: historyVal,
               status: statusVal,
               remittanceType: remVal,
               manualType: manualVal,

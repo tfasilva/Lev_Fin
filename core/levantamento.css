@@ -2418,3 +2418,8 @@ select.manual-type-select.is-empty option {
   border: 1px solid var(--line);
   border-radius: 16px;
 }
+
+/* Detalhes em dois campos: Fornecedor e Histórico empilhados; o
+   sistema monta "Fornecedor | Histórico" nas saídas. */
+.detail-fields { display: grid; gap: 6px; }
+.detail-fields input { width: 100%; }
