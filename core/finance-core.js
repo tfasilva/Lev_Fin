@@ -621,6 +621,95 @@
     return { company: next, stats };
   }
 
+  /* Relatório do WhatsApp por empresa (modelo do Thiago, 13/12/2026).
+     Formatador puro: o app prepara os dados (mesmos números da tela via
+     companySummary) e aqui só monta o texto que o analista manda para o
+     Master aprovar. Por isso o método/remessa aparece em cada grupo:
+     remessa tem processo no banco (aprova o lançamento e, após 1 hora,
+     o pagamento); manual o Master só entra e aprova.
+     Correspondência com a tela: "Saldo Atual" = saldo bancário atual;
+     "Saldo Final" = saldo após pagamentos em aberto; a linha de
+     recebimentos, quando existe, é o saldo projetado com recebimentos. */
+  const WHATSAPP_REPORT_SEPARATOR = "───────────────────────────";
+
+  function whatsappBalanceObservationLines(days) {
+    const list = Array.isArray(days) ? days : [];
+    if (!list.length) return ["✅ *Sem movimentações previstas no período.*"];
+    return list.map((day) => {
+      const date = dateBR(day.date);
+      if (!day.hasMovement) {
+        return `➡️ *${date}:* 🆗 Sem lançamento para o dia — saldo permanece *${formatCentsBR(day.balanceAfterCents)}*.`;
+      }
+      if (day.balanceAfterCents >= 0) {
+        return `➡️ *${date}:* 🟢 Saldo suficiente — sobram *${formatCentsBR(day.balanceAfterCents)}* após os vencimentos do dia.`;
+      }
+      return `➡️ *${date}:* 🔴 Vai faltar dinheiro — faltam *${formatCentsBR(-day.balanceAfterCents)}* para cobrir os vencimentos do dia.`;
+    });
+  }
+
+  function whatsappCompanyReportLines(input) {
+    const data = input || {};
+    const days = Array.isArray(data.days) ? data.days : [];
+    const lines = [];
+    lines.push(`${(data.index || 0) + 1}️⃣ *${data.name || "Empresa"}*`);
+    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    if (data.bank) lines.push(` · ${data.bank}`);
+    lines.push(`💵 Saldo Atual: *${formatCentsBR(data.balanceCents)}*`);
+    lines.push(`${data.finalCents >= 0 ? "🟢" : "🔴"} Saldo Final: *${formatCentsBR(data.finalCents)}*`);
+    if (data.receiptsCents) {
+      lines.push(`📈 Saldo projetado com recebimentos: *${formatCentsBR(data.projectedCents)}*`);
+    }
+    days.filter((day) => day.hasMovement && day.balanceAfterCents < 0).forEach((day) => {
+      lines.push(`🔴 *Saldo insuficiente em ${dateBR(day.date)}:* faltam ${formatCentsBR(-day.balanceAfterCents)}`);
+    });
+    if (data.paidAfterBalanceUpdateCents) {
+      lines.push(`ℹ️ Pago após a atualização do saldo (ainda considerado): *${formatCentsBR(data.paidAfterBalanceUpdateCents)}*`);
+    }
+    if (data.outOfPeriodCount) {
+      lines.push(`⚠️ ${data.outOfPeriodCount} lançamento(s) fora do período não entram nestes totais.`);
+    }
+    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    lines.push("*Lançamentos Geral:*");
+    lines.push(`Total Geral: *${formatCentsBR(data.totalGeneralCents)}*`);
+    lines.push(`Total Autorizado: *${formatCentsBR(data.totalAuthorizedCents)}*`);
+    lines.push(`Total a Autorizar: *${formatCentsBR(data.totalPendingCents)}*`);
+    lines.push(`Total Pago: *${formatCentsBR(data.totalPaidCents)}*`);
+    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    lines.push("*Descrição por Data:*");
+    if (!days.length) {
+      lines.push("🆗 Sem movimentação no período.");
+    }
+    days.forEach((day) => {
+      lines.push(`➡️ *Vencimentos de ${dateBR(day.date)}*`);
+      if (!day.hasMovement) {
+        lines.push("🆗 Sem lançamento para o dia.");
+        return;
+      }
+      (day.receipts || []).forEach((receipt) => {
+        lines.push(`📥 ${formatCentsBR(receipt.cents)} | ${receipt.description || "Recebimento"}${receipt.confirmed ? " (confirmado)" : ""}`);
+      });
+      (day.groups || []).forEach((group) => {
+        lines.push("");
+        lines.push(`*${group.label}* | *${formatCentsBR(group.cents)}*`);
+        (group.items || []).forEach((item) => {
+          lines.push(`✔️ ${formatCentsBR(item.cents)} | ${item.description || "Sem descrição"}`);
+        });
+      });
+      const sufficient = day.balanceAfterCents >= 0;
+      lines.push(`Total: *${formatCentsBR(day.totalCents)}* — ${sufficient
+        ? "🟢 saldo suficiente para a data"
+        : `🔴 saldo insuficiente para a data (faltam ${formatCentsBR(-day.balanceAfterCents)})`}`);
+      if (day.paidCents) lines.push(`Pago: *${formatCentsBR(day.paidCents)}*`);
+      if (day.authorizedCents) lines.push(`Autorizado: *${formatCentsBR(day.authorizedCents)}*`);
+      if (day.pendingCents) lines.push(`A Autorizar: *${formatCentsBR(day.pendingCents)}*`);
+    });
+    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    lines.push("*Observação do saldo:*");
+    lines.push(...whatsappBalanceObservationLines(days));
+    lines.push("");
+    return lines;
+  }
+
   const api = {
     parseMoneyToCents,
     centsFromValue,
@@ -653,7 +742,9 @@
     importKey,
     dedupeImportRows,
     externalOriginKey,
-    mergeExternalSeed
+    mergeExternalSeed,
+    whatsappBalanceObservationLines,
+    whatsappCompanyReportLines
   };
 
   global.LevFinCore = api;
