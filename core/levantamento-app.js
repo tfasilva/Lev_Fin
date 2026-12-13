@@ -3038,7 +3038,7 @@
       const WHATSAPP_SEPARATOR = "────────────────────";
 
       function formatNoMovementLine(date) {
-        return `➡️ *PARA ${dateBR(date)}:* 🆗 Sem movimentação.`;
+        return `➡️ *PARA ${dateBR(date)}:* Sem movimentação.`;
       }
 
       function getCompanyPeriod(company) {
@@ -3238,8 +3238,18 @@
         ] : [];
         const shown = items.slice(0, 8);
         const hasReceipts = byDate.some((day) => day.receipts.length);
+        /* Subtotais do dia em foco por situação, só os que existem,
+           como no relatório de texto. */
+        const focusKindCents = (kind) => focus ? focus.payments
+          .filter((payment) => statusCountAs(payment.status) === kind)
+          .reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0) : 0;
+        const focusSubtotals = [
+          ["Pago", focusKindCents("paid")],
+          ["Autorizado", focusKindCents("authorized")],
+          ["A Autorizar", focusKindCents("open")]
+        ].filter(([, cents]) => cents);
         const width = 1080;
-        const height = (hasReceipts ? 1180 : 1006) + shown.length * 64 + (items.length > shown.length ? 56 : 0);
+        const height = (hasReceipts ? 1180 : 1006) + shown.length * 64 + (items.length > shown.length ? 56 : 0) + (focusSubtotals.length ? 54 : 0);
         const canvas = document.createElement("canvas");
         canvas.width = width; canvas.height = height;
         const ctx = canvas.getContext("2d");
@@ -3306,6 +3316,10 @@
         if (items.length > shown.length) {
           y += 56; ctx.fillStyle = muted; ctx.font = "500 32px system-ui, sans-serif";
           ctx.fillText(`+ ${items.length - shown.length} lançamento(s) no relatório completo`, 56, y);
+        }
+        if (focusSubtotals.length) {
+          y += 54; ctx.fillStyle = ink; ctx.font = "600 32px system-ui, sans-serif";
+          ctx.fillText(focusSubtotals.map(([label, cents]) => `${label}: ${formatCentsBR(cents)}`).join("  ·  "), 56, y);
         }
         y = height - 64;
         ctx.fillStyle = muted; ctx.font = "500 30px system-ui, sans-serif";

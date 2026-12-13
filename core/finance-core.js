@@ -657,21 +657,27 @@
      o pagamento); manual o Master só entra e aprova.
      Correspondência com a tela: "Saldo Atual" = saldo bancário atual;
      "Saldo Final" = saldo após pagamentos em aberto; a linha de
-     recebimentos, quando existe, é o saldo projetado com recebimentos. */
+     recebimentos, quando existe, é o saldo projetado com recebimentos.
+     Ícones só onde ajudam a ler de relance: número da empresa, saldo
+     atual/final/projetado, alerta de insuficiente e de fora do período,
+     vencimentos por data, método/remessa e suficiência por data.
+     Formatação nativa do WhatsApp: *negrito* nos destaques, _itálico_
+     no secundário (banco/conta, dia sem lançamento), citação (>) nos
+     alertas e lista com • nos lançamentos — tudo copia e cola igual. */
   const WHATSAPP_REPORT_SEPARATOR = "───────────────────────────";
 
   function whatsappBalanceObservationLines(days) {
     const list = Array.isArray(days) ? days : [];
-    if (!list.length) return ["✅ *Sem movimentações previstas no período.*"];
+    if (!list.length) return ["_Sem movimentações previstas no período._"];
     return list.map((day) => {
       const date = dateBR(day.date);
       if (!day.hasMovement) {
-        return `➡️ *${date}:* 🆗 Sem lançamento para o dia — saldo permanece *${formatCentsBR(day.balanceAfterCents)}*.`;
+        return `*${date}:* _Sem lançamento para o dia — saldo permanece_ *${formatCentsBR(day.balanceAfterCents)}*.`;
       }
       if (day.balanceAfterCents >= 0) {
-        return `➡️ *${date}:* 🟢 Saldo suficiente — sobram *${formatCentsBR(day.balanceAfterCents)}* após os vencimentos do dia.`;
+        return `*${date}:* 🟢 Saldo suficiente — sobram *${formatCentsBR(day.balanceAfterCents)}* após os vencimentos do dia.`;
       }
-      return `➡️ *${date}:* 🔴 Vai faltar dinheiro — faltam *${formatCentsBR(-day.balanceAfterCents)}* para cobrir os vencimentos do dia.`;
+      return `*${date}:* 🔴 Vai faltar dinheiro — faltam *${formatCentsBR(-day.balanceAfterCents)}* para cobrir os vencimentos do dia.`;
     });
   }
 
@@ -681,7 +687,7 @@
     const lines = [];
     lines.push(`${(data.index || 0) + 1}️⃣ *${data.name || "Empresa"}*`);
     lines.push(WHATSAPP_REPORT_SEPARATOR);
-    if (data.bank) lines.push(` · ${data.bank}`);
+    if (data.bank) lines.push(`_· ${data.bank}_`);
     lines.push(`💵 Saldo Atual: *${formatCentsBR(data.balanceCents)}*`);
     lines.push(`${data.finalCents >= 0 ? "🟢" : "🔴"} Saldo Final: *${formatCentsBR(data.finalCents)}*`);
     var hasReceipts = data.hasReceipts === true ||
@@ -693,13 +699,15 @@
       lines.push(`📈 Saldo projetado com recebimentos: *${formatCentsBR(data.projectedCents)}*`);
     }
     days.filter((day) => day.hasMovement && day.balanceAfterCents < 0).forEach((day) => {
-      lines.push(`🔴 *Saldo insuficiente em ${dateBR(day.date)}:* faltam ${formatCentsBR(-day.balanceAfterCents)}`);
+      lines.push(`> 🔴 *Saldo insuficiente em ${dateBR(day.date)}:* faltam ${formatCentsBR(-day.balanceAfterCents)}`);
     });
     if (data.paidAfterBalanceUpdateCents) {
-      lines.push(`ℹ️ Pago após a atualização do saldo (ainda considerado): *${formatCentsBR(data.paidAfterBalanceUpdateCents)}*`);
+      lines.push(`Pago após a atualização do saldo (ainda considerado): *${formatCentsBR(data.paidAfterBalanceUpdateCents)}*`);
     }
     if (data.outOfPeriodCount) {
-      lines.push(`⚠️ ${data.outOfPeriodCount} lançamento(s) fora do período não entram nestes totais.`);
+      lines.push(data.outOfPeriodCount === 1
+        ? "> ⚠️ 1 lançamento fora do período não entra nestes totais."
+        : `> ⚠️ ${data.outOfPeriodCount} lançamentos fora do período não entram nestes totais.`);
     }
     lines.push(WHATSAPP_REPORT_SEPARATOR);
     lines.push("*Lançamentos Geral:*");
@@ -710,12 +718,12 @@
     lines.push(WHATSAPP_REPORT_SEPARATOR);
     lines.push("*Descrição por Data:*");
     if (!days.length) {
-      lines.push("🆗 Sem movimentação no período.");
+      lines.push("_Sem movimentação no período._");
     }
     days.forEach((day) => {
       lines.push(`➡️ *Vencimentos de ${dateBR(day.date)}*`);
       if (!day.hasMovement) {
-        lines.push("🆗 Sem lançamento para o dia.");
+        lines.push("_Sem lançamento para o dia._");
         return;
       }
       /* Detalhe por data só com o que ainda precisa de aprovação:
@@ -727,19 +735,28 @@
         return /a autorizar|confirma/i.test(group.label || "");
       });
       if (!pendingGroups.length) {
-        lines.push("🆗 Sem lançamento a autorizar para o dia.");
+        lines.push("_Sem lançamento a autorizar para o dia._");
       }
       pendingGroups.forEach((group) => {
         lines.push("");
-        lines.push(`*${group.label}* | *${formatCentsBR(group.cents)}*`);
+        /* Ícone só onde distingue: o do método/remessa fica; o da
+           situação sai, porque o texto já diz "A Autorizar" e o
+           detalhe só traz esse status. */
+        const groupLabel = String(group.label || "").replace(/^[^\p{L}\p{N}*]+\s+/u, "");
+        lines.push(`*${groupLabel}* | *${formatCentsBR(group.cents)}*`);
         (group.items || []).forEach((item) => {
-          lines.push(`✔️ ${formatCentsBR(item.cents)} | ${item.description || "Sem descrição"}`);
+          lines.push(`• ${formatCentsBR(item.cents)} | ${item.description || "Sem descrição"}`);
         });
       });
       const sufficient = day.balanceAfterCents >= 0;
       lines.push(`Total: *${formatCentsBR(day.totalCents)}* — ${sufficient
         ? "🟢 saldo suficiente para a data"
         : `🔴 saldo insuficiente para a data (faltam ${formatCentsBR(-day.balanceAfterCents)})`}`);
+      /* Subtotais do dia por situação, cada um só quando existe
+         lançamento daquela situação na data; o detalhe acima
+         continua só com a autorizar. */
+      if (day.paidCents) lines.push(`Pago: *${formatCentsBR(day.paidCents)}*`);
+      if (day.authorizedCents) lines.push(`Autorizado: *${formatCentsBR(day.authorizedCents)}*`);
       if (day.pendingCents) lines.push(`A Autorizar: *${formatCentsBR(day.pendingCents)}*`);
     });
     lines.push(WHATSAPP_REPORT_SEPARATOR);

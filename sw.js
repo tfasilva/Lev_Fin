@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v11-20261213-logo-mascara-ajustes";
+const CACHE_NAME = "levfin-v12-20261213-relatorio-icones";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261213-logo-mascara-ajustes",
-  "./core/ocr-print.js?v=20261213-logo-mascara-ajustes",
-  "./core/levantamento-app.js?v=20261213-logo-mascara-ajustes",
-  "./core/levantamento.css?v=20261213-logo-mascara-ajustes",
-  "./core/levantamento.html?v=20261213-logo-mascara-ajustes",
+  "./core/finance-core.js?v=20261213-relatorio-icones",
+  "./core/ocr-print.js?v=20261213-relatorio-icones",
+  "./core/levantamento-app.js?v=20261213-relatorio-icones",
+  "./core/levantamento.css?v=20261213-relatorio-icones",
+  "./core/levantamento.html?v=20261213-relatorio-icones",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261213-logo-mascara-ajustes",
+  "./host/pages/pages-bootstrap.js?v=20261213-relatorio-icones",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",
