@@ -81,6 +81,10 @@
     const DATA_STORAGE_KEYS = ["levfin_settings_v1", HISTORY_KEY, AUTOSAVE_KEY];
     let storageFailureNotified = false;
 
+    /* Ícones SVG das ações de linha (mesma família do topo/olho de senha). */
+    const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+    const ICON_TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7"/></svg>';
+
     const $ = (id) => {
       if (root && typeof root.querySelector === "function") {
         const scoped = root.querySelector(`[id=${JSON.stringify(id)}]`);
@@ -257,6 +261,10 @@
         ocrWorker: null,
         ocrWorkerPromise: null,
         importRows: [],
+        importDiagnostics: null,
+        importWords: [],
+        importImageSize: null,
+        importMapping: {},
         importCompanyIndex: 0,
         importMode: "payments",
         filterText: "",
@@ -800,15 +808,6 @@
         return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
       }
 
-      function parseBrazilianDate(value) {
-        const match = value.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
-        if (!match) return "";
-        const [, day, month, year] = match;
-        const date = new Date(Number(year), Number(month) - 1, Number(day));
-        if (date.getFullYear() !== Number(year) || date.getMonth() !== Number(month) - 1 || date.getDate() !== Number(day)) return "";
-        return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
-      }
-
       function parseBrazilianAmount(value) {
         const cents = Core.parseMoneyToCents(value, { ocr: true });
         return cents === null ? null : cents / 100;
@@ -858,188 +857,81 @@
         return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value));
       }
 
-      function statusFromBadgeColor(context, rowCenterY, imageWidth, imageHeight, xStart = 0, xEnd = 0.16) {
-        const x0 = Math.max(0, Math.round(imageWidth * xStart));
-        const x1 = Math.min(imageWidth, Math.round(imageWidth * xEnd));
-        const yRadius = Math.max(6, Math.round(imageHeight * 0.018));
-        const yStart = Math.max(0, Math.round(rowCenterY) - yRadius);
-        const yEnd = Math.min(imageHeight, Math.round(rowCenterY) + yRadius);
-        const pixels = context.getImageData(x0, yStart, x1 - x0, yEnd - yStart).data;
-        let green = 0;
-        let amber = 0;
-        for (let index = 0; index < pixels.length; index += 4) {
-          const red = pixels[index];
-          const channelGreen = pixels[index + 1];
-          const blue = pixels[index + 2];
-          if (channelGreen > red * 1.25 && channelGreen > blue * 1.15 && channelGreen > 70) green++;
-          else if (red > channelGreen * 1.15 && channelGreen > blue * 1.2 && red > 140) amber++;
+      /* Leitura de print: motor puro do núcleo (core/ocr-print.js).
+         Independente da imagem, ele acha a tabela pelo cabeçalho, extrai
+         só vencimento/data, valor, descrição e situação e ignora o
+         restante — coluna extra de usuário leigo não quebra nem
+         contamina o vizinho. Aqui o hospedeiro só entrega as palavras
+         do OCR e mostra o diagnóstico na prévia. */
+      function parsePrintWords(words, imageWidth, imageHeight, mapping) {
+        const engine = typeof LevFinOcrPrint !== "undefined" ? LevFinOcrPrint : null;
+        if (!engine || typeof engine.parsePrintWords !== "function") {
+          return { rows: [], diagnostics: { found: false, explanation: "O mecanismo de leitura de print não foi carregado. Atualize a página com Ctrl+F5 e tente de novo.", headerText: "", usedColumns: [], ignoredColumns: [], ignoredRows: [], issues: [], mappingOptions: {}, duplicates: [] } };
         }
-        if (green > 20 || amber > 20) return green > amber ? "paid" : "pending";
-        return "";
-      }
-
-      function ocrHeaderField(text) {
-        const token = normalizeText(text).replace(/[^a-z0-9]/g, "");
-        if (/^situac/.test(token)) return "status";
-        if (/^criad/.test(token)) return "createdBy";
-        if (/^vencim/.test(token)) return "dueDate";
-        if (/^plano/.test(token)) return "plan";
-        if (/^centro/.test(token) || /^ccusto/.test(token)) return "costCenter";
-        if (/^fornecedor/.test(token)) return "supplier";
-        if (/^valor/.test(token)) return "amount";
-        if (/^histor/.test(token)) return "history";
-        if (/^(numero|numer|num|id)$/.test(token)) return "number";
-        return "";
-      }
-
-      function groupOcrWordsIntoLines(words) {
-        if (!words.length) return [];
-        const centerY = (word) => (word.bbox.y0 + word.bbox.y1) / 2;
-        const heights = words.map((word) => Math.max(1, word.bbox.y1 - word.bbox.y0)).sort((a, b) => a - b);
-        const lineTolerance = Math.max(5, heights[Math.floor(heights.length / 2)] * 0.72);
-        const lines = [];
-        [...words].sort((a, b) => centerY(a) - centerY(b)).forEach((word) => {
-          const y = centerY(word);
-          let line = lines.slice(-3).find((candidate) => Math.abs(candidate.centerY - y) <= lineTolerance);
-          if (!line) {
-            line = { centerY: y, words: [] };
-            lines.push(line);
-          }
-          line.words.push(word);
-          line.centerY = line.words.reduce((sum, item) => sum + centerY(item), 0) / line.words.length;
+        const period = state.draft && state.draft.companies[state.importCompanyIndex];
+        const referenceYear = period && /^\d{4}/.test(period.endDate || period.startDate || "")
+          ? Number((period.endDate || period.startDate).slice(0, 4)) : new Date().getFullYear();
+        return engine.parsePrintWords(words, {
+          mode: state.importMode === "receipts" ? "receipts" : "payments",
+          imageWidth, imageHeight, referenceYear,
+          parseMoneyToCents: Core.parseMoneyToCents,
+          mapping: mapping || {}
         });
-        return lines.sort((a, b) => a.centerY - b.centerY);
       }
 
-      function parseOcrRows(words, imageWidth, imageHeight, imageContext) {
-        if (!Array.isArray(words) || !words.length) return [];
-        const positioned = words.filter((word) => word.text && word.bbox && Number.isFinite(word.bbox.y0) && Number.isFinite(word.bbox.x0));
-        const lines = groupOcrWordsIntoLines(positioned);
-        const headerCandidates = lines.filter((line) => line.centerY < imageHeight * 0.3).map((line) => {
-          const fields = {};
-          line.words.forEach((word) => {
-            const field = ocrHeaderField(word.text);
-            if (field && !fields[field]) fields[field] = { left: word.bbox.x0, right: word.bbox.x1, x: (word.bbox.x0 + word.bbox.x1) / 2 };
-          });
-          return { ...line, fields, score: Object.keys(fields).length };
-        }).sort((a, b) => b.score - a.score);
-        const header = headerCandidates[0];
-        if (!header || !header.fields.dueDate || !header.fields.amount) return [];
+      function ocrFieldLabel(field) {
+        const receipts = state.importMode === "receipts";
+        return {
+          dueDate: receipts ? "Data do recebimento" : "Vencimento",
+          amount: receipts ? "Valor a receber" : "Valor",
+          description: receipts ? "Cliente / Origem" : "Fornecedor / Histórico",
+          status: "Situação"
+        }[field] || field;
+      }
 
-        const columns = Object.entries(header.fields).map(([field, position]) => ({ field, ...position })).sort((a, b) => a.x - b.x);
-        const bounds = {};
-        columns.forEach((column, index) => {
-          bounds[column.field] = {
-            left: index === 0 ? 0 : Math.max(0, column.left - 3),
-            right: index === columns.length - 1 ? imageWidth : Math.min(imageWidth, columns[index + 1].left - 3)
-          };
-        });
-        const wordsInColumn = (sourceWords, field) => {
-          const range = bounds[field];
-          if (!range) return [];
-          return sourceWords.filter((word) => {
-            const centerX = (word.bbox.x0 + word.bbox.x1) / 2;
-            return centerX >= range.left && centerX < range.right;
-          }).sort((a, b) => a.bbox.x0 - b.bbox.x0);
-        };
-        const columnText = (sourceWords, field) => wordsInColumn(sourceWords, field).map((word) => word.text).join(" ").trim();
-        const statusFromText = (value) => {
-          const text = normalizeText(value);
-          if (/confirm|aguard.*pag/.test(text)) return "confirmation";
-          if (/a\s*pagar|pendente|aberto|previsao/.test(text)) return "pending";
-          if (/\bpaga\b|\bpago\b|quitad/.test(text)) return "paid";
-          if (/autorizad/.test(text)) return "authorized";
-          return "";
-        };
-
-        // Combine anchors from every recognized data column. A weak OCR result in one
-        // column must not make us lose rows that another column read correctly.
-        const anchorWords = positioned.filter((word) => {
-          const y = (word.bbox.y0 + word.bbox.y1) / 2;
-          if (y <= header.centerY) return false;
-          return ['amount', 'dueDate', 'status'].some((field) => {
-            if (!bounds[field]) return false;
-            const text = columnText([word], field);
-            return field === 'amount' ? parseBrazilianAmount(text) !== null
-              : field === 'dueDate' ? Boolean(parseBrazilianDate(text))
-              : Boolean(statusFromText(text));
+      function renderOcrDiagnostics() {
+        const box = $("ocrDiagnostics");
+        if (!box) return;
+        const diag = state.importDiagnostics;
+        if (!diag) { box.innerHTML = ""; return; }
+        const used = (diag.usedColumns || []).map((col) => `${ocrFieldLabel(col.field)}: “${col.label}”`).join(" · ");
+        const ignoredCols = (diag.ignoredColumns || []).map((col) => col.label).filter(Boolean);
+        const ignoredRows = diag.ignoredRows || [];
+        const issues = diag.issues || [];
+        const options = diag.mappingOptions || {};
+        const mappingFields = ["dueDate", "amount", "description", "status"]
+          .filter((field) => state.importMode !== "receipts" || field !== "status")
+          .filter((field) => Array.isArray(options[field]) && options[field].length > 1);
+        const mappingHtml = mappingFields.length ? `
+          <div class="ocr-mapping" aria-label="Colunas usadas na leitura">
+            <span>Colunas usadas (trocar recalcula a leitura, sem gravar nada):</span>
+            ${mappingFields.map((field) => `
+              <label>${escapeHTML(ocrFieldLabel(field))}
+                <select data-ocr-mapping="${field}">
+                  ${options[field].map((label) => `<option value="${escapeHTML(label)}"${(state.importMapping[field] || (diag.usedColumns || []).find((col) => col.field === field)?.label) === label ? " selected" : ""}>${escapeHTML(label)}</option>`).join("")}
+                </select>
+              </label>`).join("")}
+          </div>` : "";
+        box.innerHTML = `
+          <div class="ocr-diagnostics" role="status">
+            <p><strong>O que foi entendido:</strong> ${escapeHTML(diag.explanation || "Tabela localizada.")}${used ? ` Colunas usadas — ${escapeHTML(used)}.` : ""}</p>
+            ${ignoredCols.length ? `<p><strong>Ignorado:</strong> colunas ${escapeHTML(ignoredCols.join(", "))}.</p>` : ""}
+            ${issues.length ? `<p><strong>Confira:</strong> ${escapeHTML(issues.join(" "))}</p>` : ""}
+            ${ignoredRows.length ? `<details class="ocr-ignored-rows"><summary>${ignoredRows.length} linha(s) ignorada(s) — ver motivos</summary><ul>${ignoredRows.map((row) => `<li>${escapeHTML(row.text || "")} — ${escapeHTML(row.reason || "ignorado")}</li>`).join("")}</ul></details>` : ""}
+            ${mappingHtml}
+          </div>`;
+        box.querySelectorAll("[data-ocr-mapping]").forEach((select) => {
+          select.addEventListener("change", () => {
+            state.importMapping = { ...state.importMapping, [select.dataset.ocrMapping]: select.value };
+            if (!state.importWords.length || !state.importImageSize) return;
+            const reparsed = parsePrintWords(state.importWords, state.importImageSize.width, state.importImageSize.height, state.importMapping);
+            state.importRows = reparsed.rows;
+            state.importDiagnostics = reparsed.diagnostics;
+            renderOcrPreview();
           });
         });
-        let anchors = groupOcrWordsIntoLines(anchorWords);
-        if (anchors.length) {
-          const anchorHeights = anchorWords.map((word) => Math.max(1, word.bbox.y1 - word.bbox.y0)).sort((a, b) => a - b);
-          const mergeDistance = Math.max(4, (anchorHeights[Math.floor(anchorHeights.length / 2)] || 8) * 0.8);
-          const merged = [];
-          anchors.forEach((anchor) => {
-            const previous = merged[merged.length - 1];
-            if (previous && anchor.centerY - previous.centerY <= mergeDistance) {
-              previous.words.push(...anchor.words);
-              previous.centerY = previous.words.reduce((sum, word) => sum + (word.bbox.y0 + word.bbox.y1) / 2, 0) / previous.words.length;
-            } else merged.push({ centerY: anchor.centerY, words: [...anchor.words] });
-          });
-          anchors = merged;
-        }
-
-        let rowLines;
-        if (anchors.length) {
-          rowLines = anchors.map((anchor, index) => {
-            const previous = anchors[index - 1];
-            const next = anchors[index + 1];
-            const beforeGap = previous ? anchor.centerY - previous.centerY : (next ? next.centerY - anchor.centerY : imageHeight);
-            const afterGap = next ? next.centerY - anchor.centerY : beforeGap;
-            const top = previous ? (previous.centerY + anchor.centerY) / 2 : Math.max(header.centerY, anchor.centerY - beforeGap / 2);
-            const bottom = next ? (anchor.centerY + next.centerY) / 2 : Math.min(imageHeight, anchor.centerY + afterGap / 2);
-            return { centerY: anchor.centerY, top, bottom, words: positioned.filter((word) => {
-              const y = (word.bbox.y0 + word.bbox.y1) / 2;
-              return y >= top && y < bottom;
-            }) };
-          });
-        } else {
-          rowLines = lines.filter((line) => line.centerY > header.centerY + 2).map((line, index, all) => {
-            const previous = all[index - 1], next = all[index + 1];
-            const before = previous ? line.centerY - previous.centerY : (next ? next.centerY - line.centerY : 24);
-            const after = next ? next.centerY - line.centerY : before;
-            return { ...line, top: previous ? (previous.centerY + line.centerY) / 2 : line.centerY - before / 2, bottom: next ? (line.centerY + next.centerY) / 2 : line.centerY + after / 2 };
-          });
-        }
-
-        const descriptions = ["supplier", "history"];
-        return rowLines.map((line) => {
-          const ordered = line.words.sort((a, b) => a.bbox.x0 - b.bbox.x0);
-          const dueDateText = columnText(ordered, "dueDate");
-          const amountText = columnText(ordered, "amount");
-          const dueDate = parseBrazilianDate(dueDateText);
-          const amount = parseBrazilianAmount(amountText);
-          const statusText = columnText(ordered, "status");
-          const statusColumn = bounds.status;
-          const detectedStatus = statusFromText(statusText) || (statusColumn ? statusFromBadgeColor(imageContext, line.centerY, imageWidth, imageHeight, statusColumn.left / imageWidth, statusColumn.right / imageWidth) : "");
-          const status = detectedStatus === "paid" ? "paid" : "";
-          const description = descriptions.map((field) => columnText(ordered, field)).filter(Boolean).join(" | ");
-          if (!dueDate && amount === null && !statusText && !description) return null;
-
-          const amountOcrWords = wordsInColumn(ordered, "amount");
-          const amountConfidence = amountOcrWords.length ? Math.round(amountOcrWords.reduce((sum, word) => sum + (Number(word.confidence) || 0), 0) / amountOcrWords.length) : 0;
-          const criticalFields = ["dueDate", "amount", "supplier", "history"].filter((field) => bounds[field]);
-          const criticalWords = criticalFields.flatMap((field) => wordsInColumn(ordered, field));
-          const confidenceWords = criticalWords.length ? criticalWords : ordered;
-          const confidence = confidenceWords.length ? Math.round(confidenceWords.reduce((sum, word) => sum + (Number(word.confidence) || 0), 0) / confidenceWords.length) : 45;
-          const missingRequiredFields = Number(!dueDate) + Number(amount === null) + Number(Boolean(bounds.supplier) && !columnText(ordered, "supplier")) + Number(Boolean(bounds.history) && !columnText(ordered, "history"));
-          return {
-            dueDate,
-            amount: amount === null ? "" : Math.round(amount * 100) / 100,
-            description: description.slice(0, 600),
-            status,
-            remittanceType: "",
-            remittanceDate: "",
-            ocrY: line.centerY,
-            ocrCrop: { amountLeft: bounds.amount.left, amountRight: bounds.amount.right, top: line.top, bottom: line.bottom, imageWidth },
-            ocrAmountText: amountText,
-            amountConfidence,
-            ocrAmountMissing: amount === null,
-            confidence: Math.max(25, confidence - missingRequiredFields * 25)
-          };
-        }).filter(Boolean);
       }
+
       function chooseMoreReliableRows(firstRows, secondRows) {
         if (!firstRows.length) return secondRows;
         if (!secondRows.length) return firstRows;
@@ -1196,19 +1088,30 @@
           $("ocrStatus").textContent = "Identificando colunas e linhas financeiras…";
           const result = await worker.recognize(canvas, {}, { blocks: true });
           const words = result.data.words || [];
-          state.importRows = parseOcrRows(words, canvas.width, canvas.height, context);
+          state.importWords = words;
+          state.importImageSize = { width: canvas.width, height: canvas.height };
+          state.importMapping = {};
+          let parsed = parsePrintWords(words, canvas.width, canvas.height, state.importMapping);
+          state.importRows = parsed.rows;
+          state.importDiagnostics = parsed.diagnostics;
           const needsSecondPass = !state.importRows.length || state.importRows.some((row) => !row.dueDate || row.amount === "" || !row.description);
           if (needsSecondPass) {
             $("ocrStatus").textContent = "Conferindo campos não reconhecidos…";
             const secondPass = await worker.recognize(canvas, { tessedit_pageseg_mode: "6" }, { blocks: true });
-            const secondRows = parseOcrRows(secondPass.data.words || [], canvas.width, canvas.height, context);
-            state.importRows = chooseMoreReliableRows(state.importRows, secondRows);
+            const secondWords = secondPass.data.words || [];
+            const secondParsed = parsePrintWords(secondWords, canvas.width, canvas.height, state.importMapping);
+            const mergedRows = chooseMoreReliableRows(state.importRows, secondParsed.rows);
+            if (mergedRows !== state.importRows || secondParsed.rows.length > state.importRows.length) {
+              state.importWords = secondWords;
+              state.importDiagnostics = secondParsed.diagnostics;
+            }
+            state.importRows = mergedRows;
           }
           state.importRows = await refineOcrAmounts(state.importRows, canvas, worker);
           const periodUpdated = false;
           if (!state.importRows.length) {
-            const recognizedText = (result.data.text || "").slice(0, 250).trim();
-            throw new Error(`Não consegui associar as linhas aos títulos das colunas. Confira se o print inclui os cabeçalhos Vencimento e Valor e se as linhas estão legíveis.${recognizedText ? ` Texto lido: ${recognizedText}` : ""}`);
+            const explanation = state.importDiagnostics && state.importDiagnostics.explanation;
+            throw new Error(explanation || "Não achei uma tabela de lançamentos neste print. Tente outra imagem, com as linhas legíveis.");
           }
           renderOcrPreview();
           $("ocrReview").classList.remove("hidden");
@@ -1230,6 +1133,7 @@
           .sort((a, b) => sortRows(a.row, b.row, state.ocrSort));
 
         const isReceiptImport = state.importMode === "receipts";
+        renderOcrDiagnostics();
         $("ocrRows").innerHTML = visibleRows.map(({ row, originalIndex }, displayIndex) => {
           const confidence = row.confidence < 75 ? "Leitura baixa | confira com atenção" : `Confiança ${row.confidence}%`;
           const confidenceClass = row.confidence < 75 ? "import-confidence low" : "import-confidence";
@@ -1256,14 +1160,18 @@
                 <label>${isReceiptImport ? "Cliente / Origem" : "Fornecedor / Histórico"}</label>
                 <input type="text" maxlength="600" class="${row.description ? "" : "ocr-field-missing"}" data-import-field="description" value="${escapeHTML(row.description)}">
               </div>
-              <div>
+              ${isReceiptImport ? `<div>
+                <label>Confirmado</label>
+                <label class="receipt-confirmed"><input type="checkbox" data-import-field="confirmed"${row.confirmed ? " checked" : ""}> Recebimento confirmado</label>
+              </div>` : `<div>
                 <label>Situação</label>
                 <select data-import-field="status" class="${row.status ? "" : "ocr-field-missing"}">
                   <option value=""${!row.status ? " selected" : ""}>⚠️ Confirme a situação</option>
                   ${statusOptionsHTML(row.status)}
                 </select>
-              </div>
+              </div>`}
             </div>
+            ${Array.isArray(row.issues) && row.issues.length ? `<p class="import-row-issues">Confira: ${escapeHTML(row.issues.join(" "))}</p>` : ""}
           </article>`;
         }).join("");
 
@@ -1292,7 +1200,8 @@
             if (field === "amount") {
               const parsedAmount = parseReviewAmount(input.value);
               state.importRows[index].amount = input.value.trim() === "" ? "" : (parsedAmount !== null && Number.isFinite(parsedAmount) ? parsedAmount : "");
-            } else state.importRows[index][field] = input.value;
+            } else if (field === "confirmed") state.importRows[index].confirmed = input.checked;
+            else state.importRows[index][field] = input.value;
             if (field === "dueDate" && methodRequiresDate(state.importRows[index].remittanceType)) {
               state.importRows[index].remittanceDate = input.value;
               const remittanceDateInput = card.querySelector('[data-import-field="remittanceDate"]');
@@ -1362,7 +1271,13 @@
               <strong class="${remainingCents < 0 ? "money-negative" : ""}">${isReceiptImport ? "Saldo após recebimentos" : "Saldo após desconto"}: ${formatCentsBR(remainingCents)}</strong>
             </div>`;
           }).join("");
+        const dupCompany = state.draft && state.draft.companies[state.importCompanyIndex];
+        const existingForDup = !dupCompany ? [] : isReceiptImport
+          ? getCompanyReceipts(dupCompany).map((receipt) => ({ ...receipt, dueDate: receipt.date }))
+          : (dupCompany.payments || []);
+        const duplicateCount = Core.dedupeImportRows(state.importRows, existingForDup, !isReceiptImport).duplicates.length;
         summary.innerHTML = `
+          ${duplicateCount ? `<p class="ocr-duplicates-note">${duplicateCount} linha(s) já existem e serão ignoradas como duplicadas ao importar.</p>` : ""}
           <div class="ocr-summary-heading">
             <div>
               <strong>Resumo da conferência por data</strong>
@@ -1426,9 +1341,9 @@
         });
         const existing = getCompanyReceipts(company).map((receipt) => ({ ...receipt, dueDate: receipt.date }));
         const { accepted, duplicates } = Core.dedupeImportRows(state.importRows, existing, false);
-        getCompanyReceipts(company).push(...accepted.map(({ dueDate, amount, description }) => {
+        getCompanyReceipts(company).push(...accepted.map((row) => { const { dueDate, amount, description } = row;
           const amountCents = Core.centsFromValue(amount);
-          return { date: dueDate, amount: amountCents / 100, amountCents, description: description.trim(), confirmed: false };
+          return { date: dueDate, amount: amountCents / 100, amountCents, description: description.trim(), confirmed: row.confirmed === true };
         }));
         state.importRows = [];
         state.importMode = "payments";
@@ -1493,13 +1408,15 @@
               <td class="description-cell" data-label="Descrição / Origem">
                 <input aria-label="Descrição do recebimento" type="text" maxlength="600" placeholder="Cliente, depósito, transferência..." data-field="description" value="${escapeHTML(receipt.description || "")}">
               </td>
-              <td data-label="Confirmado" style="text-align: center;">
-                <input aria-label="Recebimento confirmado" type="checkbox" data-field="confirmed"${receipt.confirmed === false ? "" : " checked"}>
+              <td class="col-center" data-label="Confirmado">
+                <label class="confirm-toggle" title="Recebimento confirmado">
+                  <input class="confirm-checkbox" aria-label="Recebimento confirmado" type="checkbox" data-field="confirmed"${receipt.confirmed === false ? "" : " checked"}>
+                </label>
               </td>
-              <td style="text-align: center;">
+              <td class="col-center">
                 <div class="row-actions">
-                  <button type="button" class="action-btn-sm" data-duplicate-receipt="${originalIndex}" title="Duplicar este recebimento">📋</button>
-                  <button type="button" class="action-btn-sm delete" data-remove-receipt="${originalIndex}" title="Remover recebimento">✕</button>
+                  <button type="button" class="action-btn-sm" data-duplicate-receipt="${originalIndex}" title="Duplicar este recebimento" aria-label="Duplicar este recebimento">${ICON_COPY}</button>
+                  <button type="button" class="action-btn-sm delete" data-remove-receipt="${originalIndex}" title="Remover recebimento" aria-label="Remover recebimento">${ICON_TRASH}</button>
                 </div>
               </td>
             </tr>`;
@@ -1545,7 +1462,7 @@
         const total = receiptTotals(company);
         const totalEl = $("companyReceiptsTotals");
         if (totalEl) totalEl.innerHTML = `
-          <div class="totals-grid">
+          <div class="totals-grid totals-grid--single">
             <div class="totals-item tone-receipt"><span class="totals-label">Recebimentos Previstos</span><span class="totals-value">${formatCurrencyBR(total)}</span></div>
           </div>`;
       }
@@ -1572,7 +1489,7 @@
         const totalEl = $("companyReceiptsTotals");
         if (totalEl) {
           const t = receiptTotals(company);
-          totalEl.innerHTML = `<div class="totals-grid"><div class="totals-item tone-receipt"><span class="totals-label">Recebimentos Previstos</span><span class="totals-value">${formatCurrencyBR(t)}</span></div></div>`;
+          totalEl.innerHTML = `<div class="totals-grid totals-grid--single"><div class="totals-item tone-receipt"><span class="totals-label">Recebimentos Previstos</span><span class="totals-value">${formatCurrencyBR(t)}</span></div></div>`;
         }
         renderOverview();
         updateWhatsAppPreview();
@@ -1771,7 +1688,7 @@
                 </select>
               </td>
               <td class="${remClass}" data-label="Método / Remessa">
-                ${!needsRemittance ? `<span class="remittance-not-needed" style="font-size: 12px;">${escapeHTML(statusCfg.label)} (não se aplica)</span>` : `
+                ${!needsRemittance ? `<span class="remittance-not-needed">${escapeHTML(statusCfg.label)} (não se aplica)</span>` : `
                 <select aria-label="Método bancário" data-field="remittanceType">
                   ${remittanceOptionsHTML(remType, false)}
                 </select>
@@ -1782,10 +1699,10 @@
                 </select>` : ""}
                 <input aria-label="Data da remessa" type="date" data-field="remittanceDate" value="${escapeHTML(paymentRemittanceDate(payment))}"${hidesDate ? ' class="hidden"' : ""}>`}
               </td>
-              <td style="text-align: center;">
+              <td class="col-center">
                 <div class="row-actions">
-                  <button type="button" class="action-btn-sm" data-duplicate="${originalIndex}" title="Duplicar este lançamento">📋</button>
-                  <button type="button" class="action-btn-sm delete" data-remove="${originalIndex}" title="Remover lançamento">✕</button>
+                  <button type="button" class="action-btn-sm" data-duplicate="${originalIndex}" title="Duplicar este lançamento" aria-label="Duplicar este lançamento">${ICON_COPY}</button>
+                  <button type="button" class="action-btn-sm delete" data-remove="${originalIndex}" title="Remover lançamento" aria-label="Remover lançamento">${ICON_TRASH}</button>
                 </div>
               </td>
             </tr>
@@ -1931,13 +1848,13 @@
         }
         return `
           <div class="totals-grid" aria-label="Resumo financeiro da empresa">
+            <div class="totals-item tone-final is-highlight ${summary.afterOpenCents < 0 ? "is-negative" : ""}"><span class="totals-label">Saldo após pagamentos em aberto</span><span class="totals-value">${formatCentsBR(summary.afterOpenCents)}</span></div>
+            <div class="totals-item tone-final is-highlight ${summary.projectedCents < 0 ? "is-negative" : ""}"><span class="totals-label">Saldo projetado com recebimentos</span><span class="totals-value">${formatCentsBR(summary.projectedCents)}</span></div>
             <div class="totals-item tone-balance"><span class="totals-label">Saldo bancário atual</span><span class="totals-value">${formatCentsBR(summary.balanceCents)}</span></div>
             <div class="totals-item tone-general"><span class="totals-label">Total Geral</span><span class="totals-value">${formatCentsBR(summary.payableCents)}</span></div>
-            <div class="totals-item tone-paid"><span class="totals-label">Total Pago</span><span class="totals-value">${formatCentsBR(summary.paidCents)}</span></div>
             <div class="totals-item tone-open"><span class="totals-label">Total em Aberto</span><span class="totals-value">${formatCentsBR(summary.openForBalanceCents)}</span></div>
             <div class="totals-item tone-receipt"><span class="totals-label">Recebimentos Previstos</span><span class="totals-value">${formatCentsBR(summary.receiptsCents)}</span></div>
-            <div class="totals-item tone-final ${summary.afterOpenCents < 0 ? "is-negative" : ""}"><span class="totals-label">Saldo após pagamentos em aberto</span><span class="totals-value">${formatCentsBR(summary.afterOpenCents)}</span></div>
-            <div class="totals-item tone-final ${summary.projectedCents < 0 ? "is-negative" : ""}"><span class="totals-label">Saldo projetado com recebimentos</span><span class="totals-value">${formatCentsBR(summary.projectedCents)}</span></div>
+            <div class="totals-item tone-paid"><span class="totals-label">Total Pago</span><span class="totals-value">${formatCentsBR(summary.paidCents)}</span></div>
           </div>
           ${warnings.length ? `<div class="totals-warning" role="alert">⚠️ ${warnings.map(escapeHTML).join(" ")}</div>` : ""}`;
       }
@@ -2108,10 +2025,27 @@
         if (changed) writeHistoryReports(reports);
         return reports;
       }
-      function syntheticLine(report) {
-        const frozen = report.frozenTotals || Core.frozenTotalsFor(report, reportStatusKind, (company) => companyPeriodOf(company));
+      /* Sintético do histórico: fileira de métricas nomeadas e
+         centralizadas (mesma leitura na semana e no dia), em vez de
+         frase corrida. Os dois saldos levam o nome completo. */
+      function syntheticMetricsHtml(totals, projectedLabel = "Saldo projetado com recebimentos") {
+        const metric = (label, cents, tone) =>
+          `<div class="history-metric ${tone}${cents < 0 ? " is-negative" : ""}"><span class="history-metric-label">${escapeHTML(label)}</span><strong class="history-metric-value">${escapeHTML(formatCentsBR(cents))}</strong></div>`;
+        return `<div class="history-metrics">
+          ${metric("Pago", totals.paidCents, "tone-paid")}
+          ${metric("Em aberto", totals.openForBalanceCents, "tone-open")}
+          ${metric("Recebimentos", totals.receiptsCents, "tone-receipt")}
+          ${metric("Saldo após pagamentos em aberto", totals.afterOpenCents, "tone-final")}
+          ${metric(projectedLabel, totals.projectedCents, "tone-final")}
+        </div>`;
+      }
+      function reportTitleLine(report) {
         const companies = report.companies.map((c) => c.name).filter(Boolean).join(", ");
-        return `${dateBR(report.startDate)} a ${dateBR(report.endDate)}${companies ? " · " + companies : ""} · Pago ${formatCentsBR(frozen.paidCents)} · Em aberto ${formatCentsBR(frozen.openForBalanceCents)} · Recebimentos ${formatCentsBR(frozen.receiptsCents)} · Saldo após pagamentos ${formatCentsBR(frozen.afterOpenCents)} · Projetado ${formatCentsBR(frozen.projectedCents)}`;
+        return `${dateBR(report.startDate)} a ${dateBR(report.endDate)}${companies ? " · " + companies : ""}`;
+      }
+      function reportSyntheticHtml(report) {
+        const frozen = report.frozenTotals || Core.frozenTotalsFor(report, reportStatusKind, (company) => companyPeriodOf(company));
+        return syntheticMetricsHtml(frozen);
       }
       function historyToggleButton(kind, key, expanded, label) {
         return `<button class="history-toggle" type="button" data-history-${kind}-toggle="${escapeHTML(key)}" aria-expanded="${expanded ? "true" : "false"}" aria-label="${expanded ? "Fechar" : "Abrir"} ${escapeHTML(label)}" title="${expanded ? "Fechar detalhes" : "Mais detalhes"}">${expanded ? "−" : "+"}</button>`;
@@ -2120,14 +2054,18 @@
         const frozen = report.frozenTotals || Core.frozenTotalsFor(report, reportStatusKind, (company) => companyPeriodOf(company));
         const detailCompanies = report.companies.map((company, index) => {
           const fc = frozen && frozen.companies[index];
-          const payments = (company.payments || []).map((payment) =>
-            `<div class="history-detail-line">${escapeHTML(dateBR(payment.dueDate))} · ${escapeHTML(formatCentsBR(Core.amountCentsOf(payment)))} · ${escapeHTML(payment.description || "Sem descrição")} · ${escapeHTML(getStatusConfig(payment.status).label)}</div>`).join("");
-          const receipts = (company.receipts || []).map((receipt) =>
-            `<div class="history-detail-line">📥 ${escapeHTML(dateBR(receipt.date))} · ${escapeHTML(formatCentsBR(Core.amountCentsOf(receipt)))} · ${escapeHTML(receipt.description || "Recebimento")}${receipt.confirmed === false ? " · não confirmado" : ""}</div>`).join("");
+          const paymentRows = (company.payments || []).map((payment) =>
+            `<tr><td>${escapeHTML(dateBR(payment.dueDate))}</td><td class="history-detail-amount">${escapeHTML(formatCentsBR(Core.amountCentsOf(payment)))}</td><td>${escapeHTML(payment.description || "Sem descrição")}</td><td>${escapeHTML(getStatusConfig(payment.status).label)}</td></tr>`).join("");
+          const receiptRows = (company.receipts || []).map((receipt) =>
+            `<tr class="is-receipt"><td>${escapeHTML(dateBR(receipt.date))}</td><td class="history-detail-amount">${escapeHTML(formatCentsBR(Core.amountCentsOf(receipt)))}</td><td>📥 ${escapeHTML(receipt.description || "Recebimento")}</td><td>${receipt.confirmed === false ? "Recebimento não confirmado" : "Recebimento confirmado"}</td></tr>`).join("");
+          const rows = paymentRows + receiptRows;
           return `<div class="history-detail-company">
-            <strong>${escapeHTML(company.name || `Empresa ${index + 1}`)}</strong>
-            ${fc ? `<span> Pago ${escapeHTML(formatCentsBR(fc.paidCents))} · Em aberto ${escapeHTML(formatCentsBR(fc.openForBalanceCents))} · Recebimentos ${escapeHTML(formatCentsBR(fc.receiptsCents))} · Projetado ${escapeHTML(formatCentsBR(fc.projectedCents))}</span>` : ""}
-            ${payments}${receipts}
+            <strong class="history-detail-company-name">${escapeHTML(company.name || `Empresa ${index + 1}`)}</strong>
+            ${fc ? syntheticMetricsHtml(fc) : ""}
+            ${rows ? `<div class="history-detail-table-wrap"><table class="history-detail-table">
+              <thead><tr><th>Data</th><th>Valor</th><th>Descrição</th><th>Situação</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table></div>` : '<div class="history-detail-line">Sem lançamentos.</div>'}
           </div>`;
         }).join("");
         return detailCompanies || '<div class="history-detail-line">Sem lançamentos.</div>';
@@ -2171,8 +2109,9 @@
             <div class="history-day-main">
               ${historyToggleButton("day", report.id, expanded, `detalhes de ${dateBR(report.endDate)}`)}
               <div class="history-summary">
-                <span class="history-title">📅 ${escapeHTML(syntheticLine(report))}</span>
+                <span class="history-title">📅 ${escapeHTML(reportTitleLine(report))}</span>
                 <span class="history-meta">Fechado · tudo pago/confirmado · ${versionLabel(report)}</span>
+                ${reportSyntheticHtml(report)}
               </div>
             </div>
             <div class="history-detail"${expanded ? "" : " hidden"}>${historyDetailHtml(report)}
@@ -2195,7 +2134,7 @@
                 ${historyToggleButton("week", group.key, expanded, group.label)}
                 <div class="history-summary">
                   <span class="history-title">🗓️ ${escapeHTML(group.label)} · ${group.reports.length} dia(s) fechado(s)</span>
-                  <span class="history-meta">Pago ${escapeHTML(formatCentsBR(totals.paidCents))} · Em aberto ${escapeHTML(formatCentsBR(totals.openForBalanceCents))} · Recebimentos ${escapeHTML(formatCentsBR(totals.receiptsCents))} · Projetado (soma dos dias) ${escapeHTML(formatCentsBR(totals.projectedCents))}</span>
+                  ${syntheticMetricsHtml(totals, "Saldo projetado com recebimentos (soma dos dias)")}
                 </div>
               </div>
               <div class="history-week-days"${expanded ? "" : " hidden"}>
@@ -2213,8 +2152,9 @@
               <div class="history-day-main">
                 ${historyToggleButton("day", report.id, expanded, `detalhes de ${dateBR(report.endDate)}`)}
                 <div class="history-summary">
-                  <span class="history-title">📅 ${escapeHTML(syntheticLine(report))}</span>
+                  <span class="history-title">📅 ${escapeHTML(reportTitleLine(report))}</span>
                   <span class="history-meta">⚠️ ${pendencies.total} pendência(s): ${pendencies.payments} lançamento(s) não pago(s) e ${pendencies.receipts} recebimento(s) não confirmado(s) · ${versionLabel(report)}</span>
+                  ${reportSyntheticHtml(report)}
                 </div>
                 <div class="history-actions">
                   <button class="button small" type="button" data-load="${escapeHTML(report.id)}">Abrir</button>
@@ -2240,7 +2180,7 @@
                 <div class="history-summary">
                   <div class="history-title">📅 Levantamento: ${escapeHTML(label)}</div>
                   <div class="history-meta">Salvo em ${escapeHTML(dateSaved)} · ${report.companies.length} empresas · ${totalPayments} lançamento(s) · ${versionLabel(report)}${pendencies ? ` · ${pendencies} pendência(s)` : ""}</div>
-                  <div class="history-meta">${escapeHTML(syntheticLine(report))}</div>
+                  ${reportSyntheticHtml(report)}
                 </div>
                 <div class="history-actions">
                   <button class="button small" type="button" data-load="${escapeHTML(report.id)}">Abrir</button>
@@ -3391,7 +3331,7 @@
               <option value="false"${!status.remittanceRequired ? " selected" : ""}>Não se aplica</option>
             </select></div>
             <div><label>Identificador (ID)</label><select data-cfg="id">${statusIdOptionsHTML(status.id, usedIds)}</select></div>
-            <div><button class="button small danger" type="button" data-remove-status="${index}" title="Excluir">✕</button></div>
+            <div><button class="button small danger" type="button" data-remove-status="${index}" title="Excluir situação" aria-label="Excluir situação">✕</button></div>
           </div>`;
       }
       function configRemittanceRow(method, index) {
@@ -3404,7 +3344,7 @@
               <option value="false"${!method.requiresDate ? " selected" : ""}>Não</option>
             </select></div>
             <div><label>Identificador (ID)</label><select data-cfg="id">${remittanceIdOptionsHTML(method.id, usedIds)}</select></div>
-            <div><button class="button small danger" type="button" data-remove-remittance="${index}" title="Excluir">✕</button></div>
+            <div><button class="button small danger" type="button" data-remove-remittance="${index}" title="Excluir método" aria-label="Excluir método">✕</button></div>
           </div>`;
       }
       function renderAppConfigSettings() {
@@ -3526,10 +3466,20 @@
           <div class="field company-config-field">
             <label for="companyNameInput_${index}">Empresa ${index + 1}</label>
             <input type="text" id="companyNameInput_${index}" data-company-name-index="${index}" value="${escapeHTML(company.name || (draftComp && draftComp.name) || "")}" placeholder="Nome da empresa">
-            <label for="companyBankInput_${index}" style="margin-top:8px;">Banco da empresa ${index + 1}</label>
+            <label class="company-bank-label" for="companyBankInput_${index}">Banco da empresa ${index + 1}</label>
             <input type="text" id="companyBankInput_${index}" data-company-bank-index="${index}" value="${escapeHTML(currentBank)}" placeholder="Ex.: Bradesco">
           </div>`;
         }).join("");
+      }
+
+      function updateLastBackupLabel() {
+        const el = $("lastBackupAt");
+        if (!el) return;
+        const saved = getSetting("lastBackupAt");
+        const when = saved ? new Date(saved) : null;
+        el.textContent = when && !Number.isNaN(when.getTime())
+          ? `Último backup baixado neste navegador: ${when.toLocaleString("pt-BR")}.`
+          : "Último backup baixado neste navegador: nenhum registro.";
       }
 
       function renderCompanySettings() {
@@ -3540,6 +3490,7 @@
           return;
         }
         renderCompanySettingsFields();
+        updateLastBackupLabel();
       }
 
       async function saveCompanyNames() {
@@ -3613,6 +3564,8 @@
         link.download = `backup-levfin-${todayISO()}.json`;
         link.click();
         URL.revokeObjectURL(url);
+        setSetting("lastBackupAt", new Date().toISOString());
+        updateLastBackupLabel();
         notify("Backup baixado. Atenção: o arquivo JSON está em texto claro, sem criptografia.");
       }
 
@@ -4024,7 +3977,6 @@
           $("printPasteBox").focus();
         });
         $("closePrintDialogButton").addEventListener("click", () => $("printDialog").close());
-        $("printDialog").addEventListener("cancel", (event) => event.preventDefault());
         $("printDialog").addEventListener("close", () => {
           document.documentElement.classList.remove("dialog-open");
           document.body.classList.remove("dialog-open");
@@ -4125,6 +4077,40 @@
           });
         }
         setupPreviewTextSelection();
+
+        const previewToggle = $("companyPreviewToggle");
+        const previewBody = $("companyPreviewBody");
+        if (previewToggle && previewBody) {
+          const setPreviewOpen = (open) => {
+            previewBody.classList.toggle("hidden", !open);
+            previewToggle.textContent = open ? "−" : "+";
+            previewToggle.setAttribute("aria-expanded", open ? "true" : "false");
+            const label = open ? "Recolher pré-visualização" : "Abrir pré-visualização";
+            previewToggle.setAttribute("aria-label", label);
+            previewToggle.setAttribute("title", label);
+          };
+          previewToggle.addEventListener("click", () => {
+            setPreviewOpen(previewBody.classList.contains("hidden"));
+          });
+          /* No celular a prévia nasce recolhida: a tela volta ao
+             lançamento e as ações principais seguem visíveis. */
+          if (window.matchMedia && window.matchMedia("(max-width: 820px)").matches) {
+            setPreviewOpen(false);
+          }
+        }
+
+        /* Ctrl+P honesto: gera a área de impressão na hora, com todas
+           as empresas, em vez de imprimir área vazia/antiga. */
+        window.addEventListener("beforeprint", () => {
+          if (!isSystemAuthenticated() || !state.draft) return;
+          try {
+            renderPdfArea(state.draft.companies.map((_, index) => index));
+          } catch (_) { /* mantém a área como está */ }
+        });
+        window.addEventListener("afterprint", () => {
+          const area = $("pdfPrintArea");
+          if (area) area.classList.add("hidden");
+        });
     }
 
     let started = false;

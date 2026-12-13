@@ -1,21 +1,23 @@
-const CACHE_NAME = "levfin-v5-20261212-nucleo-compartilhado";
+const CACHE_NAME = "levfin-v6-20261212-layout-ocr";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261212-nucleo-compartilhado",
-  "./core/levantamento-app.js?v=20261212-nucleo-compartilhado",
-  "./core/levantamento.css?v=20261212-nucleo-compartilhado",
-  "./core/levantamento.html?v=20261212-nucleo-compartilhado",
-  "./host/pages/pages-adapters.js?v=20261212-nucleo-compartilhado",
-  "./host/pages/pages-bootstrap.js?v=20261212-nucleo-compartilhado",
-  "./host/pages/pages.css?v=20261212-nucleo-compartilhado",
+  "./core/finance-core.js?v=20261212-layout-ocr",
+  "./core/ocr-print.js?v=20261212-layout-ocr",
+  "./core/levantamento-app.js?v=20261212-layout-ocr",
+  "./core/levantamento.css?v=20261212-layout-ocr",
+  "./core/levantamento.html?v=20261212-layout-ocr",
+  "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
+  "./host/pages/pages-bootstrap.js?v=20261212-layout-ocr",
+  "./host/pages/pages.css?v=20261212-layout-ocr",
+  "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",
-  "./assets/logo-levvfinn.svg?v=20261212-nucleo-compartilhado",
-  "./icons/favicon.svg?v=20261212-nucleo-compartilhado",
-  "./icons/icon-192.svg?v=20261212-nucleo-compartilhado",
-  "./icons/icon-512.svg?v=20261212-nucleo-compartilhado",
-  "./icons/icon-maskable-512.svg?v=20261212-nucleo-compartilhado",
-  "./icons/apple-touch-icon.svg?v=20261212-nucleo-compartilhado"
+  "./assets/logo-levvfinn.svg?v=20261212-layout-ocr",
+  "./icons/favicon.svg?v=20261212-layout-ocr",
+  "./icons/icon-192.svg?v=20261212-layout-ocr",
+  "./icons/icon-512.svg?v=20261212-layout-ocr",
+  "./icons/icon-maskable-512.svg?v=20261212-layout-ocr",
+  "./icons/apple-touch-icon.svg?v=20261212-layout-ocr"
 ];
 
 self.addEventListener("install", (event) => {
@@ -38,7 +40,7 @@ self.addEventListener("activate", (event) => {
 
 function isNetworkFirstRequest(request, url) {
   if (request.mode === "navigate") return true;
-  return /(?:^|\/)(?:index\.html|core\/(?:finance-core|levantamento-app)\.js|core\/levantamento\.(?:css|html)|host\/pages\/pages-(?:adapters|bootstrap)\.js|host\/pages\/pages\.css)$/.test(url.pathname);
+  return /(?:^|\/)(?:index\.html|core\/(?:finance-core|ocr-print|levantamento-app)\.js|core\/levantamento\.(?:css|html)|host\/pages\/(?:pages-(?:adapters|bootstrap)|theme-init)\.js|host\/pages\/pages\.css)$/.test(url.pathname);
 }
 
 async function networkFirst(request) {

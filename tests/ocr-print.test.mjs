@@ -1,0 +1,657 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const OcrPrint = require("../core/ocr-print.js");
+const FinanceCore = require("../core/finance-core.js");
+
+/* Grade de palavras posicionadas: cada célula vira palavras com bbox,
+   como o Tesseract entregaria. Largura de caractere 7, espaço 8,
+   altura da palavra 14, linha a cada 34px. */
+const CHAR_W = 7;
+const SPACE_W = 8;
+const WORD_H = 14;
+const ROW_H = 34;
+
+function cellWords(text, x, y) {
+  const words = [];
+  let cursor = x;
+  String(text).split(/\s+/).filter(Boolean).forEach((token) => {
+    const width = Math.max(CHAR_W, token.length * CHAR_W);
+    words.push({
+      text: token,
+      confidence: 92,
+      bbox: { x0: cursor, y0: y, x1: cursor + width, y1: y + WORD_H }
+    });
+    cursor += width + SPACE_W;
+  });
+  return words;
+}
+
+/* Monta palavras a partir de linhas de células.
+   rows: [{y, cells: [{x, text}]}] ou tabela simples abaixo. */
+function wordsFromLines(lines) {
+  return lines.flatMap((line) =>
+    line.cells.flatMap((cell) => cellWords(cell.text, cell.x, line.y)));
+}
+
+function tableWords(headers, dataRows, options = {}) {
+  const colX = options.colX || headers.map((_, index) => 20 + index * 220);
+  const startY = options.startY ?? 40;
+  const lines = [
+    ...(options.before || []),
+    {
+      y: startY,
+      cells: headers.map((text, index) => ({ x: colX[index], text }))
+    },
+    ...dataRows.map((row, rowIndex) => ({
+      y: startY + ROW_H * (rowIndex + 1),
+      cells: row
+        .map((text, index) => ({ x: colX[index], text }))
+        .filter((cell) => cell.text !== "" && cell.text != null)
+    })),
+    ...(options.after || [])
+  ];
+  return {
+    words: wordsFromLines(lines),
+    imageWidth: options.imageWidth || Math.max(...colX) + 420,
+    imageHeight: options.imageHeight || startY + ROW_H * (dataRows.length + 4)
+  };
+}
+
+function parse(fixture, options = {}) {
+  return OcrPrint.parsePrintWords(fixture.words, {
+    mode: "payments",
+    imageWidth: fixture.imageWidth,
+    imageHeight: fixture.imageHeight,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents,
+    ...options
+  });
+}
+
+function rowCore(row) {
+  return {
+    dueDate: row.dueDate,
+    amountCents: row.amountCents,
+    description: row.description,
+    status: row.status
+  };
+}
+
+test("T1 — colunas extras no meio e nas pontas são ignoradas sem contaminar", () => {
+  const fixture = tableWords(
+    ["Código", "Vencimento", "Banco", "Valor", "Fornecedor", "Observação"],
+    [["991", "12/12/2026", "033", "1.234,56", "Papelaria Central", "pagar pela manhã"]]
+  );
+  const { rows, diagnostics } = parse(fixture);
+  assert.equal(diagnostics.found, true);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rowCore(rows[0]), {
+    dueDate: "2026-12-12",
+    amountCents: 123456,
+    description: "Papelaria Central",
+    status: ""
+  });
+  assert.equal(rows[0].amount, 1234.56);
+  const ignored = diagnostics.ignoredColumns.map((c) => c.label);
+  assert.ok(ignored.includes("Código"));
+  assert.ok(ignored.includes("Banco"));
+  assert.ok(ignored.includes("Observação"));
+  assert.ok(rows[0].ocrCrop);
+  assert.equal(rows[0].ocrAmountText, "1.234,56");
+  assert.equal(rows[0].ocrAmountMissing, false);
+});
+
+test("T2 — ordem das colunas trocada dá o mesmo lançamento, com situação mantida", () => {
+  const fixture = tableWords(
+    ["Fornecedor", "Valor", "Situação", "Vencimento"],
+    [["Papelaria Central", "1.234,56", "Autorizado", "12/12/2026"]]
+  );
+  const { rows } = parse(fixture);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rowCore(rows[0]), {
+    dueDate: "2026-12-12",
+    amountCents: 123456,
+    description: "Papelaria Central",
+    status: "authorized"
+  });
+});
+
+test("T3 — sinônimos, abreviações e ano de dois dígitos sinalizado", () => {
+  const fixture = tableWords(
+    ["Favorecido", "Dt. Vencto", "Vlr. Total", "Status"],
+    [["Papelaria Central", "12/12/26", "R$ 1.234,56", "A autorizar"]]
+  );
+  const { rows } = parse(fixture);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rowCore(rows[0]), {
+    dueDate: "2026-12-12",
+    amountCents: 123456,
+    description: "Papelaria Central",
+    status: "pending"
+  });
+  assert.ok(rows[0].issues.some((issue) => /dois dígitos/.test(issue)));
+});
+
+test("T4 — tela inteira: título, filtros e cards acima; líquido vence bruto/desconto; total ignorado", () => {
+  const colX = [20, 140, 300, 470, 720, 880, 1020];
+  const fixture = tableWords(
+    ["Código", "Emissão", "Vencimento", "Fornecedor", "Valor bruto", "Desconto", "Valor líquido"],
+    [["991", "01/12/2026", "12/12/2026", "Papelaria Central", "1.300,00", "65,44", "1.234,56"]],
+    {
+      colX,
+      startY: 320,
+      imageWidth: 1400,
+      imageHeight: 900,
+      before: [
+        { y: 40, cells: [{ x: 20, text: "LevvFinn — Contas a Pagar" }] },
+        { y: 100, cells: [{ x: 20, text: "Período: 01/12/2026 a 31/12/2026" }, { x: 620, text: "Buscar:" }, { x: 820, text: "Filtrar" }] },
+        { y: 180, cells: [{ x: 20, text: "Valor em aberto" }, { x: 320, text: "30.000,00" }] },
+        { y: 240, cells: [{ x: 20, text: "Vencimento de" }, { x: 300, text: "01/12/2026" }, { x: 520, text: "até" }, { x: 620, text: "31/12/2026" }] }
+      ],
+      after: [
+        { y: 320 + ROW_H * 2, cells: [{ x: 20, text: "Total do período" }, { x: 1020, text: "1.234,56" }] }
+      ]
+    }
+  );
+  const { rows, diagnostics } = parse(fixture);
+  assert.equal(diagnostics.found, true);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rowCore(rows[0]), {
+    dueDate: "2026-12-12",
+    amountCents: 123456,
+    description: "Papelaria Central",
+    status: ""
+  });
+  const ignored = diagnostics.ignoredColumns.map((c) => c.label);
+  assert.ok(ignored.includes("Emissão"));
+  assert.ok(ignored.includes("Valor bruto"));
+  assert.ok(ignored.includes("Desconto"));
+  assert.ok(diagnostics.ignoredRows.some((r) => /Total/.test(r.reason)));
+  assert.ok(diagnostics.usedColumns.some(
+    (c) => c.field === "amount" && c.label === "Valor líquido"));
+  assert.ok(diagnostics.mappingOptions.amount.includes("Valor bruto"));
+  assert.ok(diagnostics.mappingOptions.dueDate.includes("Emissão"));
+
+  /* trocar o mapeamento recalcula sem reler a imagem */
+  const remapped = parse(fixture, {
+    mapping: { amount: "Valor bruto", dueDate: "Emissão" }
+  });
+  assert.equal(remapped.rows[0].amountCents, 130000);
+  assert.equal(remapped.rows[0].dueDate, "2026-12-01");
+});
+
+test("T5 — subtotal no meio e total geral no fim nunca viram lançamento", () => {
+  const fixture = tableWords(
+    ["Vencimento", "Fornecedor", "Valor"],
+    [
+      ["12/12/2026", "Papelaria Central", "1.234,56"],
+      ["Subtotal do dia", "", "1.234,56"],
+      ["13/12/2026", "Energia Elétrica", "500,00"],
+      ["TOTAL GERAL", "", "1.734,56"]
+    ]
+  );
+  const { rows, diagnostics } = parse(fixture);
+  assert.equal(rows.length, 2);
+  assert.equal(rows.reduce((sum, r) => sum + r.amountCents, 0), 173456);
+  assert.equal(diagnostics.ignoredRows.length, 2);
+  assert.ok(diagnostics.ignoredRows.some((r) => /Subtotal/.test(r.reason)));
+  assert.ok(diagnostics.ignoredRows.some((r) => /Total/.test(r.reason)));
+});
+
+test("T6 — máscaras variadas de valor, inteiro nunca dividido por 100", () => {
+  const fixture = tableWords(
+    ["Vencimento", "Histórico", "Valor"],
+    [
+      ["12/12/2026", "Aluguel", "1234"],
+      ["12/12/2026", "Internet", "R$ 199,9"],
+      ["13/12/2026", "Material", "1.234"],
+      ["13/12/2026", "Serviço", "1234.56"]
+    ]
+  );
+  const { rows } = parse(fixture);
+  assert.deepEqual(rows.map((r) => r.amountCents),
+    [123400, 19990, 123400, 123456]);
+});
+
+test("T7 — variações de data, ano curto sinalizado", () => {
+  const fixture = tableWords(
+    ["Data", "Descrição", "Total"],
+    [
+      ["12/12/2026", "A", "100,00"],
+      ["13-12-2026", "B", "200,00"],
+      ["2026-12-14", "C", "300,00"],
+      ["15 dez 2026", "D", "400,00"],
+      ["16/12/26", "E", "500,00"]
+    ]
+  );
+  const { rows } = parse(fixture);
+  assert.deepEqual(rows.map((r) => r.dueDate), [
+    "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15", "2026-12-16"
+  ]);
+  assert.ok(rows[4].issues.some((issue) => /dois dígitos/.test(issue)));
+});
+
+test("T8 — print parcial sem descrição: linha aparece e pede descrição", () => {
+  const fixture = tableWords(
+    ["Vencimento", "Valor", "Situação"],
+    [["12/12/2026", "1.234,56", "Pago"]]
+  );
+  const { rows, diagnostics } = parse(fixture);
+  assert.equal(diagnostics.found, true);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].dueDate, "2026-12-12");
+  assert.equal(rows[0].amountCents, 123456);
+  assert.equal(rows[0].status, "paid");
+  assert.equal(rows[0].description, "");
+  assert.ok(rows[0].issues.some((issue) => /Descrição/.test(issue)));
+  assert.ok(diagnostics.issues.some((issue) => /descrição/.test(issue)));
+});
+
+test("T9 — Montante é valor; termo desconhecido vira linha parcial com opção de mapeamento", () => {
+  const known = tableWords(
+    ["Vencimento", "Fornecedor", "Montante"],
+    [["12/12/2026", "Papelaria Central", "1.234,56"]]
+  );
+  assert.equal(parse(known).rows[0].amountCents, 123456);
+
+  const unknown = tableWords(
+    ["Vencimento", "Fornecedor", "Quantia"],
+    [["12/12/2026", "Papelaria Central", "1.234,56"]]
+  );
+  const partial = parse(unknown);
+  assert.equal(partial.diagnostics.found, true);
+  assert.equal(partial.rows.length, 1);
+  assert.equal(partial.rows[0].amountCents, null);
+  assert.equal(partial.rows[0].amount, "");
+  assert.equal(partial.rows[0].ocrAmountMissing, true);
+  assert.ok(partial.diagnostics.mappingOptions.amount.includes("Quantia"));
+  assert.ok(partial.diagnostics.issues.some((issue) => /valor/.test(issue)));
+
+  const remapped = parse(unknown, { mapping: { amount: "Quantia" } });
+  assert.equal(remapped.rows[0].amountCents, 123456);
+});
+
+test("T10 — recebimentos com cliente e previsão, não confirmado, banco ignorado", () => {
+  const fixture = tableWords(
+    ["Cliente", "Previsão", "Valor a receber", "Banco"],
+    [["Mercado Bom Preço", "15/12/2026", "10.000,00", "033"]]
+  );
+  const { rows, diagnostics } = parse(fixture, { mode: "receipts" });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].dueDate, "2026-12-15");
+  assert.equal(rows[0].amountCents, 1000000);
+  assert.equal(rows[0].description, "Mercado Bom Preço");
+  assert.equal(rows[0].confirmed, false);
+  assert.ok(diagnostics.ignoredColumns.some((c) => c.label === "Banco"));
+});
+
+test("T11 — descrição em duas linhas anexa; observação larga não entra", () => {
+  const fixture = tableWords(
+    ["Vencimento", "Fornecedor", "Valor", "Observações internas da equipe"],
+    [
+      ["12/12/2026", "Papelaria", "1.234,56", "conferir com o gerente"],
+      ["", "Central", "", "antes de pagar"]
+    ]
+  );
+  const { rows } = parse(fixture);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].description, "Papelaria Central");
+  assert.equal(rows[0].amountCents, 123456);
+});
+
+test("T12 — motor é determinístico (reimportação/cancelamento são do hospedeiro)", () => {
+  /* A deduplicação na reimportação e o cancelamento sem efeito são
+     responsabilidade do hospedeiro (Fase 2). Aqui o motor garante a
+     base disso: as mesmas palavras geram exatamente as mesmas
+     linhas e o mesmo diagnóstico, sem estado entre chamadas. */
+  const fixture = tableWords(
+    ["Código", "Vencimento", "Banco", "Valor", "Fornecedor", "Observação"],
+    [["991", "12/12/2026", "033", "1.234,56", "Papelaria Central", "pagar pela manhã"]]
+  );
+  const first = parse(fixture);
+  const second = parse(fixture);
+  const third = parse(fixture);
+  assert.deepEqual(second, first);
+  assert.deepEqual(third, first);
+  assert.deepEqual(first.diagnostics.duplicates, []);
+});
+
+test("regra do espaço — trecho depois de vão grande não entra na descrição", () => {
+  /* Sem coluna de observação no cabeçalho: o texto depois do vão
+     cai dentro da zona larga do fornecedor, mas o vão maior que o
+     padrão encerra o campo. */
+  const lines = [
+    {
+      y: 40,
+      cells: [
+        { x: 20, text: "Vencimento" },
+        { x: 300, text: "Fornecedor" },
+        { x: 900, text: "Valor" }
+      ]
+    },
+    {
+      y: 40 + ROW_H,
+      cells: [
+        { x: 20, text: "12/12/2026" },
+        { x: 300, text: "Papelaria Central" },
+        { x: 560, text: "conferir gerente" },
+        { x: 900, text: "1.234,56" }
+      ]
+    }
+  ];
+  const fixture = {
+    words: wordsFromLines(lines),
+    imageWidth: 1200,
+    imageHeight: 300
+  };
+  const { rows } = parse(fixture);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].description, "Papelaria Central");
+  assert.equal(rows[0].amountCents, 123456);
+});
+
+test("invariância — coluna desconhecida em qualquer posição não muda o resultado", () => {
+  const baseHeaders = ["Vencimento", "Fornecedor", "Valor", "Situação"];
+  const baseRow = ["12/12/2026", "Papelaria Central", "1.234,56", "Autorizado"];
+  const base = parse(tableWords(baseHeaders, [baseRow]));
+  assert.equal(base.rows.length, 1);
+  const expected = rowCore(base.rows[0]);
+
+  for (let position = 0; position <= baseHeaders.length; position++) {
+    const headers = [...baseHeaders];
+    const row = [...baseRow];
+    headers.splice(position, 0, "Xyzabc");
+    row.splice(position, 0, "qqq 987");
+    const result = parse(tableWords(headers, [row]));
+    assert.equal(result.rows.length, 1, `posição ${position}`);
+    assert.deepEqual(rowCore(result.rows[0]), expected, `posição ${position}`);
+    assert.ok(result.diagnostics.ignoredColumns
+      .some((c) => c.label === "Xyzabc"), `posição ${position}`);
+  }
+});
+
+test("cabeçalho quebrado em duas linhas é reunido", () => {
+  const lines = [
+    {
+      y: 40,
+      cells: [
+        { x: 20, text: "Data de" },
+        { x: 300, text: "Valor" },
+        { x: 560, text: "Fornecedor" }
+      ]
+    },
+    {
+      y: 40 + 22,
+      cells: [
+        { x: 20, text: "Vencimento" },
+        { x: 300, text: "a pagar" }
+      ]
+    },
+    {
+      y: 40 + 22 + ROW_H,
+      cells: [
+        { x: 20, text: "12/12/2026" },
+        { x: 300, text: "1.234,56" },
+        { x: 560, text: "Papelaria Central" }
+      ]
+    }
+  ];
+  const { rows, diagnostics } = parse({
+    words: wordsFromLines(lines), imageWidth: 1000, imageHeight: 300
+  });
+  assert.equal(diagnostics.found, true);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rowCore(rows[0]), {
+    dueDate: "2026-12-12",
+    amountCents: 123456,
+    description: "Papelaria Central",
+    status: ""
+  });
+});
+
+test("erro leve de OCR no cabeçalho é reconhecido e sinalizado", () => {
+  const fixture = tableWords(
+    ["Vencirnento", "Va1or", "Forneced0r", "Situaçao"],
+    [["12/12/2026", "1.234,56", "Papelaria Central", "Autorizado"]]
+  );
+  const { rows, diagnostics } = parse(fixture);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rowCore(rows[0]), {
+    dueDate: "2026-12-12",
+    amountCents: 123456,
+    description: "Papelaria Central",
+    status: "authorized"
+  });
+  assert.ok(diagnostics.issues.some((issue) => /Vencirnento/.test(issue)));
+});
+
+test("situações claras são mantidas; recebimento só confirma se o print disser", () => {
+  const payments = tableWords(
+    ["Vencimento", "Fornecedor", "Valor", "Situação"],
+    [
+      ["12/12/2026", "A", "100,00", "A autorizar"],
+      ["12/12/2026", "B", "100,00", "Autorizado"],
+      ["12/12/2026", "C", "100,00", "Pago"],
+      ["12/12/2026", "D", "100,00", "Confirmação"],
+      ["12/12/2026", "E", "100,00", "Aguardando pagamento"],
+      ["12/12/2026", "F", "100,00", "Pendente"]
+    ]
+  );
+  assert.deepEqual(parse(payments).rows.map((r) => r.status),
+    ["pending", "authorized", "paid", "confirmation", "confirmation", "pending"]);
+
+  const receipts = tableWords(
+    ["Cliente", "Data", "Valor", "Situação"],
+    [
+      ["Mercado A", "15/12/2026", "100,00", "Confirmado"],
+      ["Mercado B", "15/12/2026", "100,00", "Recebido"],
+      ["Mercado C", "15/12/2026", "100,00", "Previsto"]
+    ]
+  );
+  const receiptRows = parse(receipts, { mode: "receipts" }).rows;
+  assert.deepEqual(receiptRows.map((r) => r.confirmed), [true, true, false]);
+});
+
+test("datas: sem ano só com contexto, inválida continua inválida, duas datas é ambiguidade", () => {
+  const fixture = tableWords(
+    ["Vencimento", "Fornecedor", "Valor"],
+    [
+      ["12/12", "A", "100,00"],
+      ["31/02/2026", "B", "100,00"],
+      ["12/12/2026 13/12/2026", "C", "100,00"],
+      ["12 . 12 . 2026", "D", "100,00"],
+      ["14/dez/2026", "E", "100,00"]
+    ]
+  );
+  const withoutYear = parse(fixture);
+  assert.equal(withoutYear.rows[0].dueDate, "");
+  assert.ok(withoutYear.rows[0].issues.some((i) => /sem ano/.test(i)));
+
+  const withYear = parse(fixture, { referenceYear: 2026 });
+  assert.equal(withYear.rows[0].dueDate, "2026-12-12");
+  assert.ok(withYear.rows[0].issues.some((i) => /Ano completado: 2026/.test(i)));
+  assert.equal(withYear.rows[1].dueDate, "");
+  assert.ok(withYear.rows[1].issues.some((i) => /inválida/.test(i)));
+  assert.equal(withYear.rows[2].dueDate, "");
+  assert.ok(withYear.rows[2].issues.some((i) => /Duas datas/.test(i)));
+  assert.equal(withYear.rows[3].dueDate, "2026-12-12");
+  assert.equal(withYear.rows[4].dueDate, "2026-12-14");
+});
+
+test("valores: parênteses negativo, sufixo D/C, confusão de OCR e conflito sem concatenar", () => {
+  const fixture = tableWords(
+    ["Vencimento", "Fornecedor", "Valor"],
+    [
+      ["12/12/2026", "A", "(1.234,56)"],
+      ["12/12/2026", "B", "1.234,56 D"],
+      ["12/12/2026", "C", "1.23S,56"],
+      ["12/12/2026", "D", "1.234,56 65,44"]
+    ]
+  );
+  const { rows } = parse(fixture);
+  assert.equal(rows[0].amountCents, -123456);
+  assert.ok(rows[0].issues.some((i) => /negativo/.test(i)));
+  assert.equal(rows[1].amountCents, 123456);
+  assert.ok(rows[1].issues.some((i) => /Sufixo D/.test(i)));
+  assert.equal(rows[2].amountCents, 123556);
+  assert.ok(rows[2].issues.some((i) => /correção de OCR/.test(i)));
+  assert.equal(rows[3].amountCents, null);
+  assert.equal(rows[3].amountConflict, true);
+  assert.ok(rows[3].issues.some((i) => /Dois valores/.test(i)));
+});
+
+test("ambiguidade de mapeamento vira issue com opções, sem escolha silenciosa", () => {
+  const fixture = tableWords(
+    ["Vencimento", "Fornecedor", "Valor", "Valor total"],
+    [["12/12/2026", "Papelaria Central", "1.234,56", "1.300,00"]]
+  );
+  const { rows, diagnostics } = parse(fixture);
+  assert.equal(rows.length, 1);
+  assert.ok(diagnostics.issues.some(
+    (issue) => /Duas colunas podem ser valor/.test(issue)));
+  assert.ok(diagnostics.mappingOptions.amount.includes("Valor"));
+  assert.ok(diagnostics.mappingOptions.amount.includes("Valor total"));
+  const remapped = parse(fixture, { mapping: { amount: "Valor total" } });
+  assert.equal(remapped.rows[0].amountCents, 130000);
+});
+
+test("nome genérico perde para fornecedor; data genérica perde para vencimento", () => {
+  const fixture = tableWords(
+    ["Data", "Vencimento", "Nome", "Fornecedor", "Valor"],
+    [["01/12/2026", "12/12/2026", "apelido", "Papelaria Central", "1.234,56"]]
+  );
+  const { rows, diagnostics } = parse(fixture);
+  assert.equal(rows[0].dueDate, "2026-12-12");
+  assert.equal(rows[0].description, "Papelaria Central");
+  const ignored = diagnostics.ignoredColumns.map((c) => c.label);
+  assert.ok(ignored.includes("Data"));
+  assert.ok(ignored.includes("Nome"));
+});
+
+test("cabeçalho repetido, saldo e paginação vão para ignoredRows com motivo", () => {
+  const headers = ["Vencimento", "Fornecedor", "Valor"];
+  const fixture = tableWords(headers, [
+    ["12/12/2026", "Papelaria Central", "1.234,56"]
+  ], {
+    after: [
+      {
+        y: 40 + ROW_H * 2,
+        cells: headers.map((text, index) => ({ x: 20 + index * 220, text }))
+      },
+      {
+        y: 40 + ROW_H * 3,
+        cells: [
+          { x: 20, text: "13/12/2026" },
+          { x: 240, text: "Energia Elétrica" },
+          { x: 460, text: "500,00" }
+        ]
+      },
+      {
+        y: 40 + ROW_H * 4,
+        cells: [{ x: 20, text: "Saldo final" }, { x: 460, text: "1.734,56" }]
+      },
+      {
+        y: 40 + ROW_H * 5,
+        cells: [{ x: 20, text: "Página 1 de 3 — 2 registros encontrados" }]
+      }
+    ]
+  });
+  const { rows, diagnostics } = parse(fixture);
+  assert.equal(rows.length, 2);
+  const reasons = diagnostics.ignoredRows.map((r) => r.reason);
+  assert.ok(reasons.some((r) => /Cabeçalho repetido/.test(r)));
+  assert.ok(reasons.some((r) => /Saldo/.test(r)));
+  assert.ok(reasons.some((r) => /Paginação/.test(r)));
+});
+
+test("linha parcial só com valor entra a conferir, não é descartada", () => {
+  const fixture = tableWords(
+    ["Vencimento", "Fornecedor", "Valor"],
+    [["", "", "1.234,56"]]
+  );
+  const { rows } = parse(fixture);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].amountCents, 123456);
+  assert.ok(rows[0].issues.some((i) => /Vencimento não lido/.test(i)));
+  assert.ok(rows[0].issues.some((i) => /Descrição não lida/.test(i)));
+});
+
+test("outra tabela abaixo é ignorada, sem misturar linhas", () => {
+  const fixture = tableWords(
+    ["Vencimento", "Fornecedor", "Valor"],
+    [["12/12/2026", "Papelaria Central", "1.234,56"]],
+    {
+      after: [
+        {
+          y: 40 + ROW_H * 3,
+          cells: [
+            { x: 20, text: "Cliente" },
+            { x: 240, text: "Previsão" },
+            { x: 460, text: "Valor a receber" }
+          ]
+        },
+        {
+          y: 40 + ROW_H * 4,
+          cells: [
+            { x: 20, text: "Mercado Bom" },
+            { x: 240, text: "15/12/2026" },
+            { x: 460, text: "10.000,00" }
+          ]
+        }
+      ]
+    }
+  );
+  const { rows, diagnostics } = parse(fixture);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].description, "Papelaria Central");
+  assert.ok(diagnostics.ignoredRows.some((r) => /Outra tabela/.test(r.reason)));
+});
+
+test("sem tabela reconhecível: rows vazias e explicação simples", () => {
+  const fixture = {
+    words: wordsFromLines([
+      { y: 40, cells: [{ x: 20, text: "LevvFinn — Contas a Pagar" }] },
+      { y: 100, cells: [{ x: 20, text: "Valor em aberto" }, { x: 320, text: "30.000,00" }] },
+      { y: 160, cells: [{ x: 20, text: "Buscar:" }, { x: 220, text: "Filtrar" }] }
+    ]),
+    imageWidth: 900,
+    imageHeight: 400
+  };
+  const { rows, diagnostics } = parse(fixture);
+  assert.deepEqual(rows, []);
+  assert.equal(diagnostics.found, false);
+  assert.match(diagnostics.explanation, /Não achei uma tabela/);
+  assert.deepEqual(diagnostics.duplicates, []);
+});
+
+test("cabeçalho Valor (R$), sinal separado e situação não reconhecida sinalizada", () => {
+  const fixture = tableWords(
+    ["Vencimento", "Fornecedor", "Valor (R$)", "Situação"],
+    [
+      ["12/12/2026", "A", "- 1.234,56", "Em análise"],
+      ["13/12/2026", "B", "( 500,00 )", "Autorizado"]
+    ]
+  );
+  const { rows, diagnostics } = parse(fixture);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].amountCents, -123456);
+  assert.equal(rows[0].status, "");
+  assert.ok(rows[0].issues.some((i) => /não reconhecida/.test(i)));
+  assert.equal(rows[1].amountCents, -50000);
+  assert.ok(!diagnostics.ignoredColumns.some((c) => c.label === "(R$)"));
+});
+
+test("fallback de moeda sem parser do hospedeiro equivale ao parser único", () => {
+  const fixture = tableWords(
+    ["Vencimento", "Fornecedor", "Valor"],
+    [["12/12/2026", "Papelaria Central", "1.234,56"]]
+  );
+  const { rows } = OcrPrint.parsePrintWords(fixture.words, {
+    mode: "payments",
+    imageWidth: fixture.imageWidth,
+    imageHeight: fixture.imageHeight
+  });
+  assert.equal(rows[0].amountCents, 123456);
+});
