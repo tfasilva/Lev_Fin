@@ -7,20 +7,21 @@
   <meta name="theme-color" content="#07182b">
   <title>LevFin — Levantamento Financeiro</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261212-historico-semanal">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.svg?v=20261212-historico-semanal">
+  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261212-nucleo-compartilhado">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.svg?v=20261212-nucleo-compartilhado">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="LevFin">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="styles.css?v=20261212-historico-semanal">
+  <link rel="stylesheet" href="core/levantamento.css?v=20261212-nucleo-compartilhado">
+  <link rel="stylesheet" href="host/pages/pages.css?v=20261212-nucleo-compartilhado">
 </head>
 <body>
   <main class="shell" id="appShell" inert aria-hidden="true">
     <!-- Topbar -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-logo"><img src="assets/logo-levvfinn.svg?v=20261212-historico-semanal" alt="LevFin — Sistema Financeiro"></div>
+        <div class="brand-logo"><img src="assets/logo-levvfinn.svg?v=20261212-nucleo-compartilhado" alt="LevFin — Sistema Financeiro"></div>
         <div>
           <div class="brand-name">LevFin <span class="badge-pro">Brasil</span></div>
           <div class="brand-caption">Controle de Levantamentos Financeiros Diários</div>
@@ -33,295 +34,62 @@
       </div>
     </header>
 
-    <!-- Page Heading -->
-    <section class="page-heading">
-      <div>
-        <h1>Levantamento Diário</h1>
-        <p class="subtitle">Organize saldos bancários, autorizações e remessas das suas empresas.</p>
-      </div>
-      <div class="actions">
-        <button class="button" id="newReportButton" type="button" title="Novo Levantamento">＋ Novo</button>
-        <button class="button" id="exportCsvButton" type="button" title="Exportar dados para Excel/Sheets">📊 Excel</button>
-        <button class="button" id="printPdfButton" type="button" title="Salvar PDF">📄 PDF</button>
-        <button class="button primary" id="saveReportButton" type="button" title="Salvar Levantamento">💾 Salvar</button>
-      </div>
-    </section>
+    <!-- Tela do levantamento (core/levantamento.html), montada pelo
+         hospedeiro Pages em host/pages/pages-bootstrap.js. -->
+    <div class="levantamento-root" id="levantamentoRoot"></div>
+  </main>
 
-    <!-- Stat Cards Overview -->
-    <section class="overview" aria-label="Resumo do levantamento atual">
-      <article class="stat-card tone-balance" id="overallBalanceCard">
-        <div class="stat-label">Saldo bancário atual</div>
-        <div class="stat-value" id="overallBalance">R$ 0,00</div>
-        <div class="stat-breakdown" id="balanceByCompany"></div>
-      </article>
-      <article class="stat-card tone-general" id="overallGeneralCard">
-        <div class="stat-label">Total Geral</div>
-        <div class="stat-value" id="overallGeneral">R$ 0,00</div>
-        <div class="stat-breakdown" id="generalByCompany"></div>
-      </article>
-      <article class="stat-card tone-open" id="overallOpenCard">
-        <div class="stat-label">Total em Aberto</div>
-        <div class="stat-value" id="overallOpen">R$ 0,00</div>
-        <div class="stat-breakdown" id="openByCompany"></div>
-      </article>
-      <article class="stat-card tone-receipt" id="overallReceiptsCard">
-        <div class="stat-label">Recebimentos Previstos</div>
-        <div class="stat-value" id="overallReceipts">R$ 0,00</div>
-        <div class="stat-breakdown" id="receiptsByCompany"></div>
-      </article>
-      <article class="stat-card tone-paid" id="overallPaidCard">
-        <div class="stat-label">Total Pago</div>
-        <div class="stat-value" id="overallPaid">R$ 0,00</div>
-        <div class="stat-breakdown" id="paidByCompany"></div>
-      </article>
-      <article class="stat-card tone-final" id="overallFinalCard">
-        <div class="stat-label">Saldo após pagamentos em aberto</div>
-        <div class="stat-value" id="overallFinal">R$ 0,00</div>
-        <div class="stat-breakdown" id="finalByCompany"></div>
-      </article>
-      <article class="stat-card tone-final" id="overallProjectedCard">
-        <div class="stat-label">Saldo projetado com recebimentos</div>
-        <div class="stat-value" id="overallProjected">R$ 0,00</div>
-        <div class="stat-breakdown" id="projectedByCompany"></div>
-      </article>
-    </section>
-
-    <!-- Período de Referência -->
-    <section class="panel">
-      <div class="panel-heading">
-        <div>
-          <h2 class="panel-title">📅 Período do Levantamento</h2>
-          <p class="panel-description">Informe a data inicial, final e o horário de corte do levantamento <strong>da empresa selecionada</strong> (cada aba tem seu próprio período).</p>
-        </div>
-      </div>
-      <div class="field-grid">
-        <div class="field">
-          <label for="startDate">Data Inicial</label>
-          <input id="startDate" type="date">
-        </div>
-        <div class="field">
-          <label for="endDate">Data Final</label>
-          <input id="endDate" type="date">
-        </div>
-        <div class="field">
-          <label for="referenceTime">Horário de Referência (Corte)</label>
-          <input id="referenceTime" type="time">
-        </div>
-      </div>
-    </section>
-
-    <!-- Empresas e Lançamentos -->
-    <section class="panel">
-      <div class="panel-heading">
-        <div>
-          <h2 class="panel-title">🏢 Lançamentos por Empresa</h2>
-          <p class="panel-description">Selecione a empresa, informe o saldo disponível e lance os pagamentos com status e remessa.</p>
-        </div>
-      </div>
-
-      <nav class="company-tabs-container">
-        <div class="company-tabs" id="companyTabs" aria-label="Selecionar empresa"></div>
-      </nav>
-
-      <div class="company-toolbar">
-        <div class="balance-box">
-          <!-- label + timestamp empilhados em coluna -->
-          <div class="balance-label-group">
-            <label for="balanceInput">💰 Saldo bancário atual (pagos já debitados) (R$):</label>
-            <span class="balance-updated-at" id="balanceUpdatedAt" title="Data e hora da última atualização do saldo">--</span>
-            <span class="balance-help">Informe o saldo do banco agora: pagamentos já pagos até esta atualização não são subtraídos de novo.</span>
-          </div>
-          <!-- campo de entrada ao lado do grupo de label -->
-          <div class="balance-input-wrap">
-            <input id="balanceInput" type="text" inputmode="decimal" placeholder="R$ 0,00">
+  <!-- Overlay de Proteção e Acesso Global -->
+  <div class="app-lock-overlay" id="appLockOverlay" role="dialog" aria-modal="true" aria-labelledby="appLockTitle">
+    <div class="app-lock-modal">
+      <div class="app-lock-logo"><img src="assets/logo-levvfinn.svg?v=20261212-nucleo-compartilhado" alt="LevFin — Sistema Financeiro"></div>
+      <h2 class="app-lock-title" id="appLockTitle">Acesso Protegido — LevFin</h2>
+      <p class="app-lock-subtitle" id="appLockSubtitle">Digite a senha Master ou Operacional para desbloquear o sistema.</p>
+      <form class="app-lock-form" id="appLockForm">
+        <div id="appLockLoginFields">
+          <label class="app-lock-label" for="appLockPasswordInput">Senha de acesso</label>
+          <div class="app-lock-input-wrap">
+            <input class="app-lock-input" id="appLockPasswordInput" type="password" placeholder="Digite sua senha de acesso" autocomplete="current-password">
+            <button type="button" class="password-toggle" data-target="appLockPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
           </div>
         </div>
-        <div class="payment-filters">
-          <span class="payment-filters-label">Filtros:</span>
-          <select class="list-filter-control" id="paymentStatusFilter" aria-label="Filtrar por situação">
-            <option value="all">Todas as situações</option>
-            <option value="pending">A autorizar</option>
-            <option value="authorized">Autorizados</option>
-            <option value="paid">Pagos</option>
-            <option value="confirmation">Confirmação</option>
-          </select>
-          <select class="list-filter-control" id="paymentSort" aria-label="Ordenar lançamentos">
-            <option value="date-asc">Vencimento crescente</option>
-            <option value="date-desc">Vencimento decrescente</option>
-            <option value="amount-desc">Maior valor</option>
-            <option value="amount-asc">Menor valor</option>
-            <option value="description-asc">Descrição A-Z</option>
-          </select>
-        </div>
-        <div class="search-filter-box">
-          <span class="search-icon">🔍</span>
-          <input id="searchPaymentsInput" type="text" placeholder="Filtrar lançamentos (descrição, valor...)">
-        </div>
-      </div>
-
-      <div class="table-wrap">
-        <table>
-          <colgroup>
-            <col class="payment-col-date">
-            <col class="payment-col-amount">
-            <col class="payment-col-description">
-            <col class="payment-col-status">
-            <col class="payment-col-remittance">
-            <col class="payment-col-actions">
-          </colgroup>
-          <thead>
-            <tr>
-              <th>Vencimento</th>
-              <th>Valor (R$)</th>
-              <th>Descrição / Fornecedor</th>
-              <th>Situação</th>
-              <th>Método no Banco / Remessa</th>
-              <th style="text-align: center;">Ações</th>
-            </tr>
-          </thead>
-          <tbody id="paymentRows"></tbody>
-        </table>
-        <div class="table-empty hidden" id="emptyPayments">Nenhum lançamento cadastrado para esta empresa. Adicione um lançamento ou cole um print.</div>
-      </div>
-
-      <div class="table-bottom-bar">
-        <div class="quick-batch-actions">
-          <button class="button small primary" id="addPaymentButton" type="button" title="Adicionar Lançamento">＋ Adicionar</button>
-          <button class="button small" id="openPrintDialogButton" type="button" title="Colar print para importar">📷 Importar Print</button>
-          <button class="button small" id="markAllAuthorizedButton" type="button" title="Marcar todos os lançamentos desta empresa como autorizados">⚡ Autorizados</button>
-          <button class="button small" id="markAllPaidButton" type="button" title="Marcar todos os lançamentos desta empresa como pagos">✅ Pagos</button>
-          <button class="button small danger" id="clearCompanyPaymentsButton" type="button" title="Remover todos os lançamentos da empresa atual">🗑️ Limpar</button>
-        </div>
-        <div class="company-totals" id="companyTotals"></div>
-      </div>
-
-      <section class="company-preview-panel" aria-label="Pré-visualização da empresa selecionada">
-        <div class="company-preview-heading">
-          <div>
-            <h3>📱 Pré-visualização desta aba</h3>
-            <p>Modelo da empresa ativa: <strong id="companyPreviewName">atual</strong>.</p>
+        <div id="appLockSetupFields" class="hidden">
+          <label class="app-lock-label" for="setupMasterPasswordInput">Nova senha Master (mínimo 8 caracteres)</label>
+          <div class="app-lock-input-wrap">
+            <input class="app-lock-input" id="setupMasterPasswordInput" type="password" autocomplete="new-password">
+            <button type="button" class="password-toggle" data-target="setupMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
           </div>
-          <div class="company-preview-actions">
-            <button class="button small" id="copyCompanyReportButton" type="button" title="Copiar empresa">📋 Empresa</button>
-            <button class="button small" id="copyReportButton" type="button" title="Copiar resumo">📋 Resumo</button>
-            <button class="button small whatsapp" id="whatsappButton" type="button" title="Abrir no WhatsApp">💬 WhatsApp ↗</button>
-            <button class="button small" id="downloadReportButton" type="button" title="Baixar relatório em texto">📄 Baixar .txt</button>
+          <label class="app-lock-label" for="setupMasterPasswordConfirmInput">Confirmar senha Master</label>
+          <div class="app-lock-input-wrap">
+            <input class="app-lock-input" id="setupMasterPasswordConfirmInput" type="password" autocomplete="new-password">
+            <button type="button" class="password-toggle" data-target="setupMasterPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
           </div>
+          <label class="app-lock-label" for="setupOperationalPasswordInput">Nova senha Operacional (mínimo 8 caracteres)</label>
+          <div class="app-lock-input-wrap">
+            <input class="app-lock-input" id="setupOperationalPasswordInput" type="password" autocomplete="new-password">
+            <button type="button" class="password-toggle" data-target="setupOperationalPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+          </div>
+          <label class="app-lock-label" for="setupOperationalPasswordConfirmInput">Confirmar senha Operacional</label>
+          <div class="app-lock-input-wrap">
+            <input class="app-lock-input" id="setupOperationalPasswordConfirmInput" type="password" autocomplete="new-password">
+            <button type="button" class="password-toggle" data-target="setupOperationalPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+          </div>
+          <p class="app-lock-note">Guarde as senhas em local seguro. Como os dados ficam neste navegador, esquecer a senha Master pode exigir reconfigurar o acesso local.</p>
         </div>
-        <div class="company-preview-header-box" id="companyPreviewHeaderBox" title="Cabeçalho do levantamento — copie individualmente">
-          <span class="company-preview-header-label">Cabeçalho do Levantamento</span>
-          <div class="whatsapp-bubble company-preview-header-bubble" id="companyWhatsAppHeader">--</div>
-          <button class="button small" id="copyPreviewHeaderButton" type="button" title="Copiar cabeçalho">📋 Copiar</button>
-        </div>
-        <div class="company-preview-header-box" id="companyPreviewBodyBox" title="Dados da empresa — copie individualmente">
-          <span class="company-preview-header-label">Dados da Empresa</span>
-          <div class="whatsapp-bubble company-preview-bubble" id="companyWhatsAppPreview">Preencha os dados do levantamento para visualizar a mensagem.</div>
-          <button class="button small" id="copyPreviewCompanyButton" type="button" title="Copiar dados da empresa">📋 Copiar</button>
-        </div>
-        <div class="company-preview-header-box" id="companyPreviewObservationBox" title="Observação financeira da empresa — copie individualmente">
-          <span class="company-preview-header-label">Observação do Saldo</span>
-          <div class="whatsapp-bubble company-preview-bubble" id="companyWhatsAppObservation" style="font-weight: 500;">Calculando observação...</div>
-          <button class="button small" id="copyPreviewObservationButton" type="button" title="Copiar observação">📋 Copiar</button>
-        </div>
-      </section>
+        <div class="app-lock-error hidden" id="appLockError" role="alert"></div>
+        <button class="button primary app-lock-button" id="appUnlockBtn" type="submit">Desbloquear Sistema</button>
+      </form>
+    </div>
+  </div>
 
-      <!-- Importação via Print (OCR) com Suporte a Ctrl+V e Drag & Drop -->
-      <dialog class="print-dialog" id="printDialog" aria-labelledby="importTitle">
-        <div class="print-dialog-content" id="importDropZone">
-          <div class="print-dialog-heading">
-            <div>
-              <h3 class="import-heading" id="importTitle">Importar lançamentos de um print</h3>
-              <p class="import-description">Copie o print, clique na caixa abaixo e use Ctrl+V. Também pode arrastar a imagem ou selecionar um arquivo.</p>
-            </div>
-            <button class="button small print-dialog-close" id="closePrintDialogButton" type="button" aria-label="Fechar janela">Fechar</button>
-          </div>
-          <div class="print-paste-box" id="printPasteBox" tabindex="0" role="button" aria-label="Caixa para colar ou soltar o print">
-            <strong>Clique aqui e cole o print</strong>
-            <span class="import-description">Atalho: Ctrl+V</span>
-            <button class="button small" id="selectScreenshotButton" type="button">Selecionar arquivo de imagem</button>
-          </div>
-          <div class="import-controls">
-            <input class="hidden" id="screenshotInput" type="file" accept="image/*">
-            <span class="import-status" id="ocrStatus" aria-live="polite"></span>
-            <progress class="import-progress hidden" id="ocrProgress" max="1" value="0"></progress>
-          </div>
-          <div class="hidden" id="ocrReview">
-            <p class="import-warning">⚠️ <b>Atenção:</b> Revise os campos identificados antes de confirmar. O método no banco/remessa poderá ser definido ou ajustado diretamente na tabela principal após a importação.</p>
-            <div class="import-list-controls">
-              <input id="ocrFilterInput" type="search" placeholder="Filtrar por fornecedor, valor ou data..." aria-label="Filtrar conferência OCR">
-              <select id="ocrSort" aria-label="Ordenar conferência OCR">
-                <option value="date-asc">Vencimento crescente</option>
-                <option value="date-desc">Vencimento decrescente</option>
-                <option value="amount-desc">Maior valor</option>
-                <option value="amount-asc">Menor valor</option>
-                <option value="description-asc">Descrição A-Z</option>
-              </select>
-            </div>
-            <div class="import-preview" id="ocrRows"></div>
-            <div class="ocr-summary" id="ocrSummary" aria-live="polite"></div>
-            <div class="import-actions">
-              <button class="button primary small" id="importRecognizedButton" type="button" title="Confirmar e adicionar lançamentos à empresa">＋ Adicionar à empresa</button>
-              <button class="button small" id="cancelImportButton" type="button" title="Cancelar importação">✕ Cancelar</button>
-            </div>
-          </div>
-        </div>
-      </dialog>
-    </section>
+  <footer class="app-footer" inert aria-hidden="true">Criado por Thiago de Freitas (contato: <a href="mailto:tfasilva92@gmail.com">tfasilva92@gmail.com</a>)</footer>
 
-    <!-- Previsão de Recebimentos (entradas) -->
-    <section class="panel" id="receiptsPanel">
-      <div class="panel-heading">
-        <div>
-          <h2 class="panel-title">📥 Previsão de Recebimentos</h2>
-          <p class="panel-description">Lance as entradas previstas (recebimentos de clientes, depósitos, transferências). Elas entram na projeção de saldo por data.</p>
-        </div>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <colgroup>
-            <col class="payment-col-date">
-            <col class="payment-col-amount">
-            <col class="payment-col-description">
-            <col class="payment-col-actions">
-            <col class="payment-col-actions">
-          </colgroup>
-          <thead>
-            <tr>
-              <th>Recebimento</th>
-              <th>Valor (R$)</th>
-              <th>Descrição / Origem</th>
-              <th style="text-align: center;">Confirmado</th>
-              <th style="text-align: center;">Ações</th>
-            </tr>
-          </thead>
-          <tbody id="receiptRows"></tbody>
-        </table>
-        <div class="table-empty hidden" id="emptyReceipts">Nenhum recebimento previsto para esta empresa. Adicione um lançamento de entrada.</div>
-      </div>
-      <div class="table-bottom-bar">
-        <div class="quick-batch-actions">
-          <button class="button small primary" id="addReceiptButton" type="button" title="Adicionar Recebimento">＋ Adicionar</button>
-          <button class="button small" id="openReceiptPrintDialogButton" type="button" title="Colar print para importar recebimentos">📷 Importar Print</button>
-          <button class="button small danger" id="clearReceiptsButton" type="button" title="Remover todos os recebimentos da empresa atual">🗑️ Limpar</button>
-        </div>
-        <div class="company-totals" id="companyReceiptsTotals"></div>
-      </div>
-    </section>
+  <!-- Notificação Toast -->
+  <div class="notice hidden" id="notice" role="status" aria-live="polite"></div>
 
-    <!-- Histórico de Levantamentos Salvos -->
-    <section class="panel" id="historySection">
-      <div class="panel-heading">
-        <div>
-          <h2 class="panel-title">🗂️ Histórico de Levantamentos Salvos</h2>
-          <p class="panel-description">Histórico armazenado localmente neste navegador (IndexedDB, em texto claro). Ao virar o dia, o dia anterior é salvo aqui e a área de trabalho abre no dia atual. Dia sem pendência fica fechado por semana, só com o sintético; use + para detalhes e − para fechar. Dia com pendência continua ativo e visível no topo. Salvar cria uma nova versão, sem sobrescrever o original.</p>
-          <input id="historySearchInput" type="search" placeholder="Buscar no histórico (data ou empresa)..." aria-label="Buscar no histórico">
-        </div>
-      </div>
-      <div class="history-list" id="historyList">
-        <div class="empty-history">Carregando histórico...</div>
-      </div>
-    </section>
-
+  <!-- Blocos só do hospedeiro Pages: galeria de prints e troca das senhas
+       Master/Operacional. Entram nos espaços do fragmento do núcleo. -->
+  <template id="hostPrintsTemplate">
     <!-- Seção de Prints / Melhorias Visuais -->
     <section class="panel" id="printsSection">
       <div class="panel-heading">
@@ -370,56 +138,8 @@
         <strong>.print-placeholder</strong> (espaço vazio).
       </p>
     </section>
-
-    <!-- Configurações das Empresas e Backup / Restauração -->
-    <details class="custom-section" id="settingsDetails">
-      <summary id="settingsSummary">
-        <span>⚙️ Configurações das Empresas e Segurança dos Dados</span>
-        <span style="font-size: 12px; font-weight: 500; color: var(--muted);">Personalizar nomes e backup</span>
-      </summary>
-      <div class="custom-section-content" id="settingsContent">
-        <h4 style="margin: 0 0 10px 0; font-size: 14px;">🏦 Empresas e Bancos</h4>
-        <p style="margin: 0 0 14px 0; font-size: 12px; color: var(--muted);">Informe o nome de cada empresa e o banco correspondente (conforme a quantidade de empresas).</p>
-        <div class="settings-grid" id="settingsGrid"></div>
-        <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="button small primary" id="saveCompanyNamesBtn" type="button">Salvar Empresas e Bancos</button>
-          <button class="button small" id="addCompanyBtn" type="button">＋ Adicionar Empresa</button>
-          <button class="button small" id="resetCompanyNamesBtn" type="button">Restaurar Padrão</button>
-        </div>
-
-        <hr style="border: none; border-top: 1px solid var(--line); margin: 24px 0;">
-
-        <h4 style="margin: 0 0 10px 0; font-size: 14px;">Situações dos Lançamentos</h4>
-        <p style="margin: 0 0 10px 0; font-size: 12px; color: var(--muted);">Inclua, altere ou exclua situações. Defina se o método no banco/remessa é obrigatório e como a situação conta nos totais (em aberto, autorizado ou pago).</p>
-        <div id="statusConfigList" class="config-list"></div>
-        <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="button small" id="addStatusBtn" type="button">＋ Adicionar Situação</button>
-        </div>
-
-        <hr style="border: none; border-top: 1px solid var(--line); margin: 24px 0;">
-
-        <h4 style="margin: 0 0 10px 0; font-size: 14px;">Métodos no Banco / Remessa</h4>
-        <p style="margin: 0 0 10px 0; font-size: 12px; color: var(--muted);">Inclua, altere ou exclua métodos e defina se exigem data de remessa.</p>
-        <div id="remittanceConfigList" class="config-list"></div>
-        <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="button small" id="addRemittanceBtn" type="button">＋ Adicionar Método</button>
-        </div>
-
-        <div style="margin-top: 18px; display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="button small primary" id="saveAppConfigBtn" type="button">💾 Salvar Configurações (Banco/Situações/Métodos)</button>
-          <button class="button small" id="resetAppConfigBtn" type="button">Restaurar Padrão</button>
-        </div>
-
-        <hr style="border: none; border-top: 1px solid var(--line); margin: 24px 0;">
-
-        <h4 style="margin: 0 0 10px 0; font-size: 14px;">Cópia de Segurança (Backup Completo)</h4>
-        <p style="margin: 0 0 14px 0; font-size: 12px; color: var(--muted);">Exporte os relatórios salvos e configurações para um arquivo JSON em texto claro, sem criptografia, ou restaure em outro computador. Guarde o backup em local privado e só restaure arquivos de fonte confiável:</p>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="button small" id="backupExportBtn" type="button">⬇️ Baixar Backup JSON</button>
-          <input class="hidden" id="backupImportInput" type="file" accept=".json">
-          <button class="button small" id="backupImportBtn" type="button">⬆️ Restaurar Backup JSON</button>
-        </div>
-
+  </template>
+  <template id="hostAuthSettingsTemplate">
         <hr style="border: none; border-top: 1px solid var(--line); margin: 24px 0;">
 
         <h4 style="margin: 0 0 10px 0; font-size: 14px;">Senhas de Acesso (Master e Operacional)</h4>
@@ -444,125 +164,11 @@
         <div style="margin-top: 14px;">
           <button class="button small primary" id="changeAccessPasswordsBtn" type="button">Trocar senha(s) de acesso</button>
         </div>
-      </div>
-    </details>
-  </main>
+  </template>
 
-  <!-- Overlay de Proteção e Acesso Global -->
-  <div class="app-lock-overlay" id="appLockOverlay" role="dialog" aria-modal="true" aria-labelledby="appLockTitle">
-    <div class="app-lock-modal">
-      <div class="app-lock-logo"><img src="assets/logo-levvfinn.svg?v=20261212-historico-semanal" alt="LevFin — Sistema Financeiro"></div>
-      <h2 class="app-lock-title" id="appLockTitle">Acesso Protegido — LevFin</h2>
-      <p class="app-lock-subtitle" id="appLockSubtitle">Digite a senha Master ou Operacional para desbloquear o sistema.</p>
-      <form class="app-lock-form" id="appLockForm">
-        <div id="appLockLoginFields">
-          <label class="app-lock-label" for="appLockPasswordInput">Senha de acesso</label>
-          <div class="app-lock-input-wrap">
-            <input class="app-lock-input" id="appLockPasswordInput" type="password" placeholder="Digite sua senha de acesso" autocomplete="current-password">
-            <button type="button" class="password-toggle" data-target="appLockPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
-          </div>
-        </div>
-        <div id="appLockSetupFields" class="hidden">
-          <label class="app-lock-label" for="setupMasterPasswordInput">Nova senha Master (mínimo 8 caracteres)</label>
-          <div class="app-lock-input-wrap">
-            <input class="app-lock-input" id="setupMasterPasswordInput" type="password" autocomplete="new-password">
-            <button type="button" class="password-toggle" data-target="setupMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
-          </div>
-          <label class="app-lock-label" for="setupMasterPasswordConfirmInput">Confirmar senha Master</label>
-          <div class="app-lock-input-wrap">
-            <input class="app-lock-input" id="setupMasterPasswordConfirmInput" type="password" autocomplete="new-password">
-            <button type="button" class="password-toggle" data-target="setupMasterPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
-          </div>
-          <label class="app-lock-label" for="setupOperationalPasswordInput">Nova senha Operacional (mínimo 8 caracteres)</label>
-          <div class="app-lock-input-wrap">
-            <input class="app-lock-input" id="setupOperationalPasswordInput" type="password" autocomplete="new-password">
-            <button type="button" class="password-toggle" data-target="setupOperationalPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
-          </div>
-          <label class="app-lock-label" for="setupOperationalPasswordConfirmInput">Confirmar senha Operacional</label>
-          <div class="app-lock-input-wrap">
-            <input class="app-lock-input" id="setupOperationalPasswordConfirmInput" type="password" autocomplete="new-password">
-            <button type="button" class="password-toggle" data-target="setupOperationalPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
-          </div>
-          <p class="app-lock-note">Guarde as senhas em local seguro. Como os dados ficam neste navegador, esquecer a senha Master pode exigir reconfigurar o acesso local.</p>
-        </div>
-        <div class="app-lock-error hidden" id="appLockError" role="alert"></div>
-        <button class="button primary app-lock-button" id="appUnlockBtn" type="submit">Desbloquear Sistema</button>
-      </form>
-    </div>
-  </div>
-
-  <footer class="app-footer" inert aria-hidden="true">Criado por Thiago de Freitas (contato: <a href="mailto:tfasilva92@gmail.com">tfasilva92@gmail.com</a>)</footer>
-
-  <!-- Notificação Toast -->
-  <div class="notice hidden" id="notice" role="status" aria-live="polite"></div>
-
-  <script src="finance-core.js?v=20261212-historico-semanal" defer></script>
-  <script src="app.js?v=20261212-historico-semanal" defer></script>
-  <dialog class="pdf-dialog" id="pdfDialog" inert aria-hidden="true" aria-labelledby="pdfDialogTitle">
-    <div class="pdf-dialog-content">
-      <div class="print-dialog-heading">
-        <div>
-          <h3 id="pdfDialogTitle">Salvar levantamento em PDF</h3>
-          <p>Selecione uma ou mais empresas. Na janela de impressão, escolha “Salvar como PDF”.</p>
-        </div>
-        <button class="button small" id="closePdfDialogButton" type="button">Fechar</button>
-      </div>
-      <div class="pdf-company-options" id="pdfCompanyOptions"></div>
-      <div class="pdf-dialog-actions">
-        <button class="button small" id="selectAllPdfCompaniesButton" type="button">Selecionar todas</button>
-        <button class="button primary" id="confirmPdfButton" type="button">🖨️ Continuar para impressão</button>
-      </div>
-    </div>
-  </dialog>
-  <section class="pdf-print-area hidden" id="pdfPrintArea"></section>
-  <dialog class="pdf-dialog new-payment-dialog" id="addPaymentDateDialog" inert aria-hidden="true" aria-labelledby="addPaymentDateTitle">
-    <div class="pdf-dialog-content">
-      <div class="print-dialog-heading">
-        <div>
-          <h3 id="addPaymentDateTitle">Nova Parcela</h3>
-          <p>Preencha os dados da parcela para já organizar o lançamento na ordem correta.</p>
-        </div>
-        <button class="button small" id="closeAddPaymentDateButton" type="button">Fechar</button>
-      </div>
-      <div class="field-grid new-payment-grid">
-        <div class="field">
-          <label for="newPaymentDueDateInput">Vencimento</label>
-          <input id="newPaymentDueDateInput" type="date">
-        </div>
-        <div class="field">
-          <label for="newPaymentAmountInput">Valor (R$)</label>
-          <input id="newPaymentAmountInput" type="text" inputmode="decimal" placeholder="R$ 0,00">
-        </div>
-        <div class="field new-payment-full">
-          <label for="newPaymentDescriptionInput">Descrição / Fornecedor</label>
-          <input id="newPaymentDescriptionInput" type="text" maxlength="600" placeholder="Fornecedor, nota fiscal, histórico...">
-        </div>
-        <div class="field">
-          <label for="newPaymentStatusInput">Situação</label>
-          <select id="newPaymentStatusInput"></select>
-        </div>
-        <div class="field" id="newPaymentRemittanceGroup">
-          <label for="newPaymentRemittanceTypeInput">Método / Remessa</label>
-          <select id="newPaymentRemittanceTypeInput"></select>
-        </div>
-        <div class="field hidden" id="newPaymentManualTypeGroup">
-          <label for="newPaymentManualTypeInput">Tipo</label>
-          <select id="newPaymentManualTypeInput">
-            <option value="">Fila Lanç.</option>
-            <option value="Boleto">Boleto</option>
-            <option value="PIX">PIX</option>
-          </select>
-        </div>
-        <div class="field hidden" id="newPaymentRemittanceDateGroup">
-          <label for="newPaymentRemittanceDateInput">Data da Remessa</label>
-          <input id="newPaymentRemittanceDateInput" type="date">
-        </div>
-      </div>
-      <div class="pdf-dialog-actions">
-        <button class="button small" id="cancelAddPaymentDateButton" type="button">Cancelar</button>
-        <button class="button primary" id="confirmAddPaymentDateButton" type="button">Adicionar Parcela</button>
-      </div>
-    </div>
-  </dialog>
+  <script src="core/finance-core.js?v=20261212-nucleo-compartilhado" defer></script>
+  <script src="core/levantamento-app.js?v=20261212-nucleo-compartilhado" defer></script>
+  <script src="host/pages/pages-adapters.js?v=20261212-nucleo-compartilhado" defer></script>
+  <script src="host/pages/pages-bootstrap.js?v=20261212-nucleo-compartilhado" defer></script>
 </body>
 </html>

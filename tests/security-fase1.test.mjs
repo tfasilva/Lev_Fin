@@ -4,11 +4,15 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 
 const root = new URL("../", import.meta.url);
-const appSource = await readFile(new URL("app.js", root), "utf8");
-const indexSource = await readFile(new URL("index.html", root), "utf8");
+const appSource =
+  await readFile(new URL("core/levantamento-app.js", root), "utf8") +
+  await readFile(new URL("host/pages/pages-adapters.js", root), "utf8");
+const indexSource =
+  await readFile(new URL("index.html", root), "utf8") +
+  await readFile(new URL("core/levantamento.html", root), "utf8");
 const readmeSource = await readFile(new URL("README.md", root), "utf8");
 const swSource = await readFile(new URL("sw.js", root), "utf8");
-const coreSource = await readFile(new URL("finance-core.js", root), "utf8");
+const coreSource = await readFile(new URL("core/finance-core.js", root), "utf8");
 
 function extractFunction(source, name) {
   const pattern = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`);
@@ -123,6 +127,7 @@ vm.runInContext(`
   const AUTH_PBKDF2_ITERATIONS = 210000;
   const AUTH_MIN_PASSWORD_LENGTH = 8;
   const AUTH_MAX_PASSWORD_LENGTH = 256;
+  const env = { crypto: globalThis.crypto, localStorage, btoa, atob };
   ${functionNames.map((name) => extractFunction(appSource, name)).join("\n")}
   globalThis.__levfin = { ${functionNames.join(", ")} };
 `, context);
@@ -230,11 +235,12 @@ test("CSV neutraliza fórmulas mesmo após espaços e tabulações", () => {
 
 test("contratos estáticos de CSP, SRI, cache e modelo estático", () => {
   assert.match(indexSource, /Content-Security-Policy/);
-  assert.match(indexSource, /app\.js\?v=20261212-(?:fase[12]|historico-semanal)/);
-  assert.match(indexSource, /styles\.css\?v=20261212-(?:fase[12]|historico-semanal)/);
+  assert.match(indexSource, /core\/levantamento-app\.js\?v=20261212-nucleo-compartilhado/);
+  assert.match(indexSource, /core\/levantamento\.css\?v=20261212-nucleo-compartilhado/);
+  assert.match(indexSource, /host\/pages\/pages-adapters\.js\?v=20261212-nucleo-compartilhado/);
   assert.match(appSource, /script\.integrity = "sha256-/);
   assert.match(appSource, /script\.crossOrigin = "anonymous"/);
-  assert.match(swSource, /levfin-v[234]-20261212-(?:fase[12]|historico-semanal)/);
+  assert.match(swSource, /levfin-v5-20261212-nucleo-compartilhado/);
   assert.match(swSource, /networkFirst/);
   assert.match(readmeSource, /site estático/);
   assert.match(readmeSource, /localStorage/);

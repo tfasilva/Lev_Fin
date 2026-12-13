@@ -1,144 +1,160 @@
-(() => {
-      "use strict";
+/* LevFin — núcleo compartilhado do levantamento (etapa 1 da interligação).
+   Estado, telas, histórico semanal, virada do dia, OCR, WhatsApp, PDF,
+   Excel, backup e desfazer vivem aqui uma única vez. O núcleo não conhece
+   o armazenamento do navegador, senhas Master/Operacional, tema ou PWA: quem
+   hospeda (GitHub Pages hoje; módulo Premium do gestão depois) injeta
+   adaptadores de armazenamento, autenticação/papéis, origem dos dados e
+   casca. No Pages os dados ficam no navegador; no gestão, irão para o
+   banco de dados do gestão. O que propaga entre os lados é este código. */
+(function (global) {
+  "use strict";
 
-      const DB_NAME = "levfin-db";
-      const DB_VERSION = 3;
-      const DEFAULT_NAMES = [];
-      const AUTOSAVE_KEY = "levfin_autosave_draft_v2";
-      const THEME_KEY = "levfin_theme_v2";
-      const STORAGE_KEY = "levfin_storage_config_v2";
-      const HISTORY_PASSWORD_KEY = "levfin_history_password_hash_v2";
-      const APP_CONFIG_KEY = "levfin_app_config_v1";
-      const APP_SESSION_AUTH_KEY = "levfin_app_auth_session_v4";
-      const AUTH_CREDENTIALS_KEY = "levfin_auth_v1";
-      const AUTH_ATTEMPTS_KEY = "levfin_auth_attempts_v1";
-      const AUTH_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-      const AUTH_INACTIVITY_MS = 30 * 60 * 1000;
-      const HISTORY_KEY = "levfin_history_v1";
-      const SETTINGS_COMPANY_KEY = "levfin_company_names_v1";
-      const Core = window.LevFinCore;
-      if (!Core) throw new Error("finance-core.js não carregou. Atualize a página com Ctrl+F5.");
+  const CORE_VERSION = "1.0.0";
+  const ADAPTER_CONTRACT_VERSION = 1;
 
-      /* Persistência Fase 2: IndexedDB é a fonte principal dos dados
-         (histórico, rascunho e configurações), com cache em memória para as
-         leituras síncronas da tela e espelho em localStorage como reserva.
-         Na primeira abertura, os dados existentes no localStorage são
-         migrados sem apagar a cópia antiga. Senhas continuam fora daqui. */
-      const DATA_STORAGE_KEYS = ["levfin_settings_v1", HISTORY_KEY, AUTOSAVE_KEY];
-      const storageCache = {};
-      let dataDbPromise = null;
-      let storageFailureNotified = false;
-      const storageTabId = Math.random().toString(36).slice(2);
-      let storageChannel = null;
-      try { storageChannel = "BroadcastChannel" in window ? new BroadcastChannel("levfin-data") : null; } catch (_) { storageChannel = null; }
+  function requireAdapterMethods(adapters, adapterName, methods) {
+    const adapter = adapters && adapters[adapterName];
+    if (!adapter || typeof adapter !== "object") {
+      throw new Error(`Adaptador do levantamento ausente: ${adapterName}.`);
+    }
+    methods.forEach((method) => {
+      if (typeof adapter[method] !== "function") {
+        throw new Error(`Adaptador ${adapterName} do levantamento sem o método ${method}().`);
+      }
+    });
+    return adapter;
+  }
 
-      function openDataDb() {
-        if (dataDbPromise) return dataDbPromise;
-        dataDbPromise = new Promise((resolve, reject) => {
-          if (!("indexedDB" in window)) { reject(new Error("IndexedDB indisponível")); return; }
-          const request = indexedDB.open(DB_NAME, DB_VERSION);
-          request.onupgradeneeded = () => {
-            const db = request.result;
-            if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
-          };
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error || new Error("Falha ao abrir IndexedDB"));
-        });
-        return dataDbPromise;
+  function validateAdapters(adapters) {
+    if (!adapters || typeof adapters !== "object") {
+      throw new Error("Adaptadores do levantamento não informados.");
+    }
+    requireAdapterMethods(adapters, "storage", ["init", "get", "set", "remove"]);
+    requireAdapterMethods(adapters, "auth", [
+      "can", "requireUse", "requireAdmin", "showLock", "setup",
+      "setupSettingsAccess", "updateSettingsAccessUI"
+    ]);
+    const dataSource = requireAdapterMethods(adapters, "dataSource", [
+      "getCompaniesSeed", "getDraftSeed"
+    ]);
+    if (!dataSource.kind || !dataSource.capabilities || typeof dataSource.capabilities !== "object") {
+      throw new Error("Adaptador dataSource do levantamento sem kind/capabilities.");
+    }
+    requireAdapterMethods(adapters, "shell", [
+      "initTheme", "toggleTheme", "bindShellControls", "registerServiceWorker"
+    ]);
+    return adapters;
+  }
+
+  function createLevantamentoApp(options = {}) {
+    const root = options.root || null;
+    const Core = options.financeCore || global.LevFinCore;
+    if (!Core) throw new Error("core/finance-core.js não carregou. Atualize a página com Ctrl+F5.");
+
+    /* Ganchos que o hospedeiro pode chamar. São setas para funções do
+       núcleo declaradas abaixo; o hospedeiro só as chama depois que a
+       tela existe, nunca durante a criação dos adaptadores. */
+    const hooks = {
+      notify: (...args) => notify(...args),
+      showError: (...args) => showError(...args),
+      render: () => render(),
+      renderHistory: () => renderHistory(),
+      renderCompanySettingsFields: () => renderCompanySettingsFields(),
+      renderAppConfigSettings: () => renderAppConfigSettings(),
+      onAuthenticated: (role, message) => handleAuthenticated(role, message),
+      onLocked: (message) => handleLocked(message),
+      onStorageFailure: (error) => handleStorageFailure(error),
+      onExternalStorageChange: (event) => handleExternalStorageChange(event)
+    };
+    const adapters = validateAdapters(
+      typeof options.createAdapters === "function"
+        ? options.createAdapters(hooks)
+        : options.adapters
+    );
+    const storage = adapters.storage;
+    const auth = adapters.auth;
+    const dataSource = adapters.dataSource;
+
+    const AUTOSAVE_KEY = "levfin_autosave_draft_v2";
+    const APP_CONFIG_KEY = "levfin_app_config_v1";
+    const HISTORY_KEY = "levfin_history_v1";
+    const DATA_STORAGE_KEYS = ["levfin_settings_v1", HISTORY_KEY, AUTOSAVE_KEY];
+    let storageFailureNotified = false;
+
+    const $ = (id) => {
+      if (root && typeof root.querySelector === "function") {
+        const scoped = root.querySelector(`[id=${JSON.stringify(id)}]`);
+        if (scoped) return scoped;
       }
-      function idbGet(key) {
-        return openDataDb().then((db) => new Promise((resolve, reject) => {
-          const tx = db.transaction("kv", "readonly");
-          const req = tx.objectStore("kv").get(key);
-          req.onsuccess = () => resolve(req.result === undefined ? null : req.result);
-          req.onerror = () => reject(req.error);
-        }));
+      return document.getElementById(id);
+    };
+
+    /* Fronteira de armazenamento: o núcleo guarda sempre o mesmo formato
+       (configurações, histórico/versões e rascunho em texto JSON); o
+       destino — navegador no Pages, banco do gestão no módulo — é do
+       adaptador. */
+    const storageGet = (key) => storage.get(key);
+    const storageSet = (key, value) => storage.set(key, value);
+    const storageRemove = (key) => storage.remove(key);
+    function initDataStorage() {
+      return storage.init({ keys: DATA_STORAGE_KEYS, historyKey: HISTORY_KEY });
+    }
+    function handleStorageFailure(error) {
+      console.warn("Falha ao salvar dados:", error);
+      const indicator = $("autoSaveIndicator");
+      if (indicator) indicator.textContent = "⚠️ Falha ao salvar — exporte um backup";
+      if (!storageFailureNotified) {
+        storageFailureNotified = true;
+        try { notify("Não foi possível salvar os dados neste navegador. Exporte um backup agora.", true); } catch (_) {}
       }
-      function idbSet(key, value) {
-        return openDataDb().then((db) => new Promise((resolve, reject) => {
-          const tx = db.transaction("kv", "readwrite");
-          tx.objectStore("kv").put(value, key);
-          tx.oncomplete = () => resolve(true);
-          tx.onerror = () => reject(tx.error);
-          tx.onabort = () => reject(tx.error || new Error("Gravação interrompida"));
-        }));
+    }
+    function handleExternalStorageChange(event = {}) {
+      notify("Outra aba salvou dados do LevFin. Recarregue esta aba antes de continuar editando para não sobrescrever.", true);
+      if (event.refreshHistory) renderHistory().catch(() => {});
+    }
+
+    /* Fronteira de autenticação/papéis: o núcleo só pergunta se pode usar,
+       administrar, fechar/reabrir ou exportar. No Pages quem responde é a
+       trava Master/Operacional; no gestão serão os usuários/permissões. */
+    const isMasterAuthenticated = () => auth.can("admin");
+    const isSystemAuthenticated = () => auth.can("use");
+    const requireMasterAccess = (actionLabel = "esta função") => auth.requireAdmin(actionLabel);
+    const requireHistoryAccess = () => auth.requireUse();
+    const applySystemLockUI = (locked) => { if (locked) auth.showLock(); };
+    const updateSettingsAccessUI = () => auth.updateSettingsAccessUI();
+    async function unlockHistory() {
+      if (!isSystemAuthenticated()) {
+        auth.showLock();
+        return;
       }
-      function idbDelete(key) {
-        return openDataDb().then((db) => new Promise((resolve, reject) => {
-          const tx = db.transaction("kv", "readwrite");
-          tx.objectStore("kv").delete(key);
-          tx.oncomplete = () => resolve(true);
-          tx.onerror = () => reject(tx.error);
-        }));
+      await renderHistory();
+      notify("Histórico desbloqueado nesta sessão.");
+    }
+    function handleLocked(message) {
+      if (state.appRendered) {
+        renderHistory().catch(showError);
+        updateSettingsAccessUI();
       }
-      function reportStorageFailure(error) {
-        console.warn("Falha ao salvar dados:", error);
-        const indicator = document.getElementById("autoSaveIndicator");
-        if (indicator) indicator.textContent = "⚠️ Falha ao salvar — exporte um backup";
-        if (!storageFailureNotified) {
-          storageFailureNotified = true;
-          try { notify("Não foi possível salvar os dados neste navegador. Exporte um backup agora.", true); } catch (_) {}
-        }
+      if (message) notify(message);
+    }
+    function handleAuthenticated(role, message) {
+      if (state.appInitialized && !state.appRendered) {
+        render();
+      } else if (state.appRendered) {
+        renderHistory().catch(showError);
       }
-      function storageGet(key) {
-        if (Object.prototype.hasOwnProperty.call(storageCache, key)) return storageCache[key];
-        try { return localStorage.getItem(key); } catch (_) { return null; }
+      updateSettingsAccessUI();
+      if (state.pendingRolloverNotice) {
+        const notice = state.pendingRolloverNotice;
+        state.pendingRolloverNotice = "";
+        notify(notice);
+      } else if (message) {
+        notify(message);
       }
-      function storageSet(key, value) {
-        storageCache[key] = value;
-        let localOk = true;
-        try { localStorage.setItem(key, value); } catch (_) { localOk = false; }
-        if (storageChannel) {
-          try { storageChannel.postMessage({ tabId: storageTabId, key, at: Date.now() }); } catch (_) {}
-        }
-        return idbSet(key, value).catch((error) => {
-          if (!localOk) reportStorageFailure(error);
-          return false;
-        });
+      if (state.appInitialized) {
+        rolloverPreviousDayIfNeeded({ fromDom: state.appRendered }).catch(showError);
       }
-      function storageRemove(key) {
-        delete storageCache[key];
-        try { localStorage.removeItem(key); } catch (_) {}
-        if (storageChannel) {
-          try { storageChannel.postMessage({ tabId: storageTabId, key, at: Date.now() }); } catch (_) {}
-        }
-        return idbDelete(key).catch(() => false);
-      }
-      async function initDataStorage() {
-        const withTimeout = (promise) => Promise.race([
-          promise,
-          new Promise((resolve) => setTimeout(() => resolve(null), 3000))
-        ]);
-        for (const key of DATA_STORAGE_KEYS) {
-          let value = null;
-          try { value = await withTimeout(idbGet(key)); } catch (_) { value = null; }
-          if (value === null || value === undefined) {
-            try { value = localStorage.getItem(key); } catch (_) { value = null; }
-            if (value !== null && value !== undefined) {
-              storageCache[key] = value;
-              idbSet(key, value).catch(() => {});
-            }
-          } else {
-            storageCache[key] = value;
-          }
-        }
-        if (storageChannel) {
-          storageChannel.onmessage = (event) => {
-            const data = event && event.data;
-            if (!data || data.tabId === storageTabId) return;
-            notify("Outra aba salvou dados do LevFin. Recarregue esta aba antes de continuar editando para não sobrescrever.", true);
-            idbGet(data.key).then((value) => {
-              if (value !== null && value !== undefined) storageCache[data.key] = value;
-              if (data.key === HISTORY_KEY && typeof renderHistory === "function") renderHistory().catch(() => {});
-            }).catch(() => {});
-          };
-        }
-        window.addEventListener("storage", (event) => {
-          if (event.key && DATA_STORAGE_KEYS.includes(event.key)) {
-            notify("Outra aba salvou dados do LevFin. Recarregue esta aba antes de continuar editando para não sobrescrever.", true);
-          }
-        });
-      }
+    }
 
       function defaultConfig() {
         return {
@@ -186,9 +202,7 @@
         return { statuses, remittanceMethods };
       }
 
-      const $ = (id) => document.getElementById(id);
-
-      /* Persistência em IndexedDB com cache em memória (Fase 2) */
+      /* Configurações e histórico no formato comum, via adaptador de armazenamento. */
       function readSettingsStore() {
         try {
           const raw = JSON.parse(storageGet("levfin_settings_v1") || "{}");
@@ -250,15 +264,7 @@
         paymentSort: "date-asc",
         ocrFilterText: "",
         ocrSort: "date-asc",
-        isAppUnlocked: false,
-        historyUnlocked: false,
         config: defaultConfig(),
-        settingsUnlocked: false,
-        authRole: null,
-        authExpiresAt: 0,
-        lastActivityAt: 0,
-        inactivityTimer: null,
-        authSessionTimer: null,
         historySearch: "",
         historyLimit: 20,
         expandedHistoryWeeks: new Set(),
@@ -393,606 +399,6 @@
       function showError(error) {
         console.error(error);
         notify(error instanceof Error ? error.message : "Ocorreu um erro inesperado.", true);
-      }
-
-      /* Autenticação local e perfis de acesso
-         As senhas não ficam no código nem em texto claro no navegador. O
-         verificador local usa PBKDF2-HMAC-SHA256 com salt aleatório por
-         perfil. Isto protege contra uso casual da interface; não transforma
-         o localStorage em cofre: quem tem acesso técnico ao perfil do
-         navegador ainda pode ler os dados financeiros gravados localmente. */
-      const AUTH_PBKDF2_ITERATIONS = 210000;
-      const AUTH_MIN_PASSWORD_LENGTH = 8;
-      const AUTH_MAX_PASSWORD_LENGTH = 256;
-
-      function bytesToBase64(bytes) {
-        let binary = "";
-        const chunkSize = 0x8000;
-        for (let i = 0; i < bytes.length; i += chunkSize) {
-          binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-        }
-        return btoa(binary);
-      }
-
-      function base64ToBytes(value) {
-        if (typeof value !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(value) || value.length % 4 !== 0) {
-          throw new Error("Valor base64 inválido.");
-        }
-        const binary = atob(value);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-        return bytes;
-      }
-
-      function constantTimeEqualBytes(left, right) {
-        if (!(left instanceof Uint8Array) || !(right instanceof Uint8Array)) return false;
-        let difference = left.length ^ right.length;
-        const length = Math.max(left.length, right.length);
-        for (let i = 0; i < length; i += 1) {
-          difference |= (left[i] || 0) ^ (right[i] || 0);
-        }
-        return difference === 0;
-      }
-
-      function requireWebCrypto() {
-        if (!window.crypto || !window.crypto.subtle || typeof window.crypto.getRandomValues !== "function") {
-          throw new Error("Este navegador/contexto não oferece WebCrypto. Abra o LevFin por HTTPS ou localhost para definir e verificar as senhas com segurança.");
-        }
-        return window.crypto;
-      }
-
-      function randomBytes(length) {
-        const bytes = new Uint8Array(length);
-        requireWebCrypto().getRandomValues(bytes);
-        return bytes;
-      }
-
-      async function derivePasswordVerifier(password, salt, iterations) {
-        const cryptoApi = requireWebCrypto();
-        const keyMaterial = await cryptoApi.subtle.importKey(
-          "raw",
-          new TextEncoder().encode(String(password)),
-          "PBKDF2",
-          false,
-          ["deriveBits"]
-        );
-        const bits = await cryptoApi.subtle.deriveBits(
-          { name: "PBKDF2", hash: "SHA-256", salt, iterations },
-          keyMaterial,
-          256
-        );
-        return new Uint8Array(bits);
-      }
-
-      async function createPasswordRecord(password) {
-        const salt = randomBytes(16);
-        const verifier = await derivePasswordVerifier(password, salt, AUTH_PBKDF2_ITERATIONS);
-        return {
-          algorithm: "PBKDF2-HMAC-SHA256",
-          iterations: AUTH_PBKDF2_ITERATIONS,
-          salt: bytesToBase64(salt),
-          verifier: bytesToBase64(verifier)
-        };
-      }
-
-      function isValidPasswordRecord(record) {
-        if (!record || typeof record !== "object") return false;
-        if (record.algorithm !== "PBKDF2-HMAC-SHA256") return false;
-        if (!Number.isInteger(record.iterations) || record.iterations < 100000 || record.iterations > 1000000) return false;
-        try {
-          const salt = base64ToBytes(record.salt);
-          const verifier = base64ToBytes(record.verifier);
-          return salt.length >= 16 && salt.length <= 64 && verifier.length === 32;
-        } catch (_) {
-          return false;
-        }
-      }
-
-      async function verifyPasswordRecord(password, record) {
-        if (!isValidPasswordRecord(record)) return false;
-        const salt = base64ToBytes(record.salt);
-        const expected = base64ToBytes(record.verifier);
-        const actual = await derivePasswordVerifier(password, salt, record.iterations);
-        return constantTimeEqualBytes(actual, expected);
-      }
-
-      function validateNewPasswordPair(masterPassword, operationalPassword) {
-        const master = String(masterPassword || "");
-        const operational = String(operationalPassword || "");
-        if (master.length < AUTH_MIN_PASSWORD_LENGTH || operational.length < AUTH_MIN_PASSWORD_LENGTH) {
-          return `As senhas Master e Operacional devem ter pelo menos ${AUTH_MIN_PASSWORD_LENGTH} caracteres.`;
-        }
-        if (master.length > AUTH_MAX_PASSWORD_LENGTH || operational.length > AUTH_MAX_PASSWORD_LENGTH) {
-          return `As senhas devem ter no máximo ${AUTH_MAX_PASSWORD_LENGTH} caracteres.`;
-        }
-        if (master === operational) return "A senha Master e a senha Operacional devem ser diferentes.";
-        return "";
-      }
-
-      function readAuthCredentials() {
-        try {
-          const parsed = JSON.parse(localStorage.getItem(AUTH_CREDENTIALS_KEY) || "null");
-          if (!parsed || parsed.version !== 1) return null;
-          if (!isValidPasswordRecord(parsed.master) || !isValidPasswordRecord(parsed.operational)) return null;
-          return parsed;
-        } catch (_) {
-          return null;
-        }
-      }
-
-      function writeAuthCredentials(credentials) {
-        localStorage.setItem(AUTH_CREDENTIALS_KEY, JSON.stringify(credentials));
-      }
-
-      function hasAuthCredentials() {
-        return Boolean(readAuthCredentials());
-      }
-
-      function readAuthAttempts() {
-        try {
-          const parsed = JSON.parse(localStorage.getItem(AUTH_ATTEMPTS_KEY) || "null");
-          if (!parsed || typeof parsed !== "object") return { failures: 0, lockedUntil: 0 };
-          return {
-            failures: Number.isInteger(parsed.failures) && parsed.failures > 0 ? parsed.failures : 0,
-            lockedUntil: Number.isFinite(parsed.lockedUntil) && parsed.lockedUntil > 0 ? parsed.lockedUntil : 0
-          };
-        } catch (_) {
-          return { failures: 0, lockedUntil: 0 };
-        }
-      }
-
-      function writeAuthAttempts(attempts) {
-        localStorage.setItem(AUTH_ATTEMPTS_KEY, JSON.stringify(attempts));
-      }
-
-      function clearAuthAttempts() {
-        localStorage.removeItem(AUTH_ATTEMPTS_KEY);
-      }
-
-      function authLockRemainingMs(now = Date.now()) {
-        return Math.max(0, readAuthAttempts().lockedUntil - now);
-      }
-
-      function registerFailedAuthAttempt(now = Date.now()) {
-        const attempts = readAuthAttempts();
-        if (attempts.lockedUntil > now) return attempts;
-        attempts.failures += 1;
-        if (attempts.failures >= 5) {
-          const exponent = Math.min(attempts.failures - 5, 5);
-          const waitMs = Math.min(30 * 1000 * (2 ** exponent), 15 * 60 * 1000);
-          attempts.lockedUntil = now + waitMs;
-        } else {
-          attempts.lockedUntil = 0;
-        }
-        writeAuthAttempts(attempts);
-        return attempts;
-      }
-
-      function createAuthSession(role) {
-        if (role !== "master" && role !== "operational") throw new Error("Perfil de acesso inválido.");
-        const now = Date.now();
-        const session = {
-          version: 1,
-          role,
-          token: bytesToBase64(randomBytes(32)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, ""),
-          issuedAt: now,
-          expiresAt: now + AUTH_SESSION_TTL_MS
-        };
-        sessionStorage.setItem(APP_SESSION_AUTH_KEY, JSON.stringify(session));
-        state.authRole = role;
-        state.authExpiresAt = session.expiresAt;
-        state.lastActivityAt = now;
-        scheduleAuthTimers();
-        return session;
-      }
-
-      function readAuthSession() {
-        try {
-          const session = JSON.parse(sessionStorage.getItem(APP_SESSION_AUTH_KEY) || "null");
-          const now = Date.now();
-          if (!session || session.version !== 1) return null;
-          if (session.role !== "master" && session.role !== "operational") return null;
-          if (typeof session.token !== "string" || !/^[A-Za-z0-9_-]{40,}$/.test(session.token)) return null;
-          if (!Number.isFinite(session.issuedAt) || !Number.isFinite(session.expiresAt)) return null;
-          if (session.expiresAt <= now || session.expiresAt > now + AUTH_SESSION_TTL_MS + 60 * 1000) return null;
-          if (session.issuedAt > now + 60 * 1000 || session.expiresAt <= session.issuedAt) return null;
-          return session;
-        } catch (_) {
-          return null;
-        }
-      }
-
-      function syncAuthStateFromSession() {
-        const session = readAuthSession();
-        if (!session) {
-          state.authRole = null;
-          state.authExpiresAt = 0;
-          state.isAppUnlocked = false;
-          state.historyUnlocked = false;
-          state.settingsUnlocked = false;
-          return null;
-        }
-        state.authRole = session.role;
-        state.authExpiresAt = session.expiresAt;
-        state.isAppUnlocked = true;
-        state.historyUnlocked = true;
-        state.settingsUnlocked = session.role === "master";
-        if (!state.lastActivityAt) state.lastActivityAt = Date.now();
-        return session;
-      }
-
-      function currentAuthRole() {
-        if (state.authRole && state.authExpiresAt > Date.now()) return state.authRole;
-        const session = syncAuthStateFromSession();
-        return session ? session.role : null;
-      }
-
-      function isMasterAuthenticated() {
-        return currentAuthRole() === "master";
-      }
-
-      function isOperationalAuthenticated() {
-        return currentAuthRole() === "operational";
-      }
-
-      function isSystemAuthenticated() {
-        return Boolean(currentAuthRole());
-      }
-
-      function clearAuthSession() {
-        sessionStorage.removeItem(APP_SESSION_AUTH_KEY);
-        state.authRole = null;
-        state.authExpiresAt = 0;
-        state.lastActivityAt = 0;
-        state.isAppUnlocked = false;
-        state.historyUnlocked = false;
-        state.settingsUnlocked = false;
-        if (state.inactivityTimer) clearTimeout(state.inactivityTimer);
-        if (state.authSessionTimer) clearTimeout(state.authSessionTimer);
-        state.inactivityTimer = null;
-        state.authSessionTimer = null;
-      }
-
-      function scheduleAuthTimers() {
-        if (state.inactivityTimer) clearTimeout(state.inactivityTimer);
-        if (state.authSessionTimer) clearTimeout(state.authSessionTimer);
-        if (!state.authRole) return;
-
-        const sessionRemaining = state.authExpiresAt - Date.now();
-        if (sessionRemaining <= 0) {
-          lockApp("Sessão expirada. Desbloqueie novamente.");
-          return;
-        }
-        state.authSessionTimer = setTimeout(() => {
-          lockApp("Sessão expirada. Desbloqueie novamente.");
-        }, Math.min(sessionRemaining, 2147483647));
-
-        const checkInactivity = () => {
-          if (!state.authRole) return;
-          const idleFor = Date.now() - (state.lastActivityAt || Date.now());
-          const remaining = AUTH_INACTIVITY_MS - idleFor;
-          if (remaining <= 0) {
-            lockApp("Sistema bloqueado por inatividade.");
-            return;
-          }
-          state.inactivityTimer = setTimeout(checkInactivity, Math.min(remaining, 60 * 1000));
-        };
-        state.inactivityTimer = setTimeout(checkInactivity, Math.min(AUTH_INACTIVITY_MS, 60 * 1000));
-      }
-
-      function markAuthActivity() {
-        if (!state.authRole) return;
-        if (state.authExpiresAt <= Date.now()) {
-          lockApp("Sessão expirada. Desbloqueie novamente.");
-          return;
-        }
-        state.lastActivityAt = Date.now();
-      }
-
-      let authActivityTrackingStarted = false;
-      function startAuthActivityTracking() {
-        if (authActivityTrackingStarted) return;
-        authActivityTrackingStarted = true;
-        ["pointerdown", "keydown", "input", "touchstart"].forEach((eventName) => {
-          document.addEventListener(eventName, markAuthActivity, { passive: true });
-        });
-        document.addEventListener("visibilitychange", () => {
-          if (!document.hidden) markAuthActivity();
-        });
-      }
-
-      function setLockError(message) {
-        const errEl = $("appLockError");
-        if (!errEl) return;
-        errEl.textContent = message || "";
-        errEl.classList.toggle("hidden", !message);
-      }
-
-      function clearLockPasswordFields() {
-        [
-          "appLockPasswordInput",
-          "setupMasterPasswordInput",
-          "setupMasterPasswordConfirmInput",
-          "setupOperationalPasswordInput",
-          "setupOperationalPasswordConfirmInput"
-        ].forEach((id) => {
-          const input = $(id);
-          if (input) input.value = "";
-        });
-      }
-
-      function updateLockMode() {
-        const setupMode = !hasAuthCredentials();
-        const title = $("appLockTitle");
-        const subtitle = $("appLockSubtitle");
-        const loginFields = $("appLockLoginFields");
-        const setupFields = $("appLockSetupFields");
-        const button = $("appUnlockBtn");
-        if (title) title.textContent = setupMode ? "Definir senhas de acesso — LevFin" : "Acesso Protegido — LevFin";
-        if (subtitle) {
-          subtitle.textContent = setupMode
-            ? "Primeiro acesso após a atualização de segurança: defina uma senha Master e uma senha Operacional novas. Elas não ficam gravadas em texto claro."
-            : "Digite a senha Master ou Operacional para desbloquear o sistema.";
-        }
-        if (loginFields) loginFields.classList.toggle("hidden", setupMode);
-        if (setupFields) setupFields.classList.toggle("hidden", !setupMode);
-        if (button) button.textContent = setupMode ? "Definir senhas e entrar" : "Desbloquear Sistema";
-        try {
-          requireWebCrypto();
-          if (button) button.disabled = false;
-        } catch (error) {
-          if (button) button.disabled = true;
-          setLockError(error.message);
-        }
-        return setupMode;
-      }
-
-      function applySystemLockUI(locked) {
-        document.body.classList.toggle("app-locked", locked);
-        const overlay = $("appLockOverlay");
-        const protectedElements = [
-          document.querySelector("main.shell"),
-          document.querySelector(".app-footer"),
-          $("pdfDialog"),
-          $("addPaymentDateDialog")
-        ].filter(Boolean);
-
-        if (locked) {
-          updateLockMode();
-          if (overlay) {
-            overlay.classList.remove("hidden");
-            overlay.removeAttribute("aria-hidden");
-          }
-          protectedElements.forEach((element) => {
-            element.setAttribute("aria-hidden", "true");
-            element.inert = true;
-          });
-          clearLockPasswordFields();
-          const firstInput = hasAuthCredentials() ? $("appLockPasswordInput") : $("setupMasterPasswordInput");
-          if (firstInput) setTimeout(() => firstInput.focus(), 50);
-          return;
-        }
-
-        protectedElements.forEach((element) => {
-          element.removeAttribute("aria-hidden");
-          element.inert = false;
-        });
-        if (overlay) {
-          overlay.classList.add("hidden");
-          overlay.setAttribute("aria-hidden", "true");
-        }
-        clearLockPasswordFields();
-        setLockError("");
-      }
-
-      function lockApp(message) {
-        clearAuthSession();
-        applySystemLockUI(true);
-        if (state.appRendered) {
-          renderHistory().catch(showError);
-          updateSettingsAccessUI();
-        }
-        if (message) notify(message);
-      }
-
-      function completeAuthentication(role, message) {
-        createAuthSession(role);
-        state.isAppUnlocked = true;
-        state.historyUnlocked = true;
-        state.settingsUnlocked = role === "master";
-        applySystemLockUI(false);
-        if (state.appInitialized && !state.appRendered) {
-          render();
-        } else if (state.appRendered) {
-          renderHistory().catch(showError);
-        }
-        updateSettingsAccessUI();
-        if (state.pendingRolloverNotice) {
-          const notice = state.pendingRolloverNotice;
-          state.pendingRolloverNotice = "";
-          notify(notice);
-        } else if (message) {
-          notify(message);
-        }
-        if (state.appInitialized) {
-          rolloverPreviousDayIfNeeded({ fromDom: state.appRendered }).catch(showError);
-        }
-      }
-
-      async function setupInitialPasswords() {
-        if (hasAuthCredentials()) {
-          updateLockMode();
-          throw new Error("As senhas já foram definidas. Desbloqueie com a senha Master ou Operacional.");
-        }
-        const master = $("setupMasterPasswordInput")?.value || "";
-        const masterConfirm = $("setupMasterPasswordConfirmInput")?.value || "";
-        const operational = $("setupOperationalPasswordInput")?.value || "";
-        const operationalConfirm = $("setupOperationalPasswordConfirmInput")?.value || "";
-        const validationError = validateNewPasswordPair(master, operational);
-        if (validationError) throw new Error(validationError);
-        if (master !== masterConfirm) throw new Error("A confirmação da senha Master não confere.");
-        if (operational !== operationalConfirm) throw new Error("A confirmação da senha Operacional não confere.");
-
-        const [masterRecord, operationalRecord] = await Promise.all([
-          createPasswordRecord(master),
-          createPasswordRecord(operational)
-        ]);
-        writeAuthCredentials({
-          version: 1,
-          createdAt: new Date().toISOString(),
-          master: masterRecord,
-          operational: operationalRecord
-        });
-        clearAuthAttempts();
-        completeAuthentication("master", "Senhas definidas. Acesso Master liberado.");
-      }
-
-      async function unlockSystemAccess() {
-        setLockError("");
-        if (!hasAuthCredentials()) {
-          await setupInitialPasswords();
-          return;
-        }
-
-        const remainingMs = authLockRemainingMs();
-        if (remainingMs > 0) {
-          throw new Error(`Muitas tentativas incorretas. Aguarde ${Math.ceil(remainingMs / 1000)} segundo(s) e tente novamente.`);
-        }
-
-        const passInput = $("appLockPasswordInput");
-        const value = passInput ? passInput.value : "";
-        if (!value) throw new Error("Digite a senha de acesso.");
-
-        const credentials = readAuthCredentials();
-        const [isMaster, isOperational] = await Promise.all([
-          verifyPasswordRecord(value, credentials.master),
-          verifyPasswordRecord(value, credentials.operational)
-        ]);
-
-        if (!isMaster && !isOperational) {
-          const attempts = registerFailedAuthAttempt();
-          const waitMs = Math.max(0, attempts.lockedUntil - Date.now());
-          if (passInput) {
-            passInput.value = "";
-            passInput.focus();
-          }
-          throw new Error(waitMs > 0
-            ? `Senha incorreta. Aguarde ${Math.ceil(waitMs / 1000)} segundo(s) antes de tentar novamente.`
-            : "Senha incorreta. Tente novamente.");
-        }
-
-        clearAuthAttempts();
-        completeAuthentication(
-          isMaster ? "master" : "operational",
-          isMaster ? "Acesso Master liberado (Total + Configurações)!" : "Acesso Operacional liberado (Manuseio do site)!"
-        );
-      }
-
-      function setupSystemLock() {
-        const form = $("appLockForm");
-        if (form && !form.dataset.authBound) {
-          form.dataset.authBound = "true";
-          form.addEventListener("submit", (event) => {
-            event.preventDefault();
-            unlockSystemAccess().catch((error) => setLockError(error instanceof Error ? error.message : "Não foi possível desbloquear."));
-          });
-        }
-        startAuthActivityTracking();
-        const session = syncAuthStateFromSession();
-        if (session && hasAuthCredentials()) {
-          state.lastActivityAt = Date.now();
-          scheduleAuthTimers();
-          applySystemLockUI(false);
-        } else {
-          clearAuthSession();
-          applySystemLockUI(true);
-        }
-      }
-
-      async function unlockHistory() {
-        if (!isSystemAuthenticated()) {
-          applySystemLockUI(true);
-          return;
-        }
-        state.historyUnlocked = true;
-        await renderHistory();
-        notify("Histórico desbloqueado nesta sessão.");
-      }
-
-      function requireHistoryAccess() {
-        if (!isSystemAuthenticated()) {
-          applySystemLockUI(true);
-          throw new Error("Desbloqueie o sistema para acessar esta função.");
-        }
-      }
-
-      function requireMasterAccess(actionLabel = "esta função") {
-        if (isMasterAuthenticated()) return;
-        if (isOperationalAuthenticated()) {
-          throw new Error(`Somente o perfil Master pode acessar ${actionLabel}.`);
-        }
-        applySystemLockUI(true);
-        throw new Error("Desbloqueie o sistema com a senha Master para acessar esta função.");
-      }
-
-      async function changeAccessPasswords() {
-        requireMasterAccess("a troca de senhas");
-        const current = $("changeCurrentMasterPasswordInput")?.value || "";
-        const newMaster = $("changeMasterPasswordInput")?.value || "";
-        const newMasterConfirm = $("changeMasterPasswordConfirmInput")?.value || "";
-        const newOperational = $("changeOperationalPasswordInput")?.value || "";
-        const newOperationalConfirm = $("changeOperationalPasswordConfirmInput")?.value || "";
-        if (!current) throw new Error("Informe a senha Master atual.");
-        if (!newMaster && !newOperational) throw new Error("Informe uma nova senha Master, uma nova senha Operacional ou as duas.");
-        if (newMaster && newMaster !== newMasterConfirm) throw new Error("A confirmação da nova senha Master não confere.");
-        if (newOperational && newOperational !== newOperationalConfirm) throw new Error("A confirmação da nova senha Operacional não confere.");
-
-        const credentials = readAuthCredentials();
-        if (!credentials) throw new Error("As senhas de acesso ainda não foram definidas.");
-        if (!(await verifyPasswordRecord(current, credentials.master))) {
-          throw new Error("Senha Master atual incorreta.");
-        }
-
-        // Quando só um perfil muda, o outro continua sendo o atual; por isso
-        // a igualdade só pode ser conferida diretamente quando os dois são
-        // informados. Nos demais casos, verificamos a nova senha contra o
-        // verificador do perfil que permanece.
-        if (newMaster && newOperational) {
-          const validationError = validateNewPasswordPair(newMaster, newOperational);
-          if (validationError) throw new Error(validationError);
-        } else if (newMaster) {
-          if (newMaster.length < AUTH_MIN_PASSWORD_LENGTH || newMaster.length > AUTH_MAX_PASSWORD_LENGTH) {
-            throw new Error(`A nova senha Master deve ter entre ${AUTH_MIN_PASSWORD_LENGTH} e ${AUTH_MAX_PASSWORD_LENGTH} caracteres.`);
-          }
-          if (await verifyPasswordRecord(newMaster, credentials.operational)) {
-            throw new Error("A senha Master e a senha Operacional devem ser diferentes.");
-          }
-        } else if (newOperational) {
-          if (newOperational.length < AUTH_MIN_PASSWORD_LENGTH || newOperational.length > AUTH_MAX_PASSWORD_LENGTH) {
-            throw new Error(`A nova senha Operacional deve ter entre ${AUTH_MIN_PASSWORD_LENGTH} e ${AUTH_MAX_PASSWORD_LENGTH} caracteres.`);
-          }
-          if (await verifyPasswordRecord(newOperational, credentials.master)) {
-            throw new Error("A senha Master e a senha Operacional devem ser diferentes.");
-          }
-        }
-
-        const updated = {
-          ...credentials,
-          updatedAt: new Date().toISOString(),
-          master: newMaster ? await createPasswordRecord(newMaster) : credentials.master,
-          operational: newOperational ? await createPasswordRecord(newOperational) : credentials.operational
-        };
-        writeAuthCredentials(updated);
-        [
-          "changeCurrentMasterPasswordInput",
-          "changeMasterPasswordInput",
-          "changeMasterPasswordConfirmInput",
-          "changeOperationalPasswordInput",
-          "changeOperationalPasswordConfirmInput"
-        ].forEach((id) => { const input = $(id); if (input) input.value = ""; });
-        clearAuthAttempts();
-        createAuthSession("master");
-        notify("Senha(s) de acesso atualizada(s) com sucesso.");
       }
 
       function escapeHTML(value) {
@@ -2771,7 +2177,7 @@
             </div>
             <div class="history-detail"${expanded ? "" : " hidden"}>${historyDetailHtml(report)}
               <div class="history-actions">
-                ${isMasterAuthenticated() ? `<button class="button small" type="button" data-reopen="${escapeHTML(report.id)}">Reabrir para corrigir (Master)</button>` : ""}
+                ${isMasterAuthenticated() ? `<button class="button small" type="button" data-reopen="${escapeHTML(report.id)}">Reabrir para corrigir (${escapeHTML(auth.adminLabel || "Master")})</button>` : ""}
                 <button class="button small danger" type="button" data-delete="${escapeHTML(report.id)}">Excluir</button>
               </div>
             </div>
@@ -3940,81 +3346,6 @@
       }
 
       /* Acesso e Configurações do Sistema */
-      function updateSettingsAccessUI() {
-        const content = $("settingsContent");
-        if (!content) return;
-        const isMaster = isMasterAuthenticated();
-        content.classList.toggle("hidden", !isMaster);
-        let gate = $("settingsGate");
-        if (!gate && content.parentElement) {
-          gate = document.createElement("div");
-          gate.id = "settingsGate";
-          gate.className = "settings-gate";
-          gate.innerHTML = `
-            <div class="settings-gate-card">
-              <div class="settings-gate-icon" aria-hidden="true">🔒</div>
-              <div class="settings-gate-body">
-                <h4 class="settings-gate-title">Acesso às configurações</h4>
-                <p class="settings-gate-description">Digite a senha Master de administrador para visualizar e editar as configurações do sistema.</p>
-                <label class="settings-gate-label" for="settingsAccessPassword">Senha Master</label>
-                <div class="settings-gate-row">
-                  <div class="password-field settings-gate-password">
-                    <input id="settingsAccessPassword" type="password" placeholder="Digite a senha Master" autocomplete="current-password">
-                    <button type="button" class="password-toggle" data-target="settingsAccessPassword" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
-                  </div>
-                  <button class="button primary" id="unlockSettingsBtn" type="button">Desbloquear</button>
-                </div>
-              </div>
-            </div>`;
-          content.parentElement.insertBefore(gate, content);
-          $("unlockSettingsBtn").addEventListener("click", () => unlockSettingsAccess().catch(showError));
-          $("settingsAccessPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") unlockSettingsAccess().catch(showError); });
-        }
-        if (gate) gate.classList.toggle("hidden", isMaster);
-        if (isMaster) {
-          renderCompanySettingsFields();
-          renderAppConfigSettings();
-        }
-      }
-      async function unlockSettingsAccess() {
-        const input = $("settingsAccessPassword");
-        const value = input ? input.value : "";
-        if (!value) throw new Error("Digite a senha Master.");
-        const remainingMs = authLockRemainingMs();
-        if (remainingMs > 0) {
-          throw new Error(`Muitas tentativas incorretas. Aguarde ${Math.ceil(remainingMs / 1000)} segundo(s) e tente novamente.`);
-        }
-        const credentials = readAuthCredentials();
-        if (!credentials) {
-          applySystemLockUI(true);
-          throw new Error("Defina as senhas de acesso para continuar.");
-        }
-        if (!(await verifyPasswordRecord(value, credentials.master))) {
-          const attempts = registerFailedAuthAttempt();
-          const waitMs = Math.max(0, attempts.lockedUntil - Date.now());
-          if (input) input.value = "";
-          throw new Error(waitMs > 0
-            ? `Senha Master incorreta. Aguarde ${Math.ceil(waitMs / 1000)} segundo(s) antes de tentar novamente.`
-            : "Senha Master incorreta.");
-        }
-        clearAuthAttempts();
-        if (input) input.value = "";
-        completeAuthentication("master", "Configurações desbloqueadas com sucesso!");
-      }
-      function setupSettingsAccess() {
-        const details = $("settingsDetails");
-        if (!details) return;
-        details.addEventListener("toggle", () => {
-          if (details.open && !isMasterAuthenticated()) {
-            updateSettingsAccessUI();
-            setTimeout(() => { const i = $("settingsAccessPassword"); if (i) i.focus(); }, 0);
-          } else {
-            updateSettingsAccessUI();
-          }
-        });
-        updateSettingsAccessUI();
-      }
-
       const STATUS_ID_OPTIONS = [
         { id: "pending", label: "A Autorizar" },
         { id: "authorized", label: "Autorizado" },
@@ -4343,27 +3674,6 @@
         }
       }
 
-      /* Alternar Modo Escuro */
-      function initTheme() {
-        const saved = localStorage.getItem(THEME_KEY);
-        if (saved === "dark") {
-          document.documentElement.setAttribute("data-theme", "dark");
-        } else if (saved === "light") {
-          document.documentElement.setAttribute("data-theme", "light");
-        } else if (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
-          document.documentElement.setAttribute("data-theme", "light");
-        } else if (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
-          document.documentElement.setAttribute("data-theme", "dark");
-        }
-      }
-
-      function toggleTheme() {
-        const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-        const newTheme = isDark ? "light" : "dark";
-        document.documentElement.setAttribute("data-theme", newTheme);
-        localStorage.setItem(THEME_KEY, newTheme);
-      }
-
       /* Configuração de Drag & Drop e Cola Global (Ctrl+V) */
       function setupClipboardAndDropZone() {
         const pasteBox = $("printPasteBox");
@@ -4465,15 +3775,21 @@
 
       /* Inicialização Geral da Aplicação */
       async function initialize() {
-        initTheme();
-        setupSystemLock();
-        setupSettingsAccess();
+        auth.setup();
+        auth.setupSettingsAccess();
         try {
           await initDataStorage();
-          let savedNames = [];
-          const savedSettings = getSetting("companyNames");
-          if (Array.isArray(savedSettings)) {
-            savedNames = savedSettings;
+          /* Origem dos dados: no Pages, empresas vêm das configurações
+             do navegador; no gestão, o hospedeiro poderá entregar a
+             empresa logada (e, na etapa das parcelas, saldo/previsão
+             do que está lançado no gestão) já como semente. */
+          const seededCompanies = dataSource.getCompaniesSeed();
+          let savedNames = Array.isArray(seededCompanies) ? seededCompanies : [];
+          if (!Array.isArray(seededCompanies)) {
+            const savedSettings = getSetting("companyNames");
+            if (Array.isArray(savedSettings)) {
+              savedNames = savedSettings;
+            }
           }
 
           state.companies = savedNames.length
@@ -4520,7 +3836,8 @@
             const indicator = $("autoSaveIndicator");
             if (indicator) indicator.textContent = "⚡ Rascunho restaurado";
           } else {
-            state.draft = newDraft();
+            const seededDraft = dataSource.getDraftSeed();
+            state.draft = seededDraft && typeof seededDraft === "object" ? seededDraft : newDraft();
           }
           const sd = $("settingsDetails");
           if (sd) sd.open = false;
@@ -4542,298 +3859,290 @@
         }
       }
 
-      /* Event Listeners */
-      $("balanceInput").addEventListener("input", () => {
-        readActiveCompany(true);
-        if ($("companyTotals")) $("companyTotals").innerHTML = totalsMarkup(state.draft.companies[state.activeCompany]);
-        renderOverview();
-        renderTabs();
-        updateWhatsAppPreview();
-        scheduleAutoSave();
-      });
-      $("balanceInput").addEventListener("blur", () => {
-        readActiveCompany(false);
-        $("balanceInput").value = formatCurrencyBR(state.draft.companies[state.activeCompany].balance);
-      });
-
-      ["startDate", "endDate", "referenceTime"].forEach((id) => {
-        $(id).addEventListener("change", (event) => {
-          const value = event.target.value;
-          if ((id === "startDate" || id === "endDate") && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
-          if (id === "referenceTime" && value && !/^\d{2}:\d{2}$/.test(value)) return;
-          readMetadata();
-          renderPayments();
-          renderReceipts();
+    function bindCoreEvents() {
+        /* Event Listeners */
+        $("balanceInput").addEventListener("input", () => {
+          readActiveCompany(true);
+          if ($("companyTotals")) $("companyTotals").innerHTML = totalsMarkup(state.draft.companies[state.activeCompany]);
           renderOverview();
+          renderTabs();
           updateWhatsAppPreview();
           scheduleAutoSave();
         });
-      });
-
-      $("searchPaymentsInput").addEventListener("input", (e) => {
-        state.filterText = e.target.value;
-        renderPayments();
-      });
-      $("paymentStatusFilter").addEventListener("change", (e) => {
-        state.paymentStatusFilter = e.target.value;
-        renderPayments();
-      });
-
-      /* Filtro interativo pelos subtotais de status (linha de total do dia) */
-      $("paymentRows").addEventListener("click", (e) => {
-        const chip = e.target.closest(".clickable-filter");
-        if (!chip) return;
-        const status = chip.dataset.statusFilter;
-        if (!status) return;
-        state.paymentStatusFilter = status;
-        $("paymentStatusFilter").value = status;
-        renderPayments();
-      });
-
-      $("paymentRows").addEventListener("focusin", (e) => {
-        if (e.target.matches('td:nth-child(4) select, .remittance-cell select')) {
-          e.target.classList.add("is-open");
-        }
-      });
-      $("paymentRows").addEventListener("focusout", (e) => {
-        if (e.target.matches('td:nth-child(4) select, .remittance-cell select')) {
-          e.target.classList.remove("is-open");
-        }
-      });
-      $("paymentRows").addEventListener("change", (e) => {
-        if (e.target.matches('td:nth-child(4) select, .remittance-cell select')) {
-          e.target.classList.remove("is-open");
-        }
-      });
-      $("paymentSort").addEventListener("change", (e) => {
-        state.paymentSort = e.target.value;
-        renderPayments();
-      });
-      $("ocrFilterInput").addEventListener("input", (e) => {
-        state.ocrFilterText = e.target.value;
-        renderOcrPreview();
-      });
-      $("ocrSort").addEventListener("change", (e) => {
-        state.ocrSort = e.target.value;
-        renderOcrPreview();
-      });
-
-      $("addReceiptButton").addEventListener("click", addReceipt);
-      $("clearReceiptsButton").addEventListener("click", clearCompanyReceipts);
-      $("addPaymentButton").addEventListener("click", addPayment);
-      $("newPaymentStatusInput").addEventListener("change", updateNewPaymentDialogGroups);
-      $("newPaymentRemittanceTypeInput").addEventListener("change", updateNewPaymentDialogGroups);
-      ["newPaymentDueDateInput", "newPaymentAmountInput", "newPaymentDescriptionInput", "newPaymentManualTypeInput"].forEach((id) => {
-        const el = $(id);
-        if (!el) return;
-        el.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            $("confirmAddPaymentDateButton").click();
-          }
+        $("balanceInput").addEventListener("blur", () => {
+          readActiveCompany(false);
+          $("balanceInput").value = formatCurrencyBR(state.draft.companies[state.activeCompany].balance);
         });
-      });
-      if ($("confirmAddPaymentDateButton")) {
-        $("confirmAddPaymentDateButton").addEventListener("click", () => {
-          const val = $("newPaymentDueDateInput").value;
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) {
-            notify("Informe uma data de vencimento válida.", true);
-            $("newPaymentDueDateInput").focus();
-            return;
-          }
-          const amountVal = parseReviewAmount($("newPaymentAmountInput").value || "");
-          if (amountVal === null || !Number.isFinite(amountVal) || amountVal < 0) {
-            notify("Informe um valor válido.", true);
-            $("newPaymentAmountInput").focus();
-            return;
-          }
-          const descVal = String($("newPaymentDescriptionInput").value || "").trim();
-          if (!descVal) {
-            notify("Informe a descrição / fornecedor.", true);
-            $("newPaymentDescriptionInput").focus();
-            return;
-          }
-          const statusVal = $("newPaymentStatusInput").value;
-          const remSel = $("newPaymentRemittanceTypeInput");
-          const remVal = remSel ? remSel.value : "";
-          const manualSel = $("newPaymentManualTypeInput");
-          const manualVal = manualSel ? manualSel.value : "";
-          if (statusRequiresRemittance(statusVal) && remVal === "manual" && !manualVal) {
-            notify("Selecione o tipo: Fila Lanç., Boleto ou PIX.", true);
-            manualSel.focus();
-            return;
-          }
-          $("addPaymentDateDialog").close();
-          createPaymentWithDate({
-            dueDate: val,
-            amount: amountVal,
-            description: descVal,
-            status: statusVal,
-            remittanceType: remVal,
-            manualType: manualVal,
-            remittanceDate: $("newPaymentRemittanceDateInput") ? $("newPaymentRemittanceDateInput").value : ""
+
+        ["startDate", "endDate", "referenceTime"].forEach((id) => {
+          $(id).addEventListener("change", (event) => {
+            const value = event.target.value;
+            if ((id === "startDate" || id === "endDate") && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
+            if (id === "referenceTime" && value && !/^\d{2}:\d{2}$/.test(value)) return;
+            readMetadata();
+            renderPayments();
+            renderReceipts();
+            renderOverview();
+            updateWhatsAppPreview();
+            scheduleAutoSave();
           });
         });
-      }
-      if ($("cancelAddPaymentDateButton")) {
-        $("cancelAddPaymentDateButton").addEventListener("click", () => $("addPaymentDateDialog").close());
-      }
-      if ($("closeAddPaymentDateButton")) {
-        $("closeAddPaymentDateButton").addEventListener("click", () => $("addPaymentDateDialog").close());
-      }
-      if ($("newPaymentDueDateInput")) {
-        $("newPaymentDueDateInput").addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            $("confirmAddPaymentDateButton").click();
+
+        $("searchPaymentsInput").addEventListener("input", (e) => {
+          state.filterText = e.target.value;
+          renderPayments();
+        });
+        $("paymentStatusFilter").addEventListener("change", (e) => {
+          state.paymentStatusFilter = e.target.value;
+          renderPayments();
+        });
+
+        /* Filtro interativo pelos subtotais de status (linha de total do dia) */
+        $("paymentRows").addEventListener("click", (e) => {
+          const chip = e.target.closest(".clickable-filter");
+          if (!chip) return;
+          const status = chip.dataset.statusFilter;
+          if (!status) return;
+          state.paymentStatusFilter = status;
+          $("paymentStatusFilter").value = status;
+          renderPayments();
+        });
+
+        $("paymentRows").addEventListener("focusin", (e) => {
+          if (e.target.matches('td:nth-child(4) select, .remittance-cell select')) {
+            e.target.classList.add("is-open");
           }
         });
-      }
-      $("markAllAuthorizedButton").addEventListener("click", () => markAllCompanyPayments("authorized"));
-      $("markAllPaidButton").addEventListener("click", () => markAllCompanyPayments("paid"));
-      $("clearCompanyPaymentsButton").addEventListener("click", clearCompanyPayments);
-
-      $("openReceiptPrintDialogButton").addEventListener("click", () => {
-        try { openReceiptPrintDialog(); } catch (error) { showError(error); }
-      });
-      $("openPrintDialogButton").addEventListener("click", () => {
-        state.importMode = "payments";
-        const heading = $("importTitle");
-        if (heading) heading.textContent = "Importar lançamentos de um print";
-        document.documentElement.classList.add("dialog-open");
-        document.body.classList.add("dialog-open");
-        $("printDialog").showModal();
-        $("printPasteBox").focus();
-      });
-      $("closePrintDialogButton").addEventListener("click", () => $("printDialog").close());
-      $("printDialog").addEventListener("cancel", (event) => event.preventDefault());
-      $("printDialog").addEventListener("close", () => {
-        document.documentElement.classList.remove("dialog-open");
-        document.body.classList.remove("dialog-open");
-      });
-      $("selectScreenshotButton").addEventListener("click", () => $("screenshotInput").click());
-      $("screenshotInput").addEventListener("change", (event) => {
-        if (event.target.files && event.target.files[0]) {
-          processScreenshot(event.target.files[0]).catch(showError);
-        }
-      });
-
-      $("importRecognizedButton").addEventListener("click", () => {
-        try { importOcrRows(); } catch (error) { showError(error); }
-      });
-      const cancelImportBtn = $("cancelImportButton");
-
-      $("cancelImportButton").addEventListener("click", () => {
-        state.importRows = [];
-        state.importMode = "payments";
-        $("ocrReview").classList.add("hidden");
-        $("printDialog").close();
-        $("ocrStatus").textContent = "Importação cancelada.";
-      });
-
-      $("newReportButton").addEventListener("click", startNewReport);
-      $("saveReportButton").addEventListener("click", () => saveReport().catch(showError));
-      $("copyReportButton").addEventListener("click", () => copyWhatsApp().catch(showError));
-      $("copyCompanyReportButton").addEventListener("click", () => copyCompanyWhatsApp().catch(showError));
-      $("copyPreviewHeaderButton").addEventListener("click", async () => {
-        const company = state.draft && state.draft.companies[state.activeCompany];
-        if (!company) return;
-        const text = formatWhatsAppPeriodHeader(company).join("\n");
-        if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
-        await navigator.clipboard.writeText(text);
-        notify("Cabeçalho do levantamento copiado!");
-      });
-      $("copyPreviewCompanyButton").addEventListener("click", async () => {
-        const company = state.draft && state.draft.companies[state.activeCompany];
-        if (!company) return;
-        // Copia apenas os dados da empresa (corpo), sem o cabeçalho do período
-        const text = formatCompanyWhatsApp(company, state.activeCompany).join("\n");
-        if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
-        await navigator.clipboard.writeText(text);
-        notify(`Dados da empresa ${company.name} copiados!`);
-      });
-      $("copyPreviewObservationButton").addEventListener("click", async () => {
-        const company = state.draft && state.draft.companies[state.activeCompany];
-        if (!company) return;
-        const text = calculateCompanyObservation(company);
-        if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
-        await navigator.clipboard.writeText(text);
-        notify(`Observação do saldo da empresa ${company.name} copiada!`);
-      });
-      $("whatsappButton").addEventListener("click", () => {
-        try { openWhatsApp(); } catch (error) { showError(error); }
-      });
-      $("downloadReportButton").addEventListener("click", () => {
-        try { downloadWhatsApp(); } catch (error) { showError(error); }
-      });
-      $("exportCsvButton").addEventListener("click", exportToCSV);
-      $("printPdfButton").addEventListener("click", openPdfDialog);
-      $("closePdfDialogButton").addEventListener("click", () => $("pdfDialog").close());
-      $("selectAllPdfCompaniesButton").addEventListener("click", () => {
-        $("pdfCompanyOptions").querySelectorAll("input").forEach((input) => { input.checked = true; });
-      });
-      $("confirmPdfButton").addEventListener("click", () => {
-        try { printSelectedCompanies(); } catch (error) { showError(error); }
-      });
-
-      $("saveCompanyNamesBtn").addEventListener("click", () => saveCompanyNames().catch(showError));
-      $("addCompanyBtn").addEventListener("click", () => { try { addCompany(); } catch (error) { showError(error); } });
-      $("resetCompanyNamesBtn").addEventListener("click", () => resetCompanyNames().catch(showError));
-
-      document.addEventListener("click", (event) => {
-        const btn = event.target.closest(".password-toggle");
-        if (!btn) return;
-        const input = document.getElementById(btn.dataset.target);
-        if (!input) return;
-        const show = input.type === "password";
-        input.type = show ? "text" : "password";
-        btn.textContent = show ? "🙈" : "👁";
-        btn.setAttribute("aria-label", show ? "Ocultar senha" : "Mostrar senha");
-        btn.setAttribute("title", show ? "Ocultar senha" : "Mostrar senha");
-      });
-      const addStatusBtn = $("addStatusBtn"); if (addStatusBtn) addStatusBtn.addEventListener("click", () => { try { addStatusConfig(); } catch (error) { showError(error); } });
-      const addRemittanceBtn = $("addRemittanceBtn"); if (addRemittanceBtn) addRemittanceBtn.addEventListener("click", () => { try { addRemittanceConfig(); } catch (error) { showError(error); } });
-      const saveAppConfigBtn = $("saveAppConfigBtn"); if (saveAppConfigBtn) saveAppConfigBtn.addEventListener("click", () => saveAppConfig().catch(showError));
-      const resetAppConfigBtn = $("resetAppConfigBtn"); if (resetAppConfigBtn) resetAppConfigBtn.addEventListener("click", () => resetAppConfig().catch(showError));
-
-      $("backupExportBtn").addEventListener("click", () => exportBackup().catch(showError));
-      $("backupImportBtn").addEventListener("click", () => {
-        try {
-          requireMasterAccess("o backup");
-          $("backupImportInput").click();
-        } catch (error) { showError(error); }
-      });
-      const changeAccessPasswordsBtn = $("changeAccessPasswordsBtn");
-      if (changeAccessPasswordsBtn) changeAccessPasswordsBtn.addEventListener("click", () => changeAccessPasswords().catch(showError));
-      $("backupImportInput").addEventListener("change", (e) => {
-        if (e.target.files && e.target.files[0]) {
-          importBackup(e.target.files[0]);
-        }
-      });
-
-      const historySearchInput = $("historySearchInput");
-      if (historySearchInput) {
-        historySearchInput.addEventListener("input", (event) => {
-          state.historySearch = event.target.value;
-          state.historyLimit = 20;
-          renderHistory().catch(showError);
+        $("paymentRows").addEventListener("focusout", (e) => {
+          if (e.target.matches('td:nth-child(4) select, .remittance-cell select')) {
+            e.target.classList.remove("is-open");
+          }
         });
-      }
-      $("themeToggle").addEventListener("click", toggleTheme);
-      const lockAppBtn = $("lockAppBtn");
-      if (lockAppBtn) {
-        lockAppBtn.addEventListener("click", () => lockApp("Sistema bloqueado."));
-      }
+        $("paymentRows").addEventListener("change", (e) => {
+          if (e.target.matches('td:nth-child(4) select, .remittance-cell select')) {
+            e.target.classList.remove("is-open");
+          }
+        });
+        $("paymentSort").addEventListener("change", (e) => {
+          state.paymentSort = e.target.value;
+          renderPayments();
+        });
+        $("ocrFilterInput").addEventListener("input", (e) => {
+          state.ocrFilterText = e.target.value;
+          renderOcrPreview();
+        });
+        $("ocrSort").addEventListener("change", (e) => {
+          state.ocrSort = e.target.value;
+          renderOcrPreview();
+        });
 
-      setupPreviewTextSelection();
+        $("addReceiptButton").addEventListener("click", addReceipt);
+        $("clearReceiptsButton").addEventListener("click", clearCompanyReceipts);
+        $("addPaymentButton").addEventListener("click", addPayment);
+        $("newPaymentStatusInput").addEventListener("change", updateNewPaymentDialogGroups);
+        $("newPaymentRemittanceTypeInput").addEventListener("change", updateNewPaymentDialogGroups);
+        ["newPaymentDueDateInput", "newPaymentAmountInput", "newPaymentDescriptionInput", "newPaymentManualTypeInput"].forEach((id) => {
+          const el = $(id);
+          if (!el) return;
+          el.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              $("confirmAddPaymentDateButton").click();
+            }
+          });
+        });
+        if ($("confirmAddPaymentDateButton")) {
+          $("confirmAddPaymentDateButton").addEventListener("click", () => {
+            const val = $("newPaymentDueDateInput").value;
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+              notify("Informe uma data de vencimento válida.", true);
+              $("newPaymentDueDateInput").focus();
+              return;
+            }
+            const amountVal = parseReviewAmount($("newPaymentAmountInput").value || "");
+            if (amountVal === null || !Number.isFinite(amountVal) || amountVal < 0) {
+              notify("Informe um valor válido.", true);
+              $("newPaymentAmountInput").focus();
+              return;
+            }
+            const descVal = String($("newPaymentDescriptionInput").value || "").trim();
+            if (!descVal) {
+              notify("Informe a descrição / fornecedor.", true);
+              $("newPaymentDescriptionInput").focus();
+              return;
+            }
+            const statusVal = $("newPaymentStatusInput").value;
+            const remSel = $("newPaymentRemittanceTypeInput");
+            const remVal = remSel ? remSel.value : "";
+            const manualSel = $("newPaymentManualTypeInput");
+            const manualVal = manualSel ? manualSel.value : "";
+            if (statusRequiresRemittance(statusVal) && remVal === "manual" && !manualVal) {
+              notify("Selecione o tipo: Fila Lanç., Boleto ou PIX.", true);
+              manualSel.focus();
+              return;
+            }
+            $("addPaymentDateDialog").close();
+            createPaymentWithDate({
+              dueDate: val,
+              amount: amountVal,
+              description: descVal,
+              status: statusVal,
+              remittanceType: remVal,
+              manualType: manualVal,
+              remittanceDate: $("newPaymentRemittanceDateInput") ? $("newPaymentRemittanceDateInput").value : ""
+            });
+          });
+        }
+        if ($("cancelAddPaymentDateButton")) {
+          $("cancelAddPaymentDateButton").addEventListener("click", () => $("addPaymentDateDialog").close());
+        }
+        if ($("closeAddPaymentDateButton")) {
+          $("closeAddPaymentDateButton").addEventListener("click", () => $("addPaymentDateDialog").close());
+        }
+        if ($("newPaymentDueDateInput")) {
+          $("newPaymentDueDateInput").addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              $("confirmAddPaymentDateButton").click();
+            }
+          });
+        }
+        $("markAllAuthorizedButton").addEventListener("click", () => markAllCompanyPayments("authorized"));
+        $("markAllPaidButton").addEventListener("click", () => markAllCompanyPayments("paid"));
+        $("clearCompanyPaymentsButton").addEventListener("click", clearCompanyPayments);
 
+        $("openReceiptPrintDialogButton").addEventListener("click", () => {
+          try { openReceiptPrintDialog(); } catch (error) { showError(error); }
+        });
+        $("openPrintDialogButton").addEventListener("click", () => {
+          state.importMode = "payments";
+          const heading = $("importTitle");
+          if (heading) heading.textContent = "Importar lançamentos de um print";
+          document.documentElement.classList.add("dialog-open");
+          document.body.classList.add("dialog-open");
+          $("printDialog").showModal();
+          $("printPasteBox").focus();
+        });
+        $("closePrintDialogButton").addEventListener("click", () => $("printDialog").close());
+        $("printDialog").addEventListener("cancel", (event) => event.preventDefault());
+        $("printDialog").addEventListener("close", () => {
+          document.documentElement.classList.remove("dialog-open");
+          document.body.classList.remove("dialog-open");
+        });
+        $("selectScreenshotButton").addEventListener("click", () => $("screenshotInput").click());
+        $("screenshotInput").addEventListener("change", (event) => {
+          if (event.target.files && event.target.files[0]) {
+            processScreenshot(event.target.files[0]).catch(showError);
+          }
+        });
+
+        $("importRecognizedButton").addEventListener("click", () => {
+          try { importOcrRows(); } catch (error) { showError(error); }
+        });
+        const cancelImportBtn = $("cancelImportButton");
+
+        $("cancelImportButton").addEventListener("click", () => {
+          state.importRows = [];
+          state.importMode = "payments";
+          $("ocrReview").classList.add("hidden");
+          $("printDialog").close();
+          $("ocrStatus").textContent = "Importação cancelada.";
+        });
+
+        $("newReportButton").addEventListener("click", startNewReport);
+        $("saveReportButton").addEventListener("click", () => saveReport().catch(showError));
+        $("copyReportButton").addEventListener("click", () => copyWhatsApp().catch(showError));
+        $("copyCompanyReportButton").addEventListener("click", () => copyCompanyWhatsApp().catch(showError));
+        $("copyPreviewHeaderButton").addEventListener("click", async () => {
+          const company = state.draft && state.draft.companies[state.activeCompany];
+          if (!company) return;
+          const text = formatWhatsAppPeriodHeader(company).join("\n");
+          if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
+          await navigator.clipboard.writeText(text);
+          notify("Cabeçalho do levantamento copiado!");
+        });
+        $("copyPreviewCompanyButton").addEventListener("click", async () => {
+          const company = state.draft && state.draft.companies[state.activeCompany];
+          if (!company) return;
+          // Copia apenas os dados da empresa (corpo), sem o cabeçalho do período
+          const text = formatCompanyWhatsApp(company, state.activeCompany).join("\n");
+          if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
+          await navigator.clipboard.writeText(text);
+          notify(`Dados da empresa ${company.name} copiados!`);
+        });
+        $("copyPreviewObservationButton").addEventListener("click", async () => {
+          const company = state.draft && state.draft.companies[state.activeCompany];
+          if (!company) return;
+          const text = calculateCompanyObservation(company);
+          if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
+          await navigator.clipboard.writeText(text);
+          notify(`Observação do saldo da empresa ${company.name} copiada!`);
+        });
+        $("whatsappButton").addEventListener("click", () => {
+          try { openWhatsApp(); } catch (error) { showError(error); }
+        });
+        $("downloadReportButton").addEventListener("click", () => {
+          try { downloadWhatsApp(); } catch (error) { showError(error); }
+        });
+        $("exportCsvButton").addEventListener("click", exportToCSV);
+        $("printPdfButton").addEventListener("click", openPdfDialog);
+        $("closePdfDialogButton").addEventListener("click", () => $("pdfDialog").close());
+        $("selectAllPdfCompaniesButton").addEventListener("click", () => {
+          $("pdfCompanyOptions").querySelectorAll("input").forEach((input) => { input.checked = true; });
+        });
+        $("confirmPdfButton").addEventListener("click", () => {
+          try { printSelectedCompanies(); } catch (error) { showError(error); }
+        });
+
+        $("saveCompanyNamesBtn").addEventListener("click", () => saveCompanyNames().catch(showError));
+        $("addCompanyBtn").addEventListener("click", () => { try { addCompany(); } catch (error) { showError(error); } });
+        $("resetCompanyNamesBtn").addEventListener("click", () => resetCompanyNames().catch(showError));
+
+        const addStatusBtn = $("addStatusBtn"); if (addStatusBtn) addStatusBtn.addEventListener("click", () => { try { addStatusConfig(); } catch (error) { showError(error); } });
+        const addRemittanceBtn = $("addRemittanceBtn"); if (addRemittanceBtn) addRemittanceBtn.addEventListener("click", () => { try { addRemittanceConfig(); } catch (error) { showError(error); } });
+        const saveAppConfigBtn = $("saveAppConfigBtn"); if (saveAppConfigBtn) saveAppConfigBtn.addEventListener("click", () => saveAppConfig().catch(showError));
+        const resetAppConfigBtn = $("resetAppConfigBtn"); if (resetAppConfigBtn) resetAppConfigBtn.addEventListener("click", () => resetAppConfig().catch(showError));
+
+        $("backupExportBtn").addEventListener("click", () => exportBackup().catch(showError));
+        $("backupImportBtn").addEventListener("click", () => {
+          try {
+            requireMasterAccess("o backup");
+            $("backupImportInput").click();
+          } catch (error) { showError(error); }
+        });
+        $("backupImportInput").addEventListener("change", (e) => {
+          if (e.target.files && e.target.files[0]) {
+            importBackup(e.target.files[0]);
+          }
+        });
+
+        const historySearchInput = $("historySearchInput");
+        if (historySearchInput) {
+          historySearchInput.addEventListener("input", (event) => {
+            state.historySearch = event.target.value;
+            state.historyLimit = 20;
+            renderHistory().catch(showError);
+          });
+        }
+        setupPreviewTextSelection();
+    }
+
+    let started = false;
+    function start() {
+      if (started) return;
+      started = true;
+      bindCoreEvents();
       initialize();
+    }
 
-      // PWA: registra o service worker para funcionar como aplicativo instalável e offline
-      if ("serviceWorker" in navigator) {
-        window.addEventListener("load", () => {
-          navigator.serviceWorker.register("sw.js").catch((err) => console.warn("Falha ao registrar o service worker:", err));
-        });
-      }
-    })();
-  
+    return { version: CORE_VERSION, start, adapters };
+  }
+
+  const api = {
+    version: CORE_VERSION,
+    adapterContractVersion: ADAPTER_CONTRACT_VERSION,
+    createApp: createLevantamentoApp
+  };
+  global.LevantamentoCore = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);

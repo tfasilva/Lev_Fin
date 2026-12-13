@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
-const Core = require("../finance-core.js");
+const Core = require("../core/finance-core.js");
 
 const kind = (payment) =>
   payment.status === "paid" ? "paid" : payment.status === "authorized" ? "authorized" : "open";
@@ -139,12 +139,12 @@ test("identidade LevvFinn no cabeçalho, trava, favicon e PWA", () => {
   const index = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const manifest = JSON.parse(readFileSync(new URL("../manifest.webmanifest", import.meta.url), "utf8"));
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-  assert.match(index, /class="brand-logo"><img src="assets\/logo-levvfinn\.svg\?v=20261212-historico-semanal"/);
-  assert.match(index, /class="app-lock-logo"><img src="assets\/logo-levvfinn\.svg\?v=20261212-historico-semanal"/);
+  assert.match(index, /class="brand-logo"><img src="assets\/logo-levvfinn\.svg\?v=20261212-nucleo-compartilhado"/);
+  assert.match(index, /class="app-lock-logo"><img src="assets\/logo-levvfinn\.svg\?v=20261212-nucleo-compartilhado"/);
   assert.match(index, /rel="icon" type="image\/svg\+xml" href="icons\/favicon\.svg/);
   assert.match(index, /rel="apple-touch-icon" href="icons\/apple-touch-icon\.svg/);
   assert.deepEqual(manifest.icons.map((icon) => icon.sizes), ["192x192", "512x512", "512x512"]);
-  assert.ok(manifest.icons.every((icon) => icon.type === "image/svg+xml" && icon.src.endsWith("20261212-historico-semanal")));
-  assert.match(sw, /levfin-v4-20261212-historico-semanal/);
+  assert.ok(manifest.icons.every((icon) => icon.type === "image/svg+xml" && icon.src.endsWith("20261212-nucleo-compartilhado")));
+  assert.match(sw, /levfin-v5-20261212-nucleo-compartilhado/);
   assert.match(sw, /assets\/logo-levvfinn\.svg/);
 });

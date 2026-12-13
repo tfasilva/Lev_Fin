@@ -1,0 +1,101 @@
+# Núcleo compartilhado do levantamento
+
+Versão do núcleo: **1.0.0** · Versão do contrato de adaptadores: **1**
+
+Este diretório é o levantamento em si, sem dono de hospedagem. Ele nasceu
+para ser usado em dois lugares sem duplicar código:
+
+- **GitHub Pages** (hoje): hospedeiro em `../host/pages/`, dados no
+  navegador, lançamento manual/OCR, trava Master/Operacional.
+- **Módulo Premium dentro do LevvFinn gestão** (etapa 2): o gestão
+  hospeda estes mesmos arquivos; parcelas, saldo e previsão vêm do que
+  está lançado no gestão e os dados vão para o banco de dados dele.
+
+Regra da interligação: **melhoria nasce aqui, no Lev_Fin, e propaga para
+o gestão; os dados de cada lado não se misturam.** O que o Thiago faz no
+git fica no navegador; o que ele faz no gestão vai para o banco de dados.
+
+## Arquivos
+
+| Arquivo | Papel |
+|---|---|
+| `finance-core.js` | Regras puras: centavos inteiros, parser de moeda, regra do saldo, período, histórico semanal, normalização. Sem DOM. |
+| `levantamento-app.js` | Estado e comportamento da tela: lançamentos, histórico/versões, virada do dia, OCR, WhatsApp, PDF, Excel/CSV, backup, desfazer. Expõe `LevantamentoCore.createApp({ root, createAdapters })`. |
+| `levantamento.html` | Fragmento da tela (sem cabeçalho, trava, rodapé ou PWA). Tem dois espaços que o hospedeiro pode preencher: `hostPrintsSection` e `hostAuthSettings`. |
+| `levantamento.css` | Estilo da tela e variáveis de cor do módulo. Ainda contém seletores da casca do Pages (topo, trava, rodapé); separá-los é limpeza futura, sem mudança visual. |
+
+## Contrato de adaptadores
+
+O hospedeiro entrega `createAdapters(hooks)` e devolve quatro adaptadores.
+O núcleo valida a presença dos métodos e falha com mensagem clara se
+faltar algum.
+
+### `storage` — onde os dados moram
+
+O núcleo grava sempre o mesmo formato (configurações, histórico com
+versões e rascunho, em texto JSON) e não sabe o destino.
+
+- `init({ keys, historyKey })` → `Promise`: prepara a leitura síncrona.
+- `get(key)` → texto ou `null`.
+- `set(key, value)` → `Promise<boolean>`.
+- `remove(key)` → `Promise<boolean>`.
+
+No Pages: IndexedDB `levfin-db` com espelho em localStorage e aviso de
+outra aba. No gestão: API do gestão/MySQL, com a empresa da sessão.
+
+### `auth` — quem pode fazer o quê
+
+O núcleo só pergunta; quem responde é o hospedeiro.
+
+- `can(action)`: ações `use`, `admin`, `close`, `reopen`, `export`,
+  `configure`, `backup`, `changePasswords`.
+- `requireUse()` / `requireAdmin(rotulo)`: lançam erro (e mostram a
+  trava/login) quando não pode.
+- `showLock()`, `setup()`, `setupSettingsAccess()`,
+  `updateSettingsAccessUI()`.
+- `adminLabel`: nome do perfil administrador na tela ("Master" no Pages).
+
+No Pages: Master pode tudo; Operacional usa o levantamento sem
+configurações, backup ou reabrir dia fechado. No gestão: usuários e
+permissões do gestão, com o servidor respondendo 403 sem o módulo.
+
+### `dataSource` — de onde vêm os dados do dia
+
+- `kind` e `capabilities` (`manualEntry`, `ocrImport`,
+  `externalParcels`, `externalBalance`, `externalForecast`,
+  `manageCompanies`).
+- `getCompaniesSeed()` → lista de empresas ou `null` (usa as
+  configurações salvas).
+- `getDraftSeed()` → rascunho inicial ou `null` (rascunho salvo/novo).
+- `refreshDaySeed()` → reservado para reler a semente do dia.
+
+No Pages: `manual-ocr`, sem semente externa. No gestão (etapas 2–3):
+parcelas a pagar/receber do período, saldo e previsão do gestão entram
+por aqui, com vínculo de origem anti-duplicação; a baixa no levantamento
+só reflete no gestão com confirmação explícita.
+
+### `shell` — casca do hospedeiro
+
+- `initTheme()`, `toggleTheme()`, `bindShellControls()`,
+  `registerServiceWorker()`.
+
+No Pages: tema próprio, botão de bloquear, olhos de senha e PWA. No
+gestão: casca/tema do gestão e `registerServiceWorker` sem efeito.
+
+### Ganchos (`hooks`) do núcleo para o hospedeiro
+
+`notify`, `showError`, `render`, `renderHistory`,
+`renderCompanySettingsFields`, `renderAppConfigSettings`,
+`onAuthenticated(role, message)`, `onLocked(message)`,
+`onStorageFailure(error)` e
+`onExternalStorageChange({ key, refreshHistory })`.
+
+## O que a etapa 2 pluga aqui
+
+1. Submodule deste repositório dentro do LevvFinn, apontando para um
+   commit exato; melhoria mergeada aqui gera PR draft lá trocando só o
+   ponteiro (merge continua sendo aprovação do Thiago).
+2. Módulo Premium `levantamento` no catálogo do Console Root, com
+   ativação por empresa e preço próprio na mensalidade.
+3. Adaptadores do gestão (armazenamento no banco, usuários/permissões,
+   origem nas parcelas/saldo/previsão) sem tocar neste núcleo.

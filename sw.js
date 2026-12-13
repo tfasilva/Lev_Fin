@@ -1,17 +1,21 @@
-const CACHE_NAME = "levfin-v4-20261212-historico-semanal";
+const CACHE_NAME = "levfin-v5-20261212-nucleo-compartilhado";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./finance-core.js?v=20261212-historico-semanal",
-  "./app.js?v=20261212-historico-semanal",
-  "./styles.css?v=20261212-historico-semanal",
+  "./core/finance-core.js?v=20261212-nucleo-compartilhado",
+  "./core/levantamento-app.js?v=20261212-nucleo-compartilhado",
+  "./core/levantamento.css?v=20261212-nucleo-compartilhado",
+  "./core/levantamento.html?v=20261212-nucleo-compartilhado",
+  "./host/pages/pages-adapters.js?v=20261212-nucleo-compartilhado",
+  "./host/pages/pages-bootstrap.js?v=20261212-nucleo-compartilhado",
+  "./host/pages/pages.css?v=20261212-nucleo-compartilhado",
   "./manifest.webmanifest",
-  "./assets/logo-levvfinn.svg?v=20261212-historico-semanal",
-  "./icons/favicon.svg?v=20261212-historico-semanal",
-  "./icons/icon-192.svg?v=20261212-historico-semanal",
-  "./icons/icon-512.svg?v=20261212-historico-semanal",
-  "./icons/icon-maskable-512.svg?v=20261212-historico-semanal",
-  "./icons/apple-touch-icon.svg?v=20261212-historico-semanal"
+  "./assets/logo-levvfinn.svg?v=20261212-nucleo-compartilhado",
+  "./icons/favicon.svg?v=20261212-nucleo-compartilhado",
+  "./icons/icon-192.svg?v=20261212-nucleo-compartilhado",
+  "./icons/icon-512.svg?v=20261212-nucleo-compartilhado",
+  "./icons/icon-maskable-512.svg?v=20261212-nucleo-compartilhado",
+  "./icons/apple-touch-icon.svg?v=20261212-nucleo-compartilhado"
 ];
 
 self.addEventListener("install", (event) => {
@@ -34,7 +38,7 @@ self.addEventListener("activate", (event) => {
 
 function isNetworkFirstRequest(request, url) {
   if (request.mode === "navigate") return true;
-  return /(?:^|\/)(?:index\.html|app\.js|finance-core\.js|styles\.css)$/.test(url.pathname);
+  return /(?:^|\/)(?:index\.html|core\/(?:finance-core|levantamento-app)\.js|core\/levantamento\.(?:css|html)|host\/pages\/pages-(?:adapters|bootstrap)\.js|host\/pages\/pages\.css)$/.test(url.pathname);
 }
 
 async function networkFirst(request) {
