@@ -9,7 +9,7 @@
 (function (global) {
   "use strict";
 
-  const CORE_VERSION = "1.0.0";
+  const CORE_VERSION = "1.1.0";
   const ADAPTER_CONTRACT_VERSION = 1;
 
   function requireAdapterMethods(adapters, adapterName, methods) {
@@ -39,6 +39,9 @@
     ]);
     if (!dataSource.kind || !dataSource.capabilities || typeof dataSource.capabilities !== "object") {
       throw new Error("Adaptador dataSource do levantamento sem kind/capabilities.");
+    }
+    if (dataSource.capabilities.externalParcels) {
+      requireAdapterMethods(adapters, "dataSource", ["refreshDaySeed", "settleExternalItem"]);
     }
     requireAdapterMethods(adapters, "shell", [
       "initTheme", "toggleTheme", "bindShellControls", "registerServiceWorker"
@@ -281,7 +284,9 @@
         dayRolloverWarnedFor: "",
         pendingRolloverNotice: "",
         appInitialized: false,
-        appRendered: false
+        appRendered: false,
+        externalRefreshing: false,
+        externalSettling: new Set()
       };
 
       function getCompanyBankName(company) {
@@ -301,6 +306,32 @@
       function statusRequiresRemittance(id) { return Boolean(getStatusConfig(id).remittanceRequired); }
       function methodRequiresDate(id) { const m = getRemittanceMethodConfig(id); return m ? Boolean(m.requiresDate) : false; }
       function firstStatusId() { return ((state.config && state.config.statuses && state.config.statuses[0]) || defaultConfig().statuses[0]).id; }
+      function statusIdForKind(kind, fallback) {
+        const found = (state.config.statuses || []).find((s) => s.countAs === kind);
+        return found ? found.id : fallback;
+      }
+      function hasExternalParcels() {
+        return Boolean(dataSource.capabilities && dataSource.capabilities.externalParcels);
+      }
+      function externalReadOnly() {
+        return Boolean(dataSource.capabilities && dataSource.capabilities.readOnly);
+      }
+      function isExternalItem(item) {
+        // Só trava como vinculada no hospedeiro com parcelas externas;
+        // backup importado no Pages continua editável como manual.
+        return Boolean(hasExternalParcels() && item && typeof item.origemLancamentoId === "string" && item.origemLancamentoId.trim());
+      }
+      function externalBadge(item) {
+        if (!isExternalItem(item)) return "";
+        const parcela = item.origemParcelaInfo ? ` · ${escapeHTML(item.origemParcelaInfo)}` : "";
+        const ausente = item.origemAusente ? " · conferir no gestão" : "";
+        return `<span class="external-origin-badge" title="Linha vinculada ao lançamento do gestão; atualizar não duplica">Gestão${parcela}${ausente}</span>`;
+      }
+      function stripExternalOrigin(item) {
+        const copy = { ...item };
+        ["origemLancamentoId","origemTipo","origemParcelaInfo","origemFaturaId","origemConta","origemSituacao","origemAusente","confirmedAt","jaNoSaldo"].forEach((k) => delete copy[k]);
+        return copy;
+      }
       function firstRemittanceId() { return ((state.config && state.config.remittanceMethods && state.config.remittanceMethods[0]) || defaultConfig().remittanceMethods[0]).id; }
       function statusOptionsHTML(selected) {
         return (state.config.statuses || []).map((s) => `<option value="${escapeHTML(s.id)}"${s.id === selected ? " selected" : ""}>${escapeHTML(s.label)}</option>`).join("");
@@ -458,6 +489,19 @@
         return typeof numeric === "number" && Number.isFinite(numeric) && numeric >= 0 ? numeric : null;
       }
 
+      function normalizeExternalOrigin(item, normalized, tipo) {
+        if (typeof item.origemLancamentoId !== "string" || !item.origemLancamentoId.trim()) return;
+        normalized.origemLancamentoId = item.origemLancamentoId.trim().slice(0, 160);
+        normalized.origemTipo = tipo;
+        if (typeof item.origemParcelaInfo === "string" && item.origemParcelaInfo) normalized.origemParcelaInfo = item.origemParcelaInfo.slice(0, 20);
+        if (typeof item.origemFaturaId === "string" && item.origemFaturaId) normalized.origemFaturaId = item.origemFaturaId.slice(0, 160);
+        if (typeof item.origemConta === "string" && item.origemConta) normalized.origemConta = item.origemConta.slice(0, 160);
+        if (typeof item.origemSituacao === "string" && item.origemSituacao) normalized.origemSituacao = item.origemSituacao.slice(0, 80);
+        if (item.origemAusente === true) normalized.origemAusente = true;
+        if (typeof item.supplier === "string") normalized.supplier = item.supplier.slice(0, 300);
+        if (typeof item.history === "string") normalized.history = item.history.slice(0, 300);
+      }
+
       function normalizeImportedPayment(payment) {
         if (!isPlainObject(payment)) return null;
         const dueDate = payment.dueDate === "" || payment.dueDate === undefined ? "" : payment.dueDate;
@@ -480,6 +524,7 @@
         if (typeof payment.createdAt === "string" && !Number.isNaN(Date.parse(payment.createdAt))) {
           normalized.createdAt = new Date(payment.createdAt).toISOString();
         }
+        normalizeExternalOrigin(payment, normalized, "pagar");
         return normalized;
       }
 
@@ -494,6 +539,11 @@
           : (amount === "" ? "" : Core.centsFromValue(amount));
         const normalized = { date, amount: amountCents === "" ? "" : amountCents / 100, amountCents, description };
         if (typeof receipt.confirmed === "boolean") normalized.confirmed = receipt.confirmed;
+        if (typeof receipt.confirmedAt === "string" && !Number.isNaN(Date.parse(receipt.confirmedAt))) {
+          normalized.confirmedAt = new Date(receipt.confirmedAt).toISOString();
+        }
+        if (receipt.jaNoSaldo === true) normalized.jaNoSaldo = true;
+        normalizeExternalOrigin(receipt, normalized, "receber");
         return normalized;
       }
 
@@ -532,6 +582,16 @@
         }
         if (typeof company.balanceUpdatedAtISO === "string" && !Number.isNaN(Date.parse(company.balanceUpdatedAtISO))) {
           normalized.balanceUpdatedAtISO = new Date(company.balanceUpdatedAtISO).toISOString();
+        }
+        if (Number.isSafeInteger(company.externalBalanceCents)) normalized.externalBalanceCents = company.externalBalanceCents;
+        if (Number.isSafeInteger(company.externalForecastCents)) normalized.externalForecastCents = company.externalForecastCents;
+        if (typeof company.externalBalanceSourceLabel === "string") normalized.externalBalanceSourceLabel = company.externalBalanceSourceLabel.slice(0, 200);
+        if (typeof company.externalForecastLabel === "string") normalized.externalForecastLabel = company.externalForecastLabel.slice(0, 200);
+        if (typeof company.externalGeneratedAtISO === "string" && !Number.isNaN(Date.parse(company.externalGeneratedAtISO))) {
+          normalized.externalGeneratedAtISO = new Date(company.externalGeneratedAtISO).toISOString();
+        }
+        if (Array.isArray(company.externalWarnings)) {
+          normalized.externalWarnings = company.externalWarnings.filter((w) => typeof w === "string").slice(0, 20).map((w) => w.slice(0, 300));
         }
         normalized._rejectedPayments = rejectedPayments;
         normalized._rejectedReceipts = rejectedReceipts;
@@ -717,6 +777,150 @@
       }
       function companyFinance(company) {
         return Core.companySummary(company || {}, (payment) => statusCountAs(payment.status), companyPeriodOf(company || {}));
+      }
+
+      /* Etapa 3: dia montado do gestão. A semente vem do hospedeiro; o
+         núcleo só mescla por vínculo de origem. Saldo do gestão é
+         sugestão confirmada: dia vazio recebe direto; divergência pede
+         confirmação e, se recusada, fica visível sem sobrescrever. */
+      function formatBalanceUpdatedLabel(iso) {
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return "";
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} às ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+      }
+
+      async function refreshExternalDay(options = {}) {
+        if (!hasExternalParcels() || externalReadOnly() || state.externalRefreshing || !state.draft) return false;
+        const companyIndex = state.activeCompany;
+        const company = state.draft.companies[companyIndex];
+        if (!company) return false;
+        if (state.appRendered) readMetadata();
+        const period = {
+          startDate: company.startDate || state.draft.startDate || todayISO(),
+          endDate: company.endDate || state.draft.endDate || todayISO(),
+          referenceTime: company.referenceTime || state.draft.referenceTime || ""
+        };
+        if (!Core.hasPeriod(period)) {
+          if (!options.silent) notify("Informe um período válido para montar o dia a partir do gestão.", true);
+          return false;
+        }
+        state.externalRefreshing = true;
+        const button = $("refreshExternalButton");
+        if (button) { button.disabled = true; button.textContent = "Atualizando…"; }
+        try {
+          const seed = await dataSource.refreshDaySeed({ ...period, companyIndex });
+          if (!seed || typeof seed !== "object") throw new Error("O gestão não devolveu as parcelas do período.");
+          const current = state.draft.companies[companyIndex];
+          const seedBalance = seed.company && Number.isSafeInteger(seed.company.balanceCents)
+            ? seed.company.balanceCents : null;
+          const currentBalance = Core.balanceCentsOf(current);
+          const emptyDay = !(current.payments || []).length && !(current.receipts || []).length &&
+            currentBalance === 0 && !current.balanceUpdatedAtISO;
+          let applyBalance = false;
+          if (seedBalance !== null) {
+            if (emptyDay || seedBalance === currentBalance) applyBalance = true;
+            else {
+              applyBalance = window.confirm(
+                `Saldo vindo do gestão: ${formatCentsBR(seedBalance)}.\n` +
+                `Saldo atual do levantamento: ${formatCentsBR(currentBalance)}.\n\n` +
+                "Usar o saldo do gestão como saldo bancário atual (pagos já debitados)? " +
+                "Cancelar mantém o saldo atual e mostra a divergência."
+              );
+            }
+          }
+          const merged = Core.mergeExternalSeed(current, seed, {
+            statusKind: (payment) => statusCountAs(payment.status),
+            paidStatusId: statusIdForKind("paid", "paid"),
+            openStatusId: statusIdForKind("open", firstStatusId()),
+            applyBalance
+          });
+          if (merged.stats.balanceApplied) {
+            merged.company.balanceUpdatedAt = formatBalanceUpdatedLabel(merged.company.balanceUpdatedAtISO);
+          }
+          state.draft.companies[companyIndex] = merged.company;
+          render();
+          scheduleAutoSave();
+          const added = merged.stats.paymentsAdded + merged.stats.receiptsAdded;
+          const updated = merged.stats.paymentsUpdated + merged.stats.receiptsUpdated;
+          const warnings = merged.company.externalWarnings || [];
+          notify(
+            `Dia atualizado do gestão: ${added} linha(s) nova(s), ${updated} atualizada(s), sem duplicar.` +
+            (merged.stats.missingLinked ? ` ${merged.stats.missingLinked} vinculada(s) não veio(ram) na semente e foi(ram) mantida(s) para conferir.` : "") +
+            (warnings.length ? ` Avisos: ${warnings.join(" ")}` : ""),
+            warnings.length > 0
+          );
+          return true;
+        } catch (error) {
+          if (!options.silent) showError(error);
+          else notify(error.message || "Não foi possível montar o dia a partir do gestão.", true);
+          return false;
+        } finally {
+          state.externalRefreshing = false;
+          const btn = $("refreshExternalButton");
+          if (btn) { btn.disabled = externalReadOnly(); btn.textContent = "↻ Atualizar do gestão"; }
+        }
+      }
+
+      /* Baixa/estorno de linha vinculada: confirmação explícita antes,
+         servidor idempotente, e erro reverte a tela (nunca finge sucesso). */
+      async function settleExternalItem(item, tipo, acao) {
+        const label = tipo === "receber" ? "recebimento" : "pagamento";
+        const verb = acao === "baixar"
+          ? (tipo === "receber" ? "dar baixa como recebido" : "dar baixa como pago")
+          : "estornar a baixa";
+        const ok = window.confirm(
+          `Esta linha veio do gestão. Confirmar ${verb} também no gestão?\n\n` +
+          `${item.description || label} · ${formatCentsBR(Core.amountCentsOf(item))}\n\n` +
+          "Cancelar não altera nem o levantamento nem o gestão."
+        );
+        if (!ok) return null;
+        const key = `${item.origemLancamentoId}:${acao}`;
+        if (state.externalSettling.has(key)) return null;
+        state.externalSettling.add(key);
+        try {
+          const result = await dataSource.settleExternalItem({
+            origemLancamentoId: item.origemLancamentoId,
+            tipo,
+            acao,
+            valorCents: Core.amountCentsOf(item),
+            metodoBaixa: item.remittanceType === "pix" ? "PIX" : "",
+            conta: item.origemConta || ""
+          });
+          if (!result || result.ok !== true) throw new Error("O gestão não confirmou a baixa.");
+          return result;
+        } finally {
+          state.externalSettling.delete(key);
+        }
+      }
+
+      function renderExternalSeedInfo() {
+        const box = $("externalSeedInfo");
+        const button = $("refreshExternalButton");
+        const active = hasExternalParcels();
+        if (button) {
+          button.classList.toggle("hidden", !active);
+          button.disabled = !active || externalReadOnly() || state.externalRefreshing;
+        }
+        if (!box) return;
+        box.classList.toggle("hidden", !active);
+        if (!active || !state.draft) { box.innerHTML = ""; return; }
+        const company = state.draft.companies[state.activeCompany] || {};
+        const parts = [];
+        if (Number.isSafeInteger(company.externalBalanceCents)) {
+          const divergence = company.externalBalanceCents - Core.balanceCentsOf(company);
+          parts.push(`<strong>Saldo do gestão:</strong> ${formatCentsBR(company.externalBalanceCents)}${company.externalBalanceSourceLabel ? ` (${escapeHTML(company.externalBalanceSourceLabel)})` : ""}${divergence ? ` · <strong>divergência de ${formatCentsBR(divergence)}</strong> para o saldo confirmado` : " · igual ao saldo confirmado"}`);
+        }
+        if (Number.isSafeInteger(company.externalForecastCents)) {
+          parts.push(`<strong>Previsão do gestão:</strong> ${formatCentsBR(company.externalForecastCents)}${company.externalForecastLabel ? ` (${escapeHTML(company.externalForecastLabel)})` : ""} — informativa, não soma de novo nos dois saldos do levantamento`);
+        }
+        if (company.externalGeneratedAtISO) {
+          parts.push(`Atualizado do gestão em ${escapeHTML(formatBalanceUpdatedLabel(company.externalGeneratedAtISO))}`);
+        }
+        const warnings = Array.isArray(company.externalWarnings) ? company.externalWarnings : [];
+        box.innerHTML = parts.length || warnings.length
+          ? `${parts.map((part) => `<span>${part}</span>`).join("")}${warnings.map((w) => `<span class="external-seed-warning">⚠️ ${escapeHTML(w)}</span>`).join("")}`
+          : "<span>Parcelas, saldo e previsão vêm do que está lançado no gestão. Use “Atualizar do gestão” para montar o dia sem duplicar.</span>";
       }
       /* Totais em reais derivados de centavos inteiros (compatibilidade com
          as telas existentes, sem soma em float). */
@@ -1433,6 +1637,7 @@
         renderPayments();
         renderReceipts();
         renderOverview();
+        renderExternalSeedInfo();
         renderCompanySettings();
         updateWhatsAppPreview();
         state.appRendered = true;
@@ -1456,13 +1661,14 @@
           return `
             <tr data-receipt="${originalIndex}">
               <td data-label="Data">
-                <input aria-label="Data do recebimento" type="date" data-field="date" value="${escapeHTML(receipt.date || "")}">
+                <input aria-label="Data do recebimento" type="date" data-field="date" value="${escapeHTML(receipt.date || "")}"${isExternalItem(receipt) ? " readonly title=\"Vencimento vindo do gestão\"" : ""}>
               </td>
               <td data-label="Valor (R$)">
-                <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(receipt.amount))}">
+                <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(receipt.amount))}"${isExternalItem(receipt) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
               </td>
               <td class="description-cell" data-label="Descrição / Origem">
-                <div class="detail-fields"><input aria-label="Cliente / Origem" type="text" maxlength="300" placeholder="Cliente / Origem" data-field="supplier" value="${escapeHTML(ensureDetailParts(receipt).supplier || "")}"><input aria-label="Histórico do recebimento" type="text" maxlength="300" placeholder="Histórico" data-field="history" value="${escapeHTML(receipt.history || "")}"></div>
+                <div class="detail-fields"><input aria-label="Cliente / Origem" type="text" maxlength="300" placeholder="Cliente / Origem" data-field="supplier" value="${escapeHTML(ensureDetailParts(receipt).supplier || "")}"${isExternalItem(receipt) ? " readonly" : ""}><input aria-label="Histórico do recebimento" type="text" maxlength="300" placeholder="Histórico" data-field="history" value="${escapeHTML(receipt.history || "")}"${isExternalItem(receipt) ? " readonly" : ""}></div>
+                ${externalBadge(receipt)}
               </td>
               <td class="col-center" data-label="Confirmado">
                 <label class="confirm-toggle" title="Recebimento confirmado">
@@ -1472,7 +1678,7 @@
               <td class="col-center">
                 <div class="row-actions">
                   <button type="button" class="action-btn-sm" data-duplicate-receipt="${originalIndex}" title="Duplicar este recebimento" aria-label="Duplicar este recebimento">${ICON_COPY}</button>
-                  <button type="button" class="action-btn-sm delete" data-remove-receipt="${originalIndex}" title="Remover recebimento" aria-label="Remover recebimento">${ICON_TRASH}</button>
+                  <button type="button" class="action-btn-sm delete" data-remove-receipt="${originalIndex}" title="${isExternalItem(receipt) ? "Linha do gestão: exclua/estorne no gestão e atualize" : "Remover recebimento"}" aria-label="Remover recebimento"${isExternalItem(receipt) ? " disabled" : ""}>${ICON_TRASH}</button>
                 </div>
               </td>
             </tr>`;
@@ -1509,7 +1715,7 @@
           btn.addEventListener("click", () => {
             const company2 = state.draft.companies[state.activeCompany];
             const list = getCompanyReceipts(company2);
-            list.push({ ...list[Number(btn.dataset.duplicateReceipt)], confirmed: false });
+            list.push({ ...stripExternalOrigin(list[Number(btn.dataset.duplicateReceipt)]), confirmed: false });
             renderReceipts();
             renderOverview();
             updateWhatsAppPreview();
@@ -1537,7 +1743,32 @@
           receipt.amount = parsePaymentAmount(event.target.value);
           receipt.amountCents = parseAmountCents(event.target.value);
         } else if (field === "confirmed") {
-          receipt.confirmed = Boolean(event.target.checked);
+          const nextConfirmed = Boolean(event.target.checked);
+          if (isExternalItem(receipt) && hasExternalParcels() && nextConfirmed !== Boolean(receipt.confirmed)) {
+            if (event.type !== "change") { event.target.checked = Boolean(receipt.confirmed); return; }
+            event.target.checked = Boolean(receipt.confirmed);
+            settleExternalItem(receipt, "receber", nextConfirmed ? "baixar" : "estornar")
+              .then((result) => {
+                if (!result) { renderReceipts(); return; }
+                receipt.confirmed = nextConfirmed;
+                if (nextConfirmed) {
+                  receipt.confirmedAt = result.paidAtISO || new Date().toISOString();
+                  const updatedMs = Core.balanceUpdatedAtMs(company);
+                  receipt.jaNoSaldo = updatedMs !== null && Date.parse(receipt.confirmedAt) <= updatedMs;
+                  if (!receipt.jaNoSaldo) delete receipt.jaNoSaldo;
+                } else {
+                  delete receipt.confirmedAt;
+                  delete receipt.jaNoSaldo;
+                }
+                renderReceipts(); renderOverview(); updateWhatsAppPreview(); scheduleAutoSave();
+                notify(result.jaBaixado ? "Já estava baixado no gestão; linha atualizada sem duplicar." : nextConfirmed ? "Baixa de recebimento registrada no gestão." : "Baixa de recebimento estornada no gestão.");
+              })
+              .catch((error) => { renderReceipts(); showError(error); });
+            return;
+          }
+          receipt.confirmed = nextConfirmed;
+          if (nextConfirmed && !receipt.confirmedAt) receipt.confirmedAt = new Date().toISOString();
+          if (!nextConfirmed) { delete receipt.confirmedAt; delete receipt.jaNoSaldo; }
         } else if (field === "supplier" || field === "history") {
           ensureDetailParts(receipt);
           receipt[field] = event.target.value;
@@ -1579,9 +1810,10 @@
         const company = state.draft.companies[state.activeCompany];
         const list = getCompanyReceipts(company);
         if (!list.length) return;
-        if (!window.confirm(`Tem certeza que deseja apagar todos os recebimentos previstos da empresa ${company.name}?`)) return;
+        const vinculados = list.filter(isExternalItem).length;
+        if (!window.confirm(`Tem certeza que deseja apagar os recebimentos manuais da empresa ${company.name}?${vinculados ? ` ${vinculados} linha(s) do gestão serão mantidas.` : ""}`)) return;
         const snapshot = { draft: snapshotDraft() };
-        company.receipts = [];
+        company.receipts = list.filter(isExternalItem);
         renderReceipts();
         renderOverview();
         updateWhatsAppPreview();
@@ -1737,16 +1969,17 @@
           return `${dayHeaderHtml}
             <tr data-payment="${originalIndex}">
               <td data-label="Vencimento">
-                <input aria-label="Vencimento" type="date" data-field="dueDate" value="${escapeHTML(payment.dueDate || "")}">
+                <input aria-label="Vencimento" type="date" data-field="dueDate" value="${escapeHTML(payment.dueDate || "")}"${isExternalItem(payment) ? " readonly title=\"Vencimento vindo do gestão\"" : ""}>
               </td>
               <td data-label="Valor (R$)">
-                <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(payment.amount))}">
+                <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(payment.amount))}"${isExternalItem(payment) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
               </td>
               <td class="description-cell" data-label="Fornecedor / Histórico">
                 <div class="detail-fields">
-                  <input aria-label="Fornecedor" type="text" maxlength="300" placeholder="Fornecedor" data-field="supplier" value="${escapeHTML(ensureDetailParts(payment).supplier || "")}">
-                  <input aria-label="Histórico" type="text" maxlength="300" placeholder="Histórico" data-field="history" value="${escapeHTML(payment.history || "")}">
+                  <input aria-label="Fornecedor" type="text" maxlength="300" placeholder="Fornecedor" data-field="supplier" value="${escapeHTML(ensureDetailParts(payment).supplier || "")}"${isExternalItem(payment) ? " readonly" : ""}>
+                  <input aria-label="Histórico" type="text" maxlength="300" placeholder="Histórico" data-field="history" value="${escapeHTML(payment.history || "")}"${isExternalItem(payment) ? " readonly" : ""}>
                 </div>
+                ${externalBadge(payment)}
               </td>
               <td data-label="Situação">
                 <select aria-label="Situação" data-field="status">
@@ -1768,7 +2001,7 @@
               <td class="col-center">
                 <div class="row-actions">
                   <button type="button" class="action-btn-sm" data-duplicate="${originalIndex}" title="Duplicar este lançamento" aria-label="Duplicar este lançamento">${ICON_COPY}</button>
-                  <button type="button" class="action-btn-sm delete" data-remove="${originalIndex}" title="Remover lançamento" aria-label="Remover lançamento">${ICON_TRASH}</button>
+                  <button type="button" class="action-btn-sm delete" data-remove="${originalIndex}" title="${isExternalItem(payment) ? "Linha do gestão: exclua/estorne no gestão e atualize" : "Remover lançamento"}" aria-label="Remover lançamento"${isExternalItem(payment) ? " disabled" : ""}>${ICON_TRASH}</button>
                 </div>
               </td>
             </tr>
@@ -1791,8 +2024,9 @@
 
         $("paymentRows").querySelectorAll("[data-field]").forEach((input) => {
           const field = input.dataset.field;
-          // dueDate só dispara no "change" (data completa) — evita atualização com data parcial como "1" para "14"
-          if (field !== "dueDate") {
+          // dueDate só dispara no "change" (data completa) — evita atualização com data parcial como "1" para "14".
+          // status também: baixa vinculada pede confirmação uma única vez.
+          if (field !== "dueDate" && field !== "status") {
             input.addEventListener("input", updatePaymentFromInput);
           }
           input.addEventListener("change", (event) => {
@@ -1854,7 +2088,7 @@
           btn.addEventListener("click", () => {
             readActiveCompany();
             const source = company.payments[Number(btn.dataset.duplicate)];
-            const copy = { ...source };
+            const copy = stripExternalOrigin(source);
             delete copy.paidAt;
             company.payments.push(copy);
             renderPayments();
@@ -1952,7 +2186,29 @@
         } else if (field === "remittanceDate") {
           payment.remittanceDate = event.target.value;
         } else if (field === "status") {
-          payment[field] = event.target.value;
+          const nextStatus = event.target.value;
+          const wasPaid = statusCountAs(payment.status) === "paid";
+          const willPaid = statusCountAs(nextStatus) === "paid";
+          if (isExternalItem(payment) && hasExternalParcels() && wasPaid !== willPaid) {
+            event.target.value = payment.status;
+            settleExternalItem(payment, "pagar", willPaid ? "baixar" : "estornar")
+              .then((result) => {
+                if (!result) { renderPayments(); return; }
+                payment.status = nextStatus;
+                if (willPaid) {
+                  payment.paidAt = result.paidAtISO || new Date().toISOString();
+                  payment.remittanceType = ""; payment.remittanceDate = ""; payment.manualType = "";
+                } else {
+                  delete payment.paidAt;
+                  if (!payment.remittanceType) payment.remittanceType = "gestao";
+                }
+                renderPayments(); renderTabs(); renderOverview(); updateWhatsAppPreview(); scheduleAutoSave();
+                notify(result.jaBaixado ? "Já estava baixado no gestão; linha atualizada sem duplicar." : willPaid ? "Baixa registrada no gestão." : "Baixa estornada no gestão.");
+              })
+              .catch((error) => { renderPayments(); showError(error); });
+            return;
+          }
+          payment[field] = nextStatus;
           if (statusCountAs(payment.status) === "paid") {
             if (!payment.paidAt) payment.paidAt = new Date().toISOString();
           } else {
@@ -2463,6 +2719,9 @@
           state.draft = newDraft();
           state.activeCompany = 0;
           state.dayRolloverWarnedFor = "";
+          if (hasExternalParcels() && !externalReadOnly() && isSystemAuthenticated()) {
+            setTimeout(() => refreshExternalDay({ silent: true }), 0);
+          }
           const saveButton = $("saveReportButton");
           if (saveButton) saveButton.textContent = "💾 Salvar Levantamento";
           await storageSet(AUTOSAVE_KEY, JSON.stringify(state.draft));
@@ -3390,7 +3649,7 @@
         dateInput.focus();
       }
 
-      function markAllCompanyPayments(newStatus) {
+      async function markAllCompanyPayments(newStatus) {
         readActiveCompany();
         const company = state.draft.companies[state.activeCompany];
         if (!company.payments.length) return;
@@ -3405,42 +3664,71 @@
           return;
         }
         const label = getStatusConfig(newStatus).label;
-        if (!window.confirm(`Marcar ${targets.length} lançamento(s) visível(is) de ${company.name} como ${label}?`)) return;
+        const linked = targets.filter((payment) => isExternalItem(payment) && hasExternalParcels() && statusCountAs(newStatus) === "paid");
+        const confirmText = linked.length
+          ? `Marcar ${targets.length} lançamento(s) como ${label} e dar baixa também no gestão em ${linked.length} linha(s) vinculada(s)? Cancelar não altera nada.`
+          : `Marcar ${targets.length} lançamento(s) visível(is) de ${company.name} como ${label}?`;
+        if (!window.confirm(confirmText)) return;
         const snapshot = { draft: snapshotDraft() };
         const nowISO = new Date().toISOString();
-        targets.forEach((p) => {
-          p.status = newStatus;
+        const failures = [];
+        for (const payment of targets) {
+          if (linked.includes(payment)) {
+            try {
+              const result = await dataSource.settleExternalItem({
+                origemLancamentoId: payment.origemLancamentoId,
+                tipo: "pagar",
+                acao: "baixar",
+                valorCents: Core.amountCentsOf(payment),
+                metodoBaixa: payment.remittanceType === "pix" ? "PIX" : "",
+                conta: payment.origemConta || ""
+              });
+              if (!result || result.ok !== true) throw new Error("sem confirmação do gestão");
+              payment.paidAt = result.paidAtISO || nowISO;
+            } catch (error) {
+              failures.push(`${payment.description || "linha do gestão"}: ${error.message || "falha na baixa"}`);
+              continue;
+            }
+          }
+          payment.status = newStatus;
           if (statusCountAs(newStatus) === "paid") {
-            if (!p.paidAt) p.paidAt = nowISO;
+            if (!payment.paidAt) payment.paidAt = nowISO;
           } else {
-            delete p.paidAt;
+            delete payment.paidAt;
           }
-          if (!statusRequiresRemittance(p.status)) {
-            p.remittanceType = "";
-            p.remittanceDate = "";
-            p.manualType = "";
-          } else if (!p.remittanceType) {
-            p.remittanceType = firstRemittanceId();
-            p.remittanceDate = methodRequiresDate(p.remittanceType) ? (p.dueDate || "") : "";
-          } else if (!methodRequiresDate(p.remittanceType)) {
-            p.remittanceDate = "";
+          if (!statusRequiresRemittance(payment.status)) {
+            payment.remittanceType = "";
+            payment.remittanceDate = "";
+            payment.manualType = "";
+          } else if (!payment.remittanceType) {
+            payment.remittanceType = firstRemittanceId();
+            payment.remittanceDate = methodRequiresDate(payment.remittanceType) ? (payment.dueDate || "") : "";
+          } else if (!methodRequiresDate(payment.remittanceType)) {
+            payment.remittanceDate = "";
           }
-        });
+        }
         renderPayments();
         renderTabs();
         renderOverview();
         updateWhatsAppPreview();
         scheduleAutoSave();
-        showUndo(`${targets.length} lançamento(s) de ${company.name} marcados como ${label}.`, snapshot);
+        if (failures.length) {
+          notify(`Baixa em lote parcial: ${failures.length} linha(s) do gestão não foram baixadas e continuam abertas. ${failures.join(" ")}`, true);
+        } else if (linked.length) {
+          notify(`${targets.length} lançamento(s) marcados como ${label}; baixa das linhas do gestão registrada (desfazer local não estorna o gestão).`);
+        } else {
+          showUndo(`${targets.length} lançamento(s) de ${company.name} marcados como ${label}.`, snapshot);
+        }
       }
 
       function clearCompanyPayments() {
         const company = state.draft.companies[state.activeCompany];
         if (!company.payments.length) return;
-        if (!window.confirm(`Tem certeza que deseja apagar todos os lançamentos da empresa ${company.name}?`)) return;
+        const vinculados = company.payments.filter(isExternalItem).length;
+        if (!window.confirm(`Tem certeza que deseja apagar os lançamentos manuais da empresa ${company.name}?${vinculados ? ` ${vinculados} linha(s) do gestão serão mantidas.` : ""}`)) return;
         readActiveCompany();
         const snapshot = { draft: snapshotDraft() };
-        company.payments = [];
+        company.payments = company.payments.filter(isExternalItem);
         renderPayments();
         renderTabs();
         renderOverview();
@@ -3457,6 +3745,7 @@
           $("saveReportButton").textContent = "💾 Salvar Levantamento";
           render();
           notify("Novo levantamento iniciado.");
+          if (hasExternalParcels() && !externalReadOnly()) refreshExternalDay({ silent: true });
         }
       }
 
@@ -3975,6 +4264,9 @@
           if (isSystemAuthenticated()) {
             render();
             updateSettingsAccessUI();
+            if (hasExternalParcels() && !externalReadOnly() && state.draft.endDate >= todayISO()) {
+              refreshExternalDay({ silent: true });
+            }
           } else {
             applySystemLockUI(true);
             renderHistory().catch(showError);
@@ -4181,6 +4473,8 @@
         });
 
         $("newReportButton").addEventListener("click", startNewReport);
+        const refreshExternalButton = $("refreshExternalButton");
+        if (refreshExternalButton) refreshExternalButton.addEventListener("click", () => refreshExternalDay());
         $("saveReportButton").addEventListener("click", () => saveReport().catch(showError));
         $("copyReportButton").addEventListener("click", () => copyWhatsApp().catch(showError));
         $("copyCompanyReportButton").addEventListener("click", () => copyCompanyWhatsApp().catch(showError));

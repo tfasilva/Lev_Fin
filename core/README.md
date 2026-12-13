@@ -1,6 +1,6 @@
 # Núcleo compartilhado do levantamento
 
-Versão do núcleo: **1.0.0** · Versão do contrato de adaptadores: **1**
+Versão do núcleo: **1.1.0** · Versão do contrato de adaptadores: **1**
 
 Este diretório é o levantamento em si, sem dono de hospedagem. Ele nasceu
 para ser usado em dois lugares sem duplicar código:
@@ -70,12 +70,25 @@ permissões do gestão, com o servidor respondendo 403 sem o módulo.
 - `getCompaniesSeed()` → lista de empresas ou `null` (usa as
   configurações salvas).
 - `getDraftSeed()` → rascunho inicial ou `null` (rascunho salvo/novo).
-- `refreshDaySeed()` → reservado para reler a semente do dia.
+- `refreshDaySeed({ startDate, endDate, referenceTime, companyIndex })` →
+  semente externa do período ou `null`. No gestão devolve parcelas a
+  pagar/receber com `origemLancamentoId`, saldo realizado e previsão
+  informativa das contas; o núcleo mescla sem duplicar, preserva
+  autorização local e linha manual/OCR, e só aplica saldo divergente
+  com confirmação do usuário.
+- `settleExternalItem({ origemLancamentoId, tipo, acao, valorCents,
+  metodoBaixa, conta })` → obrigatório quando `externalParcels` é
+  verdadeiro. `acao` é `baixar` ou `estornar`; o hospedeiro confirma no
+  servidor de forma idempotente e devolve `{ ok, jaBaixado, paidAtISO }`.
+  O núcleo pede confirmação explícita antes e reverte a tela em erro.
 
-No Pages: `manual-ocr`, sem semente externa. No gestão (etapas 2–3):
-parcelas a pagar/receber do período, saldo e previsão do gestão entram
-por aqui, com vínculo de origem anti-duplicação; a baixa no levantamento
-só reflete no gestão com confirmação explícita.
+No Pages: `manual-ocr`, sem semente externa e sem botão de atualizar —
+comportamento inalterado. No gestão (etapa 3): parcelas a pagar/receber
+do período (incluindo vencidas em aberto e quitadas do período), saldo e
+previsão do gestão entram por aqui, com vínculo de origem
+anti-duplicação e regra cabeça/filhas da Fatura - Cartão no servidor; a
+baixa/estorno no levantamento só reflete no gestão com confirmação
+explícita, permissão dupla, idempotência e auditoria.
 
 ### `shell` — casca do hospedeiro
 
@@ -93,7 +106,7 @@ gestão: casca/tema do gestão e `registerServiceWorker` sem efeito.
 `onStorageFailure(error)` e
 `onExternalStorageChange({ key, refreshHistory })`.
 
-## O que a etapa 2 pluga aqui
+## Etapas 2–3 plugadas aqui
 
 1. Submodule deste repositório dentro do LevvFinn, apontando para um
    commit exato; melhoria mergeada aqui gera PR draft lá trocando só o

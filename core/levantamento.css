@@ -2477,3 +2477,29 @@ select.manual-type-select.is-empty option {
   #paymentRows .remittance-cell { flex-wrap: wrap; }
   #paymentRows .remittance-cell input[type="date"] { flex: 1 1 150px; width: auto; }
 }
+
+
+/* Etapa 3: origem externa (gestão) — só aparece no hospedeiro gestão. */
+.external-seed-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #d0d5dd);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.external-seed-info.hidden { display: none; }
+.external-seed-warning { color: var(--warning, #b54708); }
+.external-origin-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #d0d5dd);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}

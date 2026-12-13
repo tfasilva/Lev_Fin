@@ -43,7 +43,7 @@ function fakeEnv(overrides = {}) {
 }
 
 test("núcleo expõe versão, contrato e fábrica; rejeita adaptadores incompletos", () => {
-  assert.equal(LevantamentoCore.version, "1.0.0");
+  assert.equal(LevantamentoCore.version, "1.1.0");
   assert.equal(LevantamentoCore.adapterContractVersion, 1);
   assert.equal(typeof LevantamentoCore.createApp, "function");
   assert.throws(
@@ -124,10 +124,10 @@ test("casca Pages monta o fragmento do núcleo e o service worker pré-cacheia a
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
   assert.match(index, /id="levantamentoRoot"/);
-  assert.match(index, /core\/finance-core\.js\?v=20261212-layout-ocr/);
-  assert.match(index, /core\/levantamento-app\.js\?v=20261212-modulo-premium/);
+  assert.match(index, /core\/finance-core\.js\?v=20261213-parcelas-gestao/);
+  assert.match(index, /core\/levantamento-app\.js\?v=20261213-parcelas-gestao/);
   assert.match(index, /host\/pages\/pages-adapters\.js\?v=20261212-layout-ocr/);
-  assert.match(index, /host\/pages\/pages-bootstrap\.js\?v=20261212-layout-ocr/);
+  assert.match(index, /host\/pages\/pages-bootstrap\.js\?v=20261213-parcelas-gestao/);
   assert.match(bootstrap, /core\/levantamento\.html\?v=/);
   assert.match(bootstrap, /createPagesAdapters\(hooks, window\)/);
 
@@ -142,7 +142,7 @@ test("casca Pages monta o fragmento do núcleo e o service worker pré-cacheia a
   assert.match(index, /id="hostAuthSettingsTemplate"/);
   assert.match(index, /id="appLockOverlay"/);
 
-  assert.match(sw, /levfin-v7-20261212-modulo-premium/);
+  assert.match(sw, /levfin-v8-20261213-parcelas-gestao/);
   for (const path of [
     "core/finance-core.js",
     "core/levantamento-app.js",
@@ -152,7 +152,7 @@ test("casca Pages monta o fragmento do núcleo e o service worker pré-cacheia a
     "host/pages/pages-bootstrap.js",
     "host/pages/pages.css"
   ]) {
-    const versao = path === "core/levantamento-app.js" ? "20261212-modulo-premium" : "20261212-layout-ocr";
+    const versao = ["core/finance-core.js","core/levantamento-app.js","core/levantamento.css","core/levantamento.html","host/pages/pages-bootstrap.js"].includes(path) ? "20261213-parcelas-gestao" : "20261212-layout-ocr";
     assert.ok(sw.includes(`./${path}?v=${versao}`), `sw sem ${path}`);
   }
 });
