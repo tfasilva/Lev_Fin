@@ -404,6 +404,37 @@
     };
   }
 
+  /* Detalhes do lançamento: o separador " | " entra sozinho entre os
+     trechos. Dois ou mais espaços (ou tab) viram separador; "|" digitado
+     na mão é normalizado sem duplicar; detalhes antigos já salvos com
+     "|" manual continuam iguais. Espaço simples dentro do nome fica. */
+  function normalizeDetailSeparators(value) {
+    return String(value || "")
+      .split(/\s*\|\s*|\t+| {2,}/)
+      .map((part) => part.replace(/\s+/g, " ").trim())
+      .filter(Boolean)
+      .join(" | ");
+  }
+
+  /* Detalhes em dois campos: "Fornecedor" e "Histórico". O sistema monta
+     "Fornecedor | Histórico" na exibição e em todas as saídas; registro
+     antigo salvo num campo só com "|" manual abre dividido no primeiro
+     "|". Lado vazio não deixa separador sobrando. */
+  function splitDetailParts(value) {
+    const text = String(value || "");
+    const at = text.indexOf("|");
+    if (at < 0) return { supplier: normalizeDetailSeparators(text), history: "" };
+    return {
+      supplier: normalizeDetailSeparators(text.slice(0, at)),
+      history: normalizeDetailSeparators(text.slice(at + 1))
+    };
+  }
+
+  function composeDetail(supplier, history) {
+    return [normalizeDetailSeparators(supplier), normalizeDetailSeparators(history)]
+      .filter(Boolean).join(" | ");
+  }
+
   function normalizeDescription(value) {
     return String(value || "")
       .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -461,6 +492,9 @@
     reportHasContent,
     previousDayRolloverPlan,
     normalizeDescription,
+    normalizeDetailSeparators,
+    splitDetailParts,
+    composeDetail,
     importKey,
     dedupeImportRows
   };

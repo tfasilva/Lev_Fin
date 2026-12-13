@@ -124,23 +124,25 @@ test("casca Pages monta o fragmento do núcleo e o service worker pré-cacheia a
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
   assert.match(index, /id="levantamentoRoot"/);
-  assert.match(index, /core\/finance-core\.js\?v=20261212-nucleo-compartilhado/);
-  assert.match(index, /core\/levantamento-app\.js\?v=20261212-nucleo-compartilhado/);
-  assert.match(index, /host\/pages\/pages-adapters\.js\?v=20261212-nucleo-compartilhado/);
-  assert.match(index, /host\/pages\/pages-bootstrap\.js\?v=20261212-nucleo-compartilhado/);
+  assert.match(index, /core\/finance-core\.js\?v=20261212-layout-ocr/);
+  assert.match(index, /core\/levantamento-app\.js\?v=20261212-layout-ocr/);
+  assert.match(index, /host\/pages\/pages-adapters\.js\?v=20261212-layout-ocr/);
+  assert.match(index, /host\/pages\/pages-bootstrap\.js\?v=20261212-layout-ocr/);
   assert.match(bootstrap, /core\/levantamento\.html\?v=/);
   assert.match(bootstrap, /createPagesAdapters\(hooks, window\)/);
 
   for (const id of ["balanceInput", "paymentRows", "receiptRows", "historyList", "settingsContent", "pdfDialog", "addPaymentDateDialog"]) {
     assert.match(fragment, new RegExp(`id="${id}"`), `fragmento sem #${id}`);
   }
-  assert.match(fragment, /id="hostPrintsSection"/);
+  assert.doesNotMatch(fragment, /hostPrintsSection/);
   assert.match(fragment, /id="hostAuthSettings"/);
-  assert.match(index, /id="hostPrintsTemplate"/);
+  assert.doesNotMatch(index, /hostPrintsTemplate|Prints e Melhorias Visuais/);
+  assert.match(index, /core\/ocr-print\.js\?v=20261212-layout-ocr/);
+  assert.match(index, /host\/pages\/theme-init\.js\?v=20261212-layout-ocr/);
   assert.match(index, /id="hostAuthSettingsTemplate"/);
   assert.match(index, /id="appLockOverlay"/);
 
-  assert.match(sw, /levfin-v5-20261212-nucleo-compartilhado/);
+  assert.match(sw, /levfin-v6-20261212-layout-ocr/);
   for (const path of [
     "core/finance-core.js",
     "core/levantamento-app.js",
@@ -150,6 +152,6 @@ test("casca Pages monta o fragmento do núcleo e o service worker pré-cacheia a
     "host/pages/pages-bootstrap.js",
     "host/pages/pages.css"
   ]) {
-    assert.ok(sw.includes(`./${path}?v=20261212-nucleo-compartilhado`), `sw sem ${path}`);
+    assert.ok(sw.includes(`./${path}?v=20261212-layout-ocr`), `sw sem ${path}`);
   }
 });

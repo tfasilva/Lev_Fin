@@ -738,7 +738,7 @@
         gate.className = "settings-gate";
         gate.innerHTML = `
           <div class="settings-gate-card">
-            <div class="settings-gate-icon" aria-hidden="true">🔒</div>
+            <div class="settings-gate-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
             <div class="settings-gate-body">
               <h4 class="settings-gate-title">Acesso às configurações</h4>
               <p class="settings-gate-description">Digite a senha Master de administrador para visualizar e editar as configurações do sistema.</p>
@@ -746,7 +746,7 @@
               <div class="settings-gate-row">
                 <div class="password-field settings-gate-password">
                   <input id="settingsAccessPassword" type="password" placeholder="Digite a senha Master" autocomplete="current-password">
-                  <button type="button" class="password-toggle" data-target="settingsAccessPassword" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+                  <button type="button" class="password-toggle" data-target="settingsAccessPassword" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button>
                 </div>
                 <button class="button primary" id="unlockSettingsBtn" type="button">Desbloquear</button>
               </div>
@@ -874,14 +874,27 @@
       }
     }
 
+    function syncThemeToggle() {
+      const themeToggle = $("themeToggle");
+      if (!themeToggle) return;
+      const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      themeToggle.setAttribute("aria-pressed", isDark ? "true" : "false");
+      themeToggle.setAttribute("aria-label", isDark ? "Usar tema claro" : "Usar tema escuro");
+      themeToggle.setAttribute("title", isDark ? "Usar tema claro" : "Usar tema escuro");
+    }
+
     function toggleTheme() {
       const isDark = document.documentElement.getAttribute("data-theme") === "dark";
       const newTheme = isDark ? "light" : "dark";
       document.documentElement.setAttribute("data-theme", newTheme);
       localStorage.setItem(THEME_KEY, newTheme);
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", newTheme === "dark" ? "#0c1613" : "#f0f4f1");
+      syncThemeToggle();
     }
 
     function bindShellControls() {
+      syncThemeToggle();
       const themeToggle = $("themeToggle");
       if (themeToggle && !themeToggle.dataset.shellBound) {
         themeToggle.dataset.shellBound = "true";
@@ -901,7 +914,7 @@
           if (!input) return;
           const show = input.type === "password";
           input.type = show ? "text" : "password";
-          btn.textContent = show ? "🙈" : "👁";
+          btn.setAttribute("aria-pressed", show ? "true" : "false");
           btn.setAttribute("aria-label", show ? "Ocultar senha" : "Mostrar senha");
           btn.setAttribute("title", show ? "Ocultar senha" : "Mostrar senha");
         });

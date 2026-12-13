@@ -1,7 +1,7 @@
 <!-- LevFin — fragmento da tela do levantamento (núcleo compartilhado).
      Sem casca: cabeçalho, trava, rodapé e PWA são do hospedeiro.
-     Os espaços hostPrintsSection e hostAuthSettings são preenchidos
-     pelo hospedeiro Pages; no gestão, esses blocos não existem. -->
+     O espaço hostAuthSettings é preenchido pelo hospedeiro Pages;
+     no gestão, esse bloco não existe. -->
     <!-- Page Heading -->
     <section class="page-heading">
       <div>
@@ -16,8 +16,19 @@
       </div>
     </section>
 
-    <!-- Stat Cards Overview -->
+    <!-- Cards de resumo: os dois saldos nomeados em destaque (primeira
+         fileira) e os demais como apoio; grade sem card órfão. -->
     <section class="overview" aria-label="Resumo do levantamento atual">
+      <article class="stat-card tone-final is-highlight" id="overallFinalCard">
+        <div class="stat-label">Saldo após pagamentos em aberto</div>
+        <div class="stat-value" id="overallFinal">R$ 0,00</div>
+        <div class="stat-breakdown" id="finalByCompany"></div>
+      </article>
+      <article class="stat-card tone-final is-highlight" id="overallProjectedCard">
+        <div class="stat-label">Saldo projetado com recebimentos</div>
+        <div class="stat-value" id="overallProjected">R$ 0,00</div>
+        <div class="stat-breakdown" id="projectedByCompany"></div>
+      </article>
       <article class="stat-card tone-balance" id="overallBalanceCard">
         <div class="stat-label">Saldo bancário atual</div>
         <div class="stat-value" id="overallBalance">R$ 0,00</div>
@@ -43,16 +54,6 @@
         <div class="stat-value" id="overallPaid">R$ 0,00</div>
         <div class="stat-breakdown" id="paidByCompany"></div>
       </article>
-      <article class="stat-card tone-final" id="overallFinalCard">
-        <div class="stat-label">Saldo após pagamentos em aberto</div>
-        <div class="stat-value" id="overallFinal">R$ 0,00</div>
-        <div class="stat-breakdown" id="finalByCompany"></div>
-      </article>
-      <article class="stat-card tone-final" id="overallProjectedCard">
-        <div class="stat-label">Saldo projetado com recebimentos</div>
-        <div class="stat-value" id="overallProjected">R$ 0,00</div>
-        <div class="stat-breakdown" id="projectedByCompany"></div>
-      </article>
     </section>
 
     <!-- Período de Referência -->
@@ -63,7 +64,7 @@
           <p class="panel-description">Informe a data inicial, final e o horário de corte do levantamento <strong>da empresa selecionada</strong> (cada aba tem seu próprio período).</p>
         </div>
       </div>
-      <div class="field-grid">
+      <div class="field-grid period-grid">
         <div class="field">
           <label for="startDate">Data Inicial</label>
           <input id="startDate" type="date">
@@ -123,7 +124,7 @@
           </select>
         </div>
         <div class="search-filter-box">
-          <span class="search-icon">🔍</span>
+          <span class="search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg></span>
           <input id="searchPaymentsInput" type="text" placeholder="Filtrar lançamentos (descrição, valor...)">
         </div>
       </div>
@@ -145,7 +146,7 @@
               <th>Descrição / Fornecedor</th>
               <th>Situação</th>
               <th>Método no Banco / Remessa</th>
-              <th style="text-align: center;">Ações</th>
+              <th class="col-center">Ações</th>
             </tr>
           </thead>
           <tbody id="paymentRows"></tbody>
@@ -166,31 +167,44 @@
 
       <section class="company-preview-panel" aria-label="Pré-visualização da empresa selecionada">
         <div class="company-preview-heading">
-          <div>
-            <h3>📱 Pré-visualização desta aba</h3>
-            <p>Modelo da empresa ativa: <strong id="companyPreviewName">atual</strong>.</p>
+          <div class="company-preview-title">
+            <button class="history-toggle company-preview-toggle" id="companyPreviewToggle" type="button" aria-expanded="true" aria-controls="companyPreviewBody" aria-label="Recolher pré-visualização" title="Recolher pré-visualização">−</button>
+            <div>
+              <h3>📱 Pré-visualização desta aba</h3>
+              <p>Modelo da empresa ativa: <strong id="companyPreviewName">atual</strong>.</p>
+            </div>
           </div>
           <div class="company-preview-actions">
-            <button class="button small" id="copyCompanyReportButton" type="button" title="Copiar empresa">📋 Empresa</button>
-            <button class="button small" id="copyReportButton" type="button" title="Copiar resumo">📋 Resumo</button>
-            <button class="button small whatsapp" id="whatsappButton" type="button" title="Abrir no WhatsApp">💬 WhatsApp ↗</button>
-            <button class="button small" id="downloadReportButton" type="button" title="Baixar relatório em texto">📄 Baixar .txt</button>
+            <button class="button small primary" id="copyCompanyReportButton" type="button" title="Copiar a mensagem desta empresa">Copiar mensagem</button>
+            <button class="button small whatsapp" id="whatsappButton" type="button" title="Abrir no WhatsApp">WhatsApp ↗</button>
+            <button class="button small" id="shareCompanyCardButton" type="button" title="Gerar cartão em imagem desta empresa para enviar pelo WhatsApp">Cartão em imagem</button>
+            <button class="button small" id="copyReportButton" type="button" title="Copiar resumo de todas as empresas">Copiar resumo</button>
+            <button class="button small" id="downloadReportButton" type="button" title="Baixar relatório em texto">Baixar .txt</button>
           </div>
         </div>
-        <div class="company-preview-header-box" id="companyPreviewHeaderBox" title="Cabeçalho do levantamento — copie individualmente">
-          <span class="company-preview-header-label">Cabeçalho do Levantamento</span>
-          <div class="whatsapp-bubble company-preview-header-bubble" id="companyWhatsAppHeader">--</div>
-          <button class="button small" id="copyPreviewHeaderButton" type="button" title="Copiar cabeçalho">📋 Copiar</button>
-        </div>
-        <div class="company-preview-header-box" id="companyPreviewBodyBox" title="Dados da empresa — copie individualmente">
-          <span class="company-preview-header-label">Dados da Empresa</span>
-          <div class="whatsapp-bubble company-preview-bubble" id="companyWhatsAppPreview">Preencha os dados do levantamento para visualizar a mensagem.</div>
-          <button class="button small" id="copyPreviewCompanyButton" type="button" title="Copiar dados da empresa">📋 Copiar</button>
-        </div>
-        <div class="company-preview-header-box" id="companyPreviewObservationBox" title="Observação financeira da empresa — copie individualmente">
-          <span class="company-preview-header-label">Observação do Saldo</span>
-          <div class="whatsapp-bubble company-preview-bubble" id="companyWhatsAppObservation" style="font-weight: 500;">Calculando observação...</div>
-          <button class="button small" id="copyPreviewObservationButton" type="button" title="Copiar observação">📋 Copiar</button>
+        <div class="company-preview-body" id="companyPreviewBody">
+          <img class="company-card-preview hidden" id="companyCardPreview" alt="Cartão em imagem do levantamento desta empresa">
+          <div class="company-preview-header-box" id="companyPreviewHeaderBox" title="Cabeçalho do levantamento — copie individualmente">
+            <div class="company-preview-box-heading">
+              <span class="company-preview-header-label">Cabeçalho do Levantamento</span>
+              <button class="button small" id="copyPreviewHeaderButton" type="button" title="Copiar cabeçalho">Copiar</button>
+            </div>
+            <div class="whatsapp-bubble company-preview-header-bubble" id="companyWhatsAppHeader">--</div>
+          </div>
+          <div class="company-preview-header-box" id="companyPreviewBodyBox" title="Dados da empresa — copie individualmente">
+            <div class="company-preview-box-heading">
+              <span class="company-preview-header-label">Dados da Empresa</span>
+              <button class="button small" id="copyPreviewCompanyButton" type="button" title="Copiar dados da empresa">Copiar</button>
+            </div>
+            <div class="whatsapp-bubble company-preview-bubble" id="companyWhatsAppPreview">Preencha os dados do levantamento para visualizar a mensagem.</div>
+          </div>
+          <div class="company-preview-header-box" id="companyPreviewObservationBox" title="Observação financeira da empresa — copie individualmente">
+            <div class="company-preview-box-heading">
+              <span class="company-preview-header-label">Observação do Saldo</span>
+              <button class="button small" id="copyPreviewObservationButton" type="button" title="Copiar observação">Copiar</button>
+            </div>
+            <div class="whatsapp-bubble company-preview-bubble company-preview-observation" id="companyWhatsAppObservation">Calculando observação...</div>
+          </div>
         </div>
       </section>
 
@@ -216,6 +230,7 @@
           </div>
           <div class="hidden" id="ocrReview">
             <p class="import-warning">⚠️ <b>Atenção:</b> Revise os campos identificados antes de confirmar. O método no banco/remessa poderá ser definido ou ajustado diretamente na tabela principal após a importação.</p>
+            <div id="ocrDiagnostics"></div>
             <div class="import-list-controls">
               <input id="ocrFilterInput" type="search" placeholder="Filtrar por fornecedor, valor ou data..." aria-label="Filtrar conferência OCR">
               <select id="ocrSort" aria-label="Ordenar conferência OCR">
@@ -251,7 +266,7 @@
             <col class="payment-col-date">
             <col class="payment-col-amount">
             <col class="payment-col-description">
-            <col class="payment-col-actions">
+            <col class="receipt-col-confirmed">
             <col class="payment-col-actions">
           </colgroup>
           <thead>
@@ -259,8 +274,8 @@
               <th>Recebimento</th>
               <th>Valor (R$)</th>
               <th>Descrição / Origem</th>
-              <th style="text-align: center;">Confirmado</th>
-              <th style="text-align: center;">Ações</th>
+              <th class="col-center">Confirmado</th>
+              <th class="col-center">Ações</th>
             </tr>
           </thead>
           <tbody id="receiptRows"></tbody>
@@ -291,56 +306,57 @@
       </div>
     </section>
 
-    <div id="hostPrintsSection"></div>
-
     <!-- Configurações das Empresas e Backup / Restauração -->
     <details class="custom-section" id="settingsDetails">
       <summary id="settingsSummary">
         <span>⚙️ Configurações das Empresas e Segurança dos Dados</span>
-        <span style="font-size: 12px; font-weight: 500; color: var(--muted);">Personalizar nomes e backup</span>
+        <span class="settings-summary-hint">Personalizar nomes e backup</span>
       </summary>
       <div class="custom-section-content" id="settingsContent">
-        <h4 style="margin: 0 0 10px 0; font-size: 14px;">🏦 Empresas e Bancos</h4>
-        <p style="margin: 0 0 14px 0; font-size: 12px; color: var(--muted);">Informe o nome de cada empresa e o banco correspondente (conforme a quantidade de empresas).</p>
-        <div class="settings-grid" id="settingsGrid"></div>
-        <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="button small primary" id="saveCompanyNamesBtn" type="button">Salvar Empresas e Bancos</button>
-          <button class="button small" id="addCompanyBtn" type="button">＋ Adicionar Empresa</button>
-          <button class="button small" id="resetCompanyNamesBtn" type="button">Restaurar Padrão</button>
-        </div>
+        <section class="settings-section" aria-label="Empresas e bancos">
+          <h4 class="settings-section-title">🏦 Empresas e Bancos</h4>
+          <p class="settings-section-description">Informe o nome de cada empresa e o banco correspondente (conforme a quantidade de empresas).</p>
+          <div class="settings-grid" id="settingsGrid"></div>
+          <div class="settings-actions">
+            <button class="button small primary" id="saveCompanyNamesBtn" type="button">Salvar Empresas e Bancos</button>
+            <button class="button small" id="addCompanyBtn" type="button">＋ Adicionar Empresa</button>
+            <button class="button small" id="resetCompanyNamesBtn" type="button">Restaurar Padrão</button>
+          </div>
+        </section>
 
-        <hr style="border: none; border-top: 1px solid var(--line); margin: 24px 0;">
+        <section class="settings-section" aria-label="Situações dos lançamentos">
+          <h4 class="settings-section-title">Situações dos Lançamentos</h4>
+          <p class="settings-section-description">Inclua, altere ou exclua situações. Defina se o método no banco/remessa é obrigatório e como a situação conta nos totais (em aberto, autorizado ou pago).</p>
+          <div id="statusConfigList" class="config-list"></div>
+          <div class="settings-actions">
+            <button class="button small" id="addStatusBtn" type="button">＋ Adicionar Situação</button>
+          </div>
+        </section>
 
-        <h4 style="margin: 0 0 10px 0; font-size: 14px;">Situações dos Lançamentos</h4>
-        <p style="margin: 0 0 10px 0; font-size: 12px; color: var(--muted);">Inclua, altere ou exclua situações. Defina se o método no banco/remessa é obrigatório e como a situação conta nos totais (em aberto, autorizado ou pago).</p>
-        <div id="statusConfigList" class="config-list"></div>
-        <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="button small" id="addStatusBtn" type="button">＋ Adicionar Situação</button>
-        </div>
+        <section class="settings-section" aria-label="Métodos no banco e remessa">
+          <h4 class="settings-section-title">Métodos no Banco / Remessa</h4>
+          <p class="settings-section-description">Inclua, altere ou exclua métodos e defina se exigem data de remessa.</p>
+          <div id="remittanceConfigList" class="config-list"></div>
+          <div class="settings-actions">
+            <button class="button small" id="addRemittanceBtn" type="button">＋ Adicionar Método</button>
+          </div>
+          <div class="settings-actions">
+            <button class="button small primary" id="saveAppConfigBtn" type="button">💾 Salvar Configurações (Banco/Situações/Métodos)</button>
+            <button class="button small" id="resetAppConfigBtn" type="button">Restaurar Padrão</button>
+          </div>
+        </section>
 
-        <hr style="border: none; border-top: 1px solid var(--line); margin: 24px 0;">
-
-        <h4 style="margin: 0 0 10px 0; font-size: 14px;">Métodos no Banco / Remessa</h4>
-        <p style="margin: 0 0 10px 0; font-size: 12px; color: var(--muted);">Inclua, altere ou exclua métodos e defina se exigem data de remessa.</p>
-        <div id="remittanceConfigList" class="config-list"></div>
-        <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="button small" id="addRemittanceBtn" type="button">＋ Adicionar Método</button>
-        </div>
-
-        <div style="margin-top: 18px; display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="button small primary" id="saveAppConfigBtn" type="button">💾 Salvar Configurações (Banco/Situações/Métodos)</button>
-          <button class="button small" id="resetAppConfigBtn" type="button">Restaurar Padrão</button>
-        </div>
-
-        <hr style="border: none; border-top: 1px solid var(--line); margin: 24px 0;">
-
-        <h4 style="margin: 0 0 10px 0; font-size: 14px;">Cópia de Segurança (Backup Completo)</h4>
-        <p style="margin: 0 0 14px 0; font-size: 12px; color: var(--muted);">Exporte os relatórios salvos e configurações para um arquivo JSON em texto claro, sem criptografia, ou restaure em outro computador. Guarde o backup em local privado e só restaure arquivos de fonte confiável:</p>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="button small" id="backupExportBtn" type="button">⬇️ Baixar Backup JSON</button>
-          <input class="hidden" id="backupImportInput" type="file" accept=".json">
-          <button class="button small" id="backupImportBtn" type="button">⬆️ Restaurar Backup JSON</button>
-        </div>
+        <section class="settings-section backup-card" aria-label="Cópia de segurança">
+          <h4 class="settings-section-title">Cópia de Segurança (Backup Completo)</h4>
+          <p class="settings-section-description">Exporte os relatórios salvos e configurações para um arquivo JSON, ou restaure em outro computador. Só restaure arquivos de fonte confiável.</p>
+          <p class="backup-warning" role="note">⚠️ O arquivo de backup é <strong>texto claro, sem criptografia</strong>: qualquer pessoa com o arquivo lê os dados. Guarde em local privado.</p>
+          <p class="backup-last" id="lastBackupAt">Último backup baixado neste navegador: nenhum registro.</p>
+          <div class="settings-actions">
+            <button class="button small primary" id="backupExportBtn" type="button">⬇️ Baixar Backup JSON</button>
+            <input class="hidden" id="backupImportInput" type="file" accept=".json">
+            <button class="button small" id="backupImportBtn" type="button">⬆️ Restaurar Backup JSON</button>
+          </div>
+        </section>
 
         <div id="hostAuthSettings"></div>
       </div>
@@ -381,9 +397,13 @@
           <label for="newPaymentAmountInput">Valor (R$)</label>
           <input id="newPaymentAmountInput" type="text" inputmode="decimal" placeholder="R$ 0,00">
         </div>
-        <div class="field new-payment-full">
-          <label for="newPaymentDescriptionInput">Descrição / Fornecedor</label>
-          <input id="newPaymentDescriptionInput" type="text" maxlength="600" placeholder="Fornecedor, nota fiscal, histórico...">
+        <div class="field">
+          <label for="newPaymentSupplierInput">Fornecedor</label>
+          <input id="newPaymentSupplierInput" type="text" maxlength="300" placeholder="Nome do fornecedor">
+        </div>
+        <div class="field">
+          <label for="newPaymentHistoryInput">Histórico</label>
+          <input id="newPaymentHistoryInput" type="text" maxlength="300" placeholder="Nota fiscal, referência...">
         </div>
         <div class="field">
           <label for="newPaymentStatusInput">Situação</label>

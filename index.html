@@ -7,21 +7,22 @@
   <meta name="theme-color" content="#07182b">
   <title>LevFin — Levantamento Financeiro</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261212-nucleo-compartilhado">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.svg?v=20261212-nucleo-compartilhado">
+  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261212-layout-ocr">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.svg?v=20261212-layout-ocr">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="LevFin">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="core/levantamento.css?v=20261212-nucleo-compartilhado">
-  <link rel="stylesheet" href="host/pages/pages.css?v=20261212-nucleo-compartilhado">
+  <script src="host/pages/theme-init.js?v=20261212-layout-ocr"></script>
+  <link rel="stylesheet" href="core/levantamento.css?v=20261212-layout-ocr">
+  <link rel="stylesheet" href="host/pages/pages.css?v=20261212-layout-ocr">
 </head>
 <body>
   <main class="shell" id="appShell" inert aria-hidden="true">
     <!-- Topbar -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-logo"><img src="assets/logo-levvfinn.svg?v=20261212-nucleo-compartilhado" alt="LevFin — Sistema Financeiro"></div>
+        <div class="brand-logo"><img src="assets/logo-levvfinn.svg?v=20261212-layout-ocr" alt="LevFin — Sistema Financeiro"></div>
         <div>
           <div class="brand-name">LevFin <span class="badge-pro">Brasil</span></div>
           <div class="brand-caption">Controle de Levantamentos Financeiros Diários</div>
@@ -29,8 +30,8 @@
       </div>
       <div class="topbar-right">
         <div class="autosave-pill" id="autoSaveIndicator">⚡ Rascunho local</div>
-        <button class="button small icon-only" id="themeToggle" type="button" title="Alternar Modo Escuro / Claro">🌓</button>
-        <button class="button small icon-only" id="lockAppBtn" type="button" title="Bloquear Sistema">🔒</button>
+        <button class="button small icon-only" id="themeToggle" type="button" title="Alternar tema claro/escuro" aria-label="Alternar tema claro/escuro" aria-pressed="false"><svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+        <button class="button small icon-only" id="lockAppBtn" type="button" title="Bloquear sistema" aria-label="Bloquear sistema"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
       </div>
     </header>
 
@@ -42,7 +43,7 @@
   <!-- Overlay de Proteção e Acesso Global -->
   <div class="app-lock-overlay" id="appLockOverlay" role="dialog" aria-modal="true" aria-labelledby="appLockTitle">
     <div class="app-lock-modal">
-      <div class="app-lock-logo"><img src="assets/logo-levvfinn.svg?v=20261212-nucleo-compartilhado" alt="LevFin — Sistema Financeiro"></div>
+      <div class="app-lock-logo"><img src="assets/logo-levvfinn.svg?v=20261212-layout-ocr" alt="LevFin — Sistema Financeiro"></div>
       <h2 class="app-lock-title" id="appLockTitle">Acesso Protegido — LevFin</h2>
       <p class="app-lock-subtitle" id="appLockSubtitle">Digite a senha Master ou Operacional para desbloquear o sistema.</p>
       <form class="app-lock-form" id="appLockForm">
@@ -50,29 +51,29 @@
           <label class="app-lock-label" for="appLockPasswordInput">Senha de acesso</label>
           <div class="app-lock-input-wrap">
             <input class="app-lock-input" id="appLockPasswordInput" type="password" placeholder="Digite sua senha de acesso" autocomplete="current-password">
-            <button type="button" class="password-toggle" data-target="appLockPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+            <button type="button" class="password-toggle" data-target="appLockPasswordInput" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button>
           </div>
         </div>
         <div id="appLockSetupFields" class="hidden">
           <label class="app-lock-label" for="setupMasterPasswordInput">Nova senha Master (mínimo 8 caracteres)</label>
           <div class="app-lock-input-wrap">
             <input class="app-lock-input" id="setupMasterPasswordInput" type="password" autocomplete="new-password">
-            <button type="button" class="password-toggle" data-target="setupMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+            <button type="button" class="password-toggle" data-target="setupMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button>
           </div>
           <label class="app-lock-label" for="setupMasterPasswordConfirmInput">Confirmar senha Master</label>
           <div class="app-lock-input-wrap">
             <input class="app-lock-input" id="setupMasterPasswordConfirmInput" type="password" autocomplete="new-password">
-            <button type="button" class="password-toggle" data-target="setupMasterPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+            <button type="button" class="password-toggle" data-target="setupMasterPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button>
           </div>
           <label class="app-lock-label" for="setupOperationalPasswordInput">Nova senha Operacional (mínimo 8 caracteres)</label>
           <div class="app-lock-input-wrap">
             <input class="app-lock-input" id="setupOperationalPasswordInput" type="password" autocomplete="new-password">
-            <button type="button" class="password-toggle" data-target="setupOperationalPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+            <button type="button" class="password-toggle" data-target="setupOperationalPasswordInput" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button>
           </div>
           <label class="app-lock-label" for="setupOperationalPasswordConfirmInput">Confirmar senha Operacional</label>
           <div class="app-lock-input-wrap">
             <input class="app-lock-input" id="setupOperationalPasswordConfirmInput" type="password" autocomplete="new-password">
-            <button type="button" class="password-toggle" data-target="setupOperationalPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+            <button type="button" class="password-toggle" data-target="setupOperationalPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button>
           </div>
           <p class="app-lock-note">Guarde as senhas em local seguro. Como os dados ficam neste navegador, esquecer a senha Master pode exigir reconfigurar o acesso local.</p>
         </div>
@@ -87,88 +88,39 @@
   <!-- Notificação Toast -->
   <div class="notice hidden" id="notice" role="status" aria-live="polite"></div>
 
-  <!-- Blocos só do hospedeiro Pages: galeria de prints e troca das senhas
-       Master/Operacional. Entram nos espaços do fragmento do núcleo. -->
-  <template id="hostPrintsTemplate">
-    <!-- Seção de Prints / Melhorias Visuais -->
-    <section class="panel" id="printsSection">
-      <div class="panel-heading">
-        <div>
-          <h2 class="panel-title">🖼️ Prints e Melhorias Visuais</h2>
-          <p class="panel-description">Galeria de imagens de referência da pasta <code>prints/</code>. As classes <code>.img-overlay-dark</code>, <code>.img-overlay-light</code> e <code>.img-overlay-soft</code> garantem que o texto fique legível sobre qualquer imagem, resolvendo conflitos de cor.</p>
-        </div>
-      </div>
-
-      <!-- Hero com imagem de fundo -->
-      <div class="print-hero">
-        <img src="prints/hero-home.png" alt="LevFin — Home">
-        <div class="print-hero-content">
-          <h2>LevFin — Controle Financeiro</h2>
-          <p>Levantamentos diários, saldos bancários e previsão de recebimentos.</p>
-        </div>
-      </div>
-
-      <div class="print-gallery" id="printGallery">
-        <!-- Exemplos de uso — substitua pelos seus arquivos reais em prints/ -->
-        <figure>
-          <img src="prints/dashboard-home.png" alt="Dashboard inicial">
-          <figcaption>Dashboard inicial</figcaption>
-        </figure>
-        <figure class="img-overlay-dark">
-          <img src="prints/relatorio-mensal.png" alt="Relatório mensal">
-          <figcaption>Relatório mensal — texto claro</figcaption>
-        </figure>
-        <figure class="img-overlay-light">
-          <img src="prints/sidebar-menu.png" alt="Menu lateral">
-          <figcaption>Menu lateral — texto escuro</figcaption>
-        </figure>
-        <div class="print-placeholder">📷 Sua imagem aqui</div>
-      </div>
-
-      <p class="import-description" style="margin-top: 10px;">
-        Dica: adicione seus arquivos em <code>prints/</code> e atualize os caminhos <code>src</code> acima.
-        <br>
-        Classes disponíveis:
-        <strong>.img-overlay-dark</strong> (fundo escuro, texto branco),
-        <strong>.img-overlay-light</strong> (fundo claro, texto escuro),
-        <strong>.img-overlay-soft</strong> (gradiente suave),
-        <strong>.print-card</strong> (card com imagem de fundo),
-        <strong>.print-hero</strong> (destaque de seção),
-        <strong>.print-round</strong> (imagem redonda),
-        <strong>.print-placeholder</strong> (espaço vazio).
-      </p>
-    </section>
-  </template>
+  <!-- Bloco só do hospedeiro Pages: troca das senhas Master/Operacional.
+       Entra no espaço hostAuthSettings do fragmento do núcleo. -->
   <template id="hostAuthSettingsTemplate">
-        <hr style="border: none; border-top: 1px solid var(--line); margin: 24px 0;">
-
-        <h4 style="margin: 0 0 10px 0; font-size: 14px;">Senhas de Acesso (Master e Operacional)</h4>
-        <p style="margin: 0 0 14px 0; font-size: 12px; color: var(--muted);">Informe a senha Master atual e preencha somente a(s) nova(s) senha(s) que deseja trocar. Mínimo de 8 caracteres; Master e Operacional devem ser diferentes. As senhas não são gravadas em texto claro.</p>
+      <section class="settings-section" aria-label="Senhas de acesso">
+        <h4 class="settings-section-title">Senhas de Acesso (Master e Operacional)</h4>
+        <p class="settings-section-description">Informe a senha Master atual e preencha somente a(s) nova(s) senha(s) que deseja trocar. Mínimo de 8 caracteres; Master e Operacional devem ser diferentes. As senhas não são gravadas em texto claro.</p>
         <div class="password-change-grid">
           <label>Senha Master atual
-            <span class="password-field"><input id="changeCurrentMasterPasswordInput" type="password" autocomplete="current-password"><button type="button" class="password-toggle" data-target="changeCurrentMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button></span>
+            <span class="password-field"><input id="changeCurrentMasterPasswordInput" type="password" autocomplete="current-password"><button type="button" class="password-toggle" data-target="changeCurrentMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button></span>
           </label>
           <label>Nova senha Master
-            <span class="password-field"><input id="changeMasterPasswordInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button></span>
+            <span class="password-field"><input id="changeMasterPasswordInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button></span>
           </label>
           <label>Confirmar nova senha Master
-            <span class="password-field"><input id="changeMasterPasswordConfirmInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeMasterPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button></span>
+            <span class="password-field"><input id="changeMasterPasswordConfirmInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeMasterPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button></span>
           </label>
           <label>Nova senha Operacional
-            <span class="password-field"><input id="changeOperationalPasswordInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeOperationalPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button></span>
+            <span class="password-field"><input id="changeOperationalPasswordInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeOperationalPasswordInput" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button></span>
           </label>
-          <label>Confirmar nova senha Operacional
-            <span class="password-field"><input id="changeOperationalPasswordConfirmInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeOperationalPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button></span>
+          <label>Confirmar senha Operacional
+            <span class="password-field"><input id="changeOperationalPasswordConfirmInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeOperationalPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button></span>
           </label>
         </div>
-        <div style="margin-top: 14px;">
+        <div class="settings-actions">
           <button class="button small primary" id="changeAccessPasswordsBtn" type="button">Trocar senha(s) de acesso</button>
         </div>
+      </section>
   </template>
 
-  <script src="core/finance-core.js?v=20261212-nucleo-compartilhado" defer></script>
-  <script src="core/levantamento-app.js?v=20261212-nucleo-compartilhado" defer></script>
-  <script src="host/pages/pages-adapters.js?v=20261212-nucleo-compartilhado" defer></script>
-  <script src="host/pages/pages-bootstrap.js?v=20261212-nucleo-compartilhado" defer></script>
+  <script src="core/finance-core.js?v=20261212-layout-ocr" defer></script>
+  <script src="core/ocr-print.js?v=20261212-layout-ocr" defer></script>
+  <script src="core/levantamento-app.js?v=20261212-layout-ocr" defer></script>
+  <script src="host/pages/pages-adapters.js?v=20261212-layout-ocr" defer></script>
+  <script src="host/pages/pages-bootstrap.js?v=20261212-layout-ocr" defer></script>
 </body>
 </html>

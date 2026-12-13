@@ -1,10 +1,10 @@
 /* LevFin — casca do hospedeiro GitHub Pages.
-   Monta o fragmento do núcleo, injeta os blocos só do Pages, cria o app
+   Monta o fragmento do núcleo, injeta o bloco só do Pages (senhas), cria o app
    com os adaptadores do navegador e registra o service worker. */
 (() => {
   "use strict";
 
-  const VERSION_QUERY = "20261212-nucleo-compartilhado";
+  const VERSION_QUERY = "20261212-layout-ocr";
   const root = document.getElementById("levantamentoRoot");
   const shell = window.LevFinPagesHost.createShellAdapter({}, window, null);
 
@@ -32,7 +32,6 @@
       const response = await fetch(`core/levantamento.html?v=${VERSION_QUERY}`);
       if (!response.ok) throw new Error(`Falha ao carregar core/levantamento.html (${response.status}).`);
       root.innerHTML = await response.text();
-      insertHostTemplate("hostPrintsTemplate", "hostPrintsSection");
       insertHostTemplate("hostAuthSettingsTemplate", "hostAuthSettings");
       root.dataset.levantamentoCoreVersion = window.LevantamentoCore.version;
       const app = window.LevantamentoCore.createApp({
