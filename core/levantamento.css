@@ -2408,3 +2408,13 @@ select.manual-type-select.is-empty option {
 .ocr-mapping select { min-height: var(--control-height, 36px); }
 .import-row-issues { margin: 8px 0 0; color: var(--warning); font-size: 12.5px; font-weight: 600; }
 .ocr-duplicates-note { margin: 0 0 10px; color: var(--warning); font-weight: 600; }
+
+/* Cartão em imagem da empresa (prévia do que vai para o WhatsApp). */
+.company-card-preview {
+  display: block;
+  width: min(420px, 100%);
+  height: auto;
+  margin: 0 auto 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}

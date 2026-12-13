@@ -2838,104 +2838,204 @@
         return calculateCompanyReceiptObservation(company);
       }
 
-      function formatCompanyWhatsApp(company, index, includeHeading = true) {
-        const lines = [];
+      /* Dados do dia da empresa para a mensagem e o cartão do WhatsApp:
+         mesmos números da tela/PDF/Excel (companyFinance), sem parede
+         de texto — vencimentos do dia em detalhe, outras datas em
+         resumo de uma linha e pendências em destaque. */
+      function companyDayData(company) {
         const summary = companyFinance(company);
-        const companyName = company.name.trim() || `Empresa ${index + 1}`;
         const updatedMs = Core.balanceUpdatedAtMs(company);
         const countsAgainstBalance = (payment) => {
           if (statusCountAs(payment.status) !== "paid") return true;
           const paidMs = Core.paidAtMs(payment);
           return paidMs !== null && updatedMs !== null && paidMs > updatedMs;
         };
+        const today = new Date();
+        const todayISO = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+        const dates = getRelevantPaymentDates(company);
+        const focusDate = dates.find((date) => date >= todayISO) || dates[dates.length - 1] || "";
+        let runningCents = summary.balanceCents;
+        const byDate = dates.map((date) => {
+          const payments = (company.payments || []).filter((payment) => payment.dueDate === date);
+          const receipts = getCompanyReceipts(company).filter((receipt) => receipt.date === date);
+          const payableCents = payments.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
+          const openCents = payments.filter(countsAgainstBalance)
+            .reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
+          const receiptCents = receipts.reduce((sum, receipt) => sum + Core.amountCentsOf(receipt), 0);
+          runningCents += receiptCents - openCents;
+          return { date, payments, receipts, payableCents, openCents, receiptCents, balanceAfterCents: runningCents };
+        });
+        const pendingPayments = (company.payments || []).filter((payment) => statusCountAs(payment.status) === "open");
+        const insufficient = byDate.filter((day) => day.balanceAfterCents < 0);
+        return { summary, dates, focusDate, byDate, pendingPayments, insufficient, countsAgainstBalance };
+      }
 
-        lines.push(`${index + 1}️⃣ *${companyName}*`);
-        lines.push(`🏦 Banco: ${getCompanyBankName(company) || "|"}`);
-        lines.push(`💵 Saldo bancário atual (pagos já debitados): *${formatCentsBR(summary.balanceCents)}*`);
-        lines.push(`${summary.afterOpenCents >= 0 ? "🟢" : "🔴"} Saldo após pagamentos em aberto: *${formatCentsBR(summary.afterOpenCents)}*`);
-        lines.push(`${summary.projectedCents >= 0 ? "🟢" : "🔴"} Saldo projetado com recebimentos: *${formatCentsBR(summary.projectedCents)}*`);
-        lines.push(WHATSAPP_SEPARATOR);
-        lines.push(`✴️ Total Geral: *${formatCentsBR(summary.payableCents)}*`);
-        lines.push(`💰 Total em Aberto: *${formatCentsBR(summary.openForBalanceCents)}*`);
-        lines.push(`✅ Total Pago: *${formatCentsBR(summary.paidCents)}*`);
-        if (summary.paidAfterBalanceUpdateCents) {
-          lines.push(`ℹ️ Pago após a atualização do saldo (ainda considerado): *${formatCentsBR(summary.paidAfterBalanceUpdateCents)}*`);
+      function formatCompanyWhatsApp(company, index, includeHeading = true) {
+        const { summary, focusDate, byDate, pendingPayments, insufficient } = companyDayData(company);
+        const companyName = company.name.trim() || `Empresa ${index + 1}`;
+        const bank = getCompanyBankName(company);
+        const lines = [];
+        lines.push(`${index + 1}️⃣ *${companyName}*${bank ? ` · ${bank}` : ""}`);
+        lines.push(`💵 Saldo bancário atual: *${formatCentsBR(summary.balanceCents)}*`);
+        lines.push(`${summary.afterOpenCents >= 0 ? "🟢" : "🔴"} *Saldo após pagamentos em aberto: ${formatCentsBR(summary.afterOpenCents)}*`);
+        lines.push(`${summary.projectedCents >= 0 ? "🟢" : "📈"} *Saldo projetado com recebimentos: ${formatCentsBR(summary.projectedCents)}*`);
+        if (pendingPayments.length) {
+          lines.push(`⚠️ *Pendências:* ${pendingPayments.length} a autorizar/confirmação · ${formatCentsBR(summary.pendingCents)}`);
         }
-        lines.push(`📥 Recebimentos Previstos: *${formatCentsBR(summary.receiptsCents)}*`);
+        insufficient.forEach((day) => {
+          lines.push(`🔴 *Saldo insuficiente em ${dateBR(day.date)}:* faltam ${formatCentsBR(-day.balanceAfterCents)}`);
+        });
         if (summary.outOfPeriodPayments || summary.outOfPeriodReceipts) {
           lines.push(`⚠️ ${summary.outOfPeriodPayments + summary.outOfPeriodReceipts} lançamento(s) fora do período não entram nestes totais.`);
         }
         lines.push(WHATSAPP_SEPARATOR);
-        lines.push("");
 
-        const allDates = getRelevantPaymentDates(company);
-        let runningCents = summary.balanceCents;
-        if (allDates.length === 0) {
-          const period = getCompanyPeriod(company);
-          lines.push(formatNoMovementLine(period.startDate));
-          lines.push(WHATSAPP_SEPARATOR);
+        const focus = byDate.find((day) => day.date === focusDate);
+        if (!focus || (!focus.payments.length && !focus.receipts.length)) {
+          lines.push(focusDate ? formatNoMovementLine(focusDate) : "🆗 Sem movimentação no período.");
         } else {
-          allDates.forEach((date) => {
-            const paymentsForDate = (company.payments || []).filter((payment) => payment.dueDate === date);
-            const receiptsForDate = getCompanyReceipts(company).filter((receipt) => receipt.date === date);
-            if (paymentsForDate.length === 0 && receiptsForDate.length === 0) {
-              lines.push(formatNoMovementLine(date));
-              lines.push(WHATSAPP_SEPARATOR);
-              return;
-            }
-            const dayPayableCents = paymentsForDate.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
-            const dayReceiptCents = receiptsForDate.reduce((sum, receipt) => sum + Core.amountCentsOf(receipt), 0);
-            const dayOpenCents = paymentsForDate
-              .filter(countsAgainstBalance)
-              .reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
-            runningCents += dayReceiptCents;
-            const isSufficient = runningCents >= dayOpenCents;
-            runningCents -= dayOpenCents;
-            const allPaid = dayPayableCents > 0 && paymentsForDate.every((payment) => statusCountAs(payment.status) === "paid");
+          lines.push(`➡️ *Vencimentos de ${dateBR(focus.date)}:*`);
+          focus.payments.forEach((payment) => {
+            const statusLabel = getStatusConfig(payment.status).label.replace(/^\S+\s+/, "");
+            lines.push(`• ${formatCentsBR(Core.amountCentsOf(payment))} | ${(payment.description || "").trim() || "Sem descrição"} (${statusLabel})`);
+          });
+          focus.receipts.forEach((receipt) => {
+            lines.push(`📥 ${formatCentsBR(Core.amountCentsOf(receipt))} | ${(receipt.description || "Recebimento").trim()}${receipt.confirmed ? " (confirmado)" : ""}`);
+          });
+          lines.push(`*Total do dia:* pagar ${formatCentsBR(focus.payableCents)}${focus.receiptCents ? ` · receber ${formatCentsBR(focus.receiptCents)}` : ""} · saldo ${formatCentsBR(focus.balanceAfterCents)} ${focus.balanceAfterCents >= 0 ? "🟢" : "🔴"}`);
+        }
 
-            lines.push(`➡️ *PARA ${dateBR(date)}:*${allPaid ? " ✅" : ""}`);
-            if (dayReceiptCents) lines.push(`📥 *Total a receber:* *${formatCentsBR(dayReceiptCents)}*`);
-            lines.push(`💵 *Total a pagar:* *${formatCentsBR(dayPayableCents)}*`);
-            lines.push(isSufficient ? "🟢 Saldo Suficiente" : "🔴 Saldo Insuficiente");
-            const statusDisplayOrder = { paid: 0, authorized: 1, open: 2 };
-            [...(state.config.statuses || [])]
-              .sort((a, b) => (statusDisplayOrder[a.countAs] ?? 9) - (statusDisplayOrder[b.countAs] ?? 9))
-              .forEach((status) => {
-                const cents = paymentsForDate
-                  .filter((payment) => getStatusConfig(payment.status).id === status.id)
-                  .reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
-                if (cents > 0) lines.push(`${status.label}: *${formatCentsBR(cents)}*`);
-              });
-            receiptsForDate.forEach((receipt) => {
-              lines.push(`📥 ${formatCentsBR(Core.amountCentsOf(receipt))} | ${(receipt.description || "Recebimento").trim()}`);
-            });
-
-            const groups = {};
-            paymentsForDate.forEach((payment) => {
-              const needsRemittance = statusRequiresRemittance(payment.status);
-              const type = needsRemittance ? paymentRemittanceType(payment) : "";
-              const remittanceDate = needsRemittance && methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
-              const key = `${payment.status}_${type}_${remittanceDate}`;
-              if (!groups[key]) groups[key] = { status: payment.status, type, remittanceDate, items: [] };
-              groups[key].items.push(payment);
-            });
-            Object.values(groups).forEach((group) => {
-              const groupCents = group.items.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
-              const statusLabel = getStatusConfig(group.status).label;
-              const methodConfig = group.type ? getRemittanceMethodConfig(group.type) : null;
-              const methodLabel = methodConfig ? methodConfig.label : "";
-              const dateLabel = group.remittanceDate ? ` ${dateBR(group.remittanceDate)}` : "";
-              lines.push("");
-              lines.push(`*${statusLabel}${methodLabel ? " · " + methodLabel : ""}${dateLabel}* | *${formatCentsBR(groupCents)}*`);
-              group.items.forEach((payment) => {
-                lines.push(`✔️ ${formatCentsBR(Core.amountCentsOf(payment))} | ${(payment.description || "").trim() || "Sem descrição"}`);
-              });
-            });
-            lines.push(WHATSAPP_SEPARATOR);
+        const otherDays = byDate.filter((day) => day.date !== focusDate && (day.payments.length || day.receipts.length));
+        if (otherDays.length) {
+          lines.push(WHATSAPP_SEPARATOR);
+          lines.push("*Outras datas:*");
+          otherDays.forEach((day) => {
+            lines.push(`${dateBR(day.date)} · pagar ${formatCentsBR(day.payableCents)}${day.receiptCents ? ` · receber ${formatCentsBR(day.receiptCents)}` : ""} · saldo ${formatCentsBR(day.balanceAfterCents)} ${day.balanceAfterCents >= 0 ? "🟢" : "🔴"}`);
           });
         }
-        if (allDates.length) lines.push("");
-        return includeHeading ? lines : lines.slice(2);
+        lines.push(WHATSAPP_SEPARATOR);
+        lines.push(`Totais: geral ${formatCentsBR(summary.payableCents)} · em aberto ${formatCentsBR(summary.openForBalanceCents)} · pago ${formatCentsBR(summary.paidCents)} · recebimentos ${formatCentsBR(summary.receiptsCents)}`);
+        if (summary.paidAfterBalanceUpdateCents) {
+          lines.push(`ℹ️ Pago após a atualização do saldo (ainda considerado): ${formatCentsBR(summary.paidAfterBalanceUpdateCents)}`);
+        }
+        lines.push("");
+        return includeHeading ? lines : lines.slice(1);
+      }
+
+      /* Cartão em imagem da empresa para o WhatsApp: desenhado no
+         navegador (canvas), sem servidor e sem custo. Compartilha pela
+         folha do celular (Web Share API) quando disponível; sem ela,
+         baixa o PNG para anexar manualmente. */
+      async function buildCompanyCardBlob(company, index) {
+        const { summary, focusDate, byDate, pendingPayments, insufficient } = companyDayData(company);
+        const companyName = company.name.trim() || `Empresa ${index + 1}`;
+        const focus = byDate.find((day) => day.date === focusDate);
+        const items = focus ? [
+          ...focus.payments.map((payment) => ({ cents: Core.amountCentsOf(payment), text: (payment.description || "").trim() || "Sem descrição", receipt: false })),
+          ...focus.receipts.map((receipt) => ({ cents: Core.amountCentsOf(receipt), text: (receipt.description || "Recebimento").trim(), receipt: true }))
+        ] : [];
+        const shown = items.slice(0, 8);
+        const width = 1080;
+        const height = 1180 + shown.length * 64 + (items.length > shown.length ? 56 : 0);
+        const canvas = document.createElement("canvas");
+        canvas.width = width; canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        const navy = "#07182b", ink = "#12233a", muted = "#5b6b82", green = "#15803d", red = "#b91c1c", amber = "#96590d", line = "#dbe4f0";
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, width, height);
+        ctx.fillStyle = navy; ctx.fillRect(0, 0, width, 230);
+        const logoImg = document.querySelector(".brand-logo img, .app-lock-logo img");
+        if (logoImg && logoImg.complete && logoImg.naturalWidth) {
+          const logoH = 120, logoW = Math.min(460, logoH * (logoImg.naturalWidth / logoImg.naturalHeight));
+          try { ctx.drawImage(logoImg, 56, 42, logoW, logoH); } catch (error) { /* sem logo, segue com texto */ }
+        }
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "700 44px system-ui, sans-serif";
+        ctx.fillText("Levantamento do dia", 56, 205);
+        ctx.textAlign = "right";
+        ctx.font = "600 36px system-ui, sans-serif";
+        ctx.fillText(dateBR(focusDate || new Date().toISOString().slice(0, 10)), width - 56, 205);
+        ctx.textAlign = "left";
+        let y = 310;
+        ctx.fillStyle = ink; ctx.font = "800 52px system-ui, sans-serif";
+        ctx.fillText(companyName.slice(0, 34), 56, y); y += 52;
+        const bank = getCompanyBankName(company);
+        if (bank) { ctx.fillStyle = muted; ctx.font = "500 34px system-ui, sans-serif"; ctx.fillText(bank.slice(0, 44), 56, y); y += 30; }
+        y += 26;
+        const balanceBox = (label, cents, color) => {
+          ctx.fillStyle = "#f2f6fc"; ctx.strokeStyle = line; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.roundRect(56, y, width - 112, 150, 24); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = muted; ctx.font = "600 30px system-ui, sans-serif";
+          ctx.fillText(label, 88, y + 52);
+          ctx.fillStyle = color; ctx.font = "800 56px system-ui, sans-serif";
+          ctx.fillText(formatCentsBR(cents), 88, y + 118);
+          y += 174;
+        };
+        balanceBox("Saldo após pagamentos em aberto", summary.afterOpenCents, summary.afterOpenCents >= 0 ? green : red);
+        balanceBox("Saldo projetado com recebimentos", summary.projectedCents, summary.projectedCents >= 0 ? green : red);
+        ctx.fillStyle = muted; ctx.font = "500 32px system-ui, sans-serif";
+        ctx.fillText(`Saldo bancário atual: ${formatCentsBR(summary.balanceCents)}`, 56, y + 6); y += 58;
+        if (pendingPayments.length || insufficient.length) {
+          ctx.fillStyle = amber; ctx.font = "700 34px system-ui, sans-serif";
+          if (pendingPayments.length) { ctx.fillText(`Pendências: ${pendingPayments.length} · ${formatCentsBR(summary.pendingCents)}`, 56, y); y += 50; }
+          insufficient.slice(0, 2).forEach((day) => {
+            ctx.fillStyle = red;
+            ctx.fillText(`Saldo insuficiente em ${dateBR(day.date)}: faltam ${formatCentsBR(-day.balanceAfterCents)}`, 56, y); y += 50;
+          });
+          y += 8;
+        }
+        ctx.strokeStyle = line; ctx.beginPath(); ctx.moveTo(56, y); ctx.lineTo(width - 56, y); ctx.stroke(); y += 58;
+        ctx.fillStyle = ink; ctx.font = "700 38px system-ui, sans-serif";
+        ctx.fillText(focusDate ? `Vencimentos de ${dateBR(focusDate)}` : "Sem movimentação", 56, y); y += 30;
+        if (!shown.length) {
+          ctx.fillStyle = muted; ctx.font = "500 34px system-ui, sans-serif";
+          ctx.fillText("Sem movimentação nesta data.", 56, y + 44); y += 64;
+        }
+        shown.forEach((item) => {
+          y += 64;
+          ctx.fillStyle = item.receipt ? green : ink;
+          ctx.font = "700 36px system-ui, sans-serif";
+          ctx.fillText(`${item.receipt ? "+ " : ""}${formatCentsBR(item.cents)}`, 56, y);
+          ctx.fillStyle = ink; ctx.font = "500 34px system-ui, sans-serif";
+          ctx.fillText(item.text.slice(0, 30), 430, y);
+        });
+        if (items.length > shown.length) {
+          y += 56; ctx.fillStyle = muted; ctx.font = "500 32px system-ui, sans-serif";
+          ctx.fillText(`+ ${items.length - shown.length} lançamento(s) no relatório completo`, 56, y);
+        }
+        y = height - 64;
+        ctx.fillStyle = muted; ctx.font = "500 30px system-ui, sans-serif";
+        ctx.fillText("LevFin · Levantamento Financeiro", 56, y);
+        ctx.textAlign = "right";
+        ctx.fillText(dateBR(new Date().toISOString().slice(0, 10)), width - 56, y);
+        ctx.textAlign = "left";
+        return new Promise((resolve, reject) => canvas.toBlob(
+          (blob) => blob ? resolve(blob) : reject(new Error("Não foi possível gerar a imagem do cartão.")), "image/png"));
+      }
+
+      let companyCardUrl = "";
+      async function shareCompanyCard() {
+        const company = state.draft && state.draft.companies[state.activeCompany];
+        if (!company) return;
+        const blob = await buildCompanyCardBlob(company, state.activeCompany);
+        const fileName = `levantamento-${(company.name || "empresa").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`;
+        const preview = $("companyCardPreview");
+        if (preview) {
+          if (companyCardUrl) URL.revokeObjectURL(companyCardUrl);
+          companyCardUrl = URL.createObjectURL(blob);
+          preview.src = companyCardUrl;
+          preview.classList.remove("hidden");
+        }
+        const file = new File([blob], fileName, { type: "image/png" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: `Levantamento — ${company.name || "empresa"}` });
+          notify("Cartão pronto para enviar pelo WhatsApp.");
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url; link.download = fileName; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        notify("Cartão baixado em imagem. Anexe no WhatsApp para enviar.");
       }
 
       function formatWhatsAppPeriodHeader(company = null) {
@@ -4005,6 +4105,8 @@
         $("saveReportButton").addEventListener("click", () => saveReport().catch(showError));
         $("copyReportButton").addEventListener("click", () => copyWhatsApp().catch(showError));
         $("copyCompanyReportButton").addEventListener("click", () => copyCompanyWhatsApp().catch(showError));
+        const shareCardBtn = $("shareCompanyCardButton");
+        if (shareCardBtn) shareCardBtn.addEventListener("click", () => shareCompanyCard().catch(showError));
         $("copyPreviewHeaderButton").addEventListener("click", async () => {
           const company = state.draft && state.draft.companies[state.activeCompany];
           if (!company) return;
