@@ -59,10 +59,10 @@ test("horário de corte é a hora da cópia/envio dos dados da empresa", () => {
   assert.match(html, /hora em que você copiar os dados da empresa/);
 });
 
-test("lançamento manual indica Por PIX ou Por Boleto e agrupa separado", () => {
+test("lançamento manual indica - Por Pix ou - Por Boleto e agrupa separado", () => {
   assert.match(app, /function manualTypeSuffix\(payment\)/);
-  assert.match(app, /return " Por PIX"/);
-  assert.match(app, /return " Por Boleto"/);
+  assert.match(app, /return " - Por Pix"/);
+  assert.match(app, /return " - Por Boleto"/);
   // Grupo do WhatsApp e subtotal da tela respeitam a distinção.
   assert.match(app, /manualTypeSuffix\(payment\)\}_\$\{remittanceDate\}/);
   assert.match(app, /methodConfig\.label \+ manualTypeSuffix\(payment\)/);

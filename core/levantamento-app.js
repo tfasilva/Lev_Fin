@@ -971,14 +971,15 @@
         return isoDate ? isoDate[0] : "";
       }
 
-      /* Lançamento manual indica como o Master paga: "Por PIX" ou
-         "Por Boleto" logo após "Lançamento Manual" (Thiago, 13/12/2026).
-         Sem tipo escolhido (Fila Lanç.), não inventa sufixo. */
+      /* Lançamento manual indica como o Master paga, no formato exato
+         do Thiago (13/12/2026): "📝 Lançamento Manual - Por Pix" ou
+         "📝 Lançamento Manual - Por Boleto". Sem tipo escolhido
+         (Fila Lanç.), não inventa sufixo. */
       function manualTypeSuffix(payment) {
         if (paymentRemittanceType(payment) !== "manual") return "";
         const manualType = String((payment && payment.manualType) || "").trim();
-        if (/^pix$/i.test(manualType)) return " Por PIX";
-        if (/^boleto$/i.test(manualType)) return " Por Boleto";
+        if (/^pix$/i.test(manualType)) return " - Por Pix";
+        if (/^boleto$/i.test(manualType)) return " - Por Boleto";
         return "";
       }
 
