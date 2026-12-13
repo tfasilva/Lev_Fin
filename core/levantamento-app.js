@@ -808,6 +808,24 @@
         return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
       }
 
+      /* Campo de detalhes: dois espaços seguidos viram " | " na hora,
+         sem precisar digitar o separador; ao sair do campo, o texto é
+         normalizado (sem duplicar "|" digitado na mão). */
+      function bindDetailSeparator(input, onCommit) {
+        if (!input) return;
+        input.addEventListener("input", () => {
+          const value = input.value;
+          if (/[^\s|] {2}$/.test(value)) {
+            input.value = value.replace(/ {2}$/, " | ");
+          }
+        });
+        input.addEventListener("blur", () => {
+          const normalized = Core.normalizeDetailSeparators(input.value);
+          if (normalized !== input.value) input.value = normalized;
+          if (onCommit) onCommit();
+        });
+      }
+
       function parseBrazilianAmount(value) {
         const cents = Core.parseMoneyToCents(value, { ocr: true });
         return cents === null ? null : cents / 100;
@@ -1201,6 +1219,10 @@
               const parsedAmount = parseReviewAmount(input.value);
               state.importRows[index].amount = input.value.trim() === "" ? "" : (parsedAmount !== null && Number.isFinite(parsedAmount) ? parsedAmount : "");
             } else if (field === "confirmed") state.importRows[index].confirmed = input.checked;
+            else if (field === "description" && event.type === "blur") {
+              state.importRows[index].description = Core.normalizeDetailSeparators(input.value);
+              input.value = state.importRows[index].description;
+            }
             else state.importRows[index][field] = input.value;
             if (field === "dueDate" && methodRequiresDate(state.importRows[index].remittanceType)) {
               state.importRows[index].remittanceDate = input.value;
@@ -1218,6 +1240,9 @@
           };
           input.addEventListener("input", update);
           input.addEventListener("change", update);
+          if (input.dataset.importField === "description") {
+            bindDetailSeparator(input, () => update({ type: "blur" }));
+          }
           if (input.dataset.importField === "amount") {
             input.addEventListener("blur", () => {
               const parsedAmount = parseReviewAmount(input.value);
@@ -1406,7 +1431,7 @@
                 <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(receipt.amount))}">
               </td>
               <td class="description-cell" data-label="Descrição / Origem">
-                <input aria-label="Descrição do recebimento" type="text" maxlength="600" placeholder="Cliente, depósito, transferência..." data-field="description" value="${escapeHTML(receipt.description || "")}">
+                <input aria-label="Descrição do recebimento" type="text" maxlength="600" placeholder="Cliente  depósito  transferência (dois espaços viram |)" data-field="description" value="${escapeHTML(receipt.description || "")}">
               </td>
               <td class="col-center" data-label="Confirmado">
                 <label class="confirm-toggle" title="Recebimento confirmado">
@@ -1427,6 +1452,9 @@
           const field = input.dataset.field;
           input.addEventListener("change", updateReceiptFromInput);
           if (field !== "date") input.addEventListener("input", updateReceiptFromInput);
+          if (field === "description") {
+            bindDetailSeparator(input, () => updateReceiptFromInput({ target: input }));
+          }
           if (field === "amount") {
             input.addEventListener("blur", () => {
               const receipt = getCompanyReceipts(state.draft.companies[state.activeCompany])[Number(input.closest("[data-receipt]").dataset.receipt)];
@@ -1680,7 +1708,7 @@
                 <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(payment.amount))}">
               </td>
               <td class="description-cell" data-label="Descrição / Fornecedor">
-                <input aria-label="Descrição" type="text" maxlength="600" placeholder="Fornecedor, nota fiscal, histórico..." data-field="description" value="${escapeHTML(payment.description || "")}">
+                <input aria-label="Descrição" type="text" maxlength="600" placeholder="Fornecedor  nota fiscal  histórico (dois espaços viram |)" data-field="description" value="${escapeHTML(payment.description || "")}">
               </td>
               <td data-label="Situação">
                 <select aria-label="Situação" data-field="status">
@@ -1756,6 +1784,9 @@
               updateWhatsAppPreview();
               scheduleAutoSave();
             });
+          }
+          if (field === "description") {
+            bindDetailSeparator(input, () => updatePaymentFromInput({ target: input }));
           }
           if (input.dataset.field === "amount") {
             input.addEventListener("input", updatePaymentDateTotals);
@@ -4018,7 +4049,7 @@
               $("newPaymentAmountInput").focus();
               return;
             }
-            const descVal = String($("newPaymentDescriptionInput").value || "").trim();
+            const descVal = Core.normalizeDetailSeparators($("newPaymentDescriptionInput").value || "");
             if (!descVal) {
               notify("Informe a descrição / fornecedor.", true);
               $("newPaymentDescriptionInput").focus();
