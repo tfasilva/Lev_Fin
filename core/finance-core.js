@@ -280,6 +280,28 @@
   /* Datas do detalhe: dias úteis do período (com ou sem movimento, como
      antes) MAIS qualquer dia com movimento dentro do período — incluindo
      sábado/domingo. Assim detalhe e totais reconciliam. */
+  /* Sexta-feira da semana (segunda a domingo) da data informada. */
+  function fridayOfWeekISO(isoDate) {
+    if (!isValidISODate(isoDate)) return null;
+    const week = weekRangeForISODate(isoDate);
+    return week ? addDaysISO(week.startDate, 4) : null;
+  }
+
+  /* Período automático do levantamento (regra do Thiago, 13/12/2026):
+     a data inicial segue a primeira data lançada e a data final segue
+     a última data lançada ou até o fim da semana (sexta-feira), o que
+     for maior. Lançamento no sábado/domingo ou na semana seguinte
+     estende o fim até ele. Sem lançamento, não há período automático
+     (null) e quem chama mantém o período atual. */
+  function autoPeriodForDates(dates) {
+    const valid = [...new Set((dates || []).filter(isValidISODate))].sort();
+    if (!valid.length) return null;
+    const startDate = valid[0];
+    const lastDate = valid[valid.length - 1];
+    const friday = fridayOfWeekISO(lastDate);
+    return { startDate, endDate: friday && friday > lastDate ? friday : lastDate };
+  }
+
   function detailDates(period, movementDates) {
     const movements = [...new Set((movementDates || []).filter(isValidISODate))].sort();
     if (!hasPeriod(period)) return movements;
@@ -788,6 +810,8 @@
     addDaysISO,
     isWeekendISO,
     detailDates,
+    fridayOfWeekISO,
+    autoPeriodForDates,
     reportPendencies,
     isClosedReport,
     frozenTotalsFor,

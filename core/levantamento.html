@@ -62,7 +62,7 @@
       <div class="panel-heading">
         <div>
           <h2 class="panel-title">📅 Período do Levantamento</h2>
-          <p class="panel-description">Informe a data inicial, final e o horário de corte do levantamento <strong>da empresa selecionada</strong> (cada aba tem seu próprio período).</p>
+          <p class="panel-description">O período <strong>da empresa selecionada</strong> segue os lançamentos: data inicial na primeira data lançada e data final na última data lançada ou até a sexta-feira da semana. O horário de corte é a hora em que você copiar os dados da empresa para enviar. Ajustar as datas na mão pausa o automático nesta empresa.</p>
         </div>
       </div>
       <div class="field-grid period-grid">
@@ -77,6 +77,10 @@
         <div class="field">
           <label for="referenceTime">Horário de Referência (Corte)</label>
           <input id="referenceTime" type="time">
+        </div>
+        <div class="field period-auto-field">
+          <label aria-hidden="true">&nbsp;</label>
+          <button type="button" class="button secondary" id="autoPeriodButton">Período automático</button>
         </div>
       </div>
     </section>

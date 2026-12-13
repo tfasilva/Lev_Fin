@@ -373,7 +373,9 @@
               receipts: [],
               startDate: "",
               endDate: "",
-              referenceTime: ""
+              referenceTime: "",
+              periodManual: false,
+              copiedAtISO: ""
             };
           })
         };
@@ -577,6 +579,10 @@
 
         const balanceCents = Number.isSafeInteger(company.balanceCents) ? company.balanceCents : Core.centsFromValue(balance);
         const normalized = { name, bankName, balance: balanceCents / 100, balanceCents, payments, receipts, startDate, endDate, referenceTime };
+        if (typeof company.periodManual === "boolean") normalized.periodManual = company.periodManual;
+        if (typeof company.copiedAtISO === "string" && !Number.isNaN(Date.parse(company.copiedAtISO))) {
+          normalized.copiedAtISO = new Date(company.copiedAtISO).toISOString();
+        }
         if (typeof company.balanceUpdatedAt === "string" && company.balanceUpdatedAt.length <= 64) {
           normalized.balanceUpdatedAt = company.balanceUpdatedAt;
         }
@@ -965,12 +971,23 @@
         return isoDate ? isoDate[0] : "";
       }
 
+      /* Lançamento manual indica como o Master paga: "Por PIX" ou
+         "Por Boleto" logo após "Lançamento Manual" (Thiago, 13/12/2026).
+         Sem tipo escolhido (Fila Lanç.), não inventa sufixo. */
+      function manualTypeSuffix(payment) {
+        if (paymentRemittanceType(payment) !== "manual") return "";
+        const manualType = String((payment && payment.manualType) || "").trim();
+        if (/^pix$/i.test(manualType)) return " Por PIX";
+        if (/^boleto$/i.test(manualType)) return " Por Boleto";
+        return "";
+      }
+
       function remittanceLabel(payment) {
         const type = paymentRemittanceType(payment);
         const cfg = getRemittanceMethodConfig(type);
         if (!cfg) return type || "|";
         const base = cfg.label.replace(/^[^\p{L}\p{N}]+/u, "").trim() || cfg.label;
-        if (!cfg.requiresDate) return base;
+        if (!cfg.requiresDate) return base + manualTypeSuffix(payment);
         const date = paymentRemittanceDate(payment);
         return `${base}${date ? ` - ${dateShort(date)}` : ""}`;
       }
@@ -1050,20 +1067,37 @@
         return cents === null ? null : cents / 100;
       }
 
+      function companyMovementDates(company) {
+        return [
+          ...((company && company.payments) || []).map((payment) => payment.dueDate),
+          ...getCompanyReceipts(company || {}).map((receipt) => receipt.date)
+        ].filter((date) => Core.isValidISODate(date));
+      }
+
+      /* Período automático (regra do Thiago, 13/12/2026): data inicial
+         na primeira data lançada e data final na última data lançada ou
+         até a sexta-feira da semana, o que for maior. Só sincroniza a
+         empresa do rascunho atual — histórico/backup não é reescrito.
+         Ajuste manual nas datas marca periodManual e a regra para de
+         mexer até ele tocar em "Período automático". Sem lançamento,
+         mantém o período atual. */
       function autoAdjustCompanyPeriod(company) {
-        if (!company) return;
-        if (company.startDate && company.endDate) return;
-        const validDates = [
-          ...(company.payments || []).map((p) => p.dueDate),
-          ...getCompanyReceipts(company).map((r) => r.date)
-        ].filter((d) => Core.isValidISODate(d)).sort();
-        if (!validDates.length) return;
-        if (!company.startDate) company.startDate = validDates[0];
-        if (!company.endDate) company.endDate = validDates[validDates.length - 1];
-        if (state.draft && state.draft.companies[state.activeCompany] === company) {
-          $("startDate").value = company.startDate;
-          $("endDate").value = company.endDate;
+        if (!company || company.periodManual === true) return false;
+        if (!state.draft || !state.draft.companies.includes(company)) return false;
+        const auto = Core.autoPeriodForDates(companyMovementDates(company));
+        if (!auto) return false;
+        const changed = company.startDate !== auto.startDate || company.endDate !== auto.endDate;
+        company.startDate = auto.startDate;
+        company.endDate = auto.endDate;
+        if (state.draft.companies[state.activeCompany] === company) {
+          state.draft.startDate = auto.startDate;
+          state.draft.endDate = auto.endDate;
+          const startInput = $("startDate");
+          const endInput = $("endDate");
+          if (startInput) startInput.value = auto.startDate;
+          if (endInput) endInput.value = auto.endDate;
         }
+        return changed;
       }
 
       function updatePeriodFromOcrRows(rows) {
@@ -1877,6 +1911,8 @@
           if (statusOrder !== 0) return statusOrder;
           const remOrder = remittanceSortOrder(a) - remittanceSortOrder(b);
           if (remOrder !== 0) return remOrder;
+          const manualOrder = manualTypeSuffix(a).localeCompare(manualTypeSuffix(b));
+          if (manualOrder !== 0) return manualOrder;
           return sortRows(a, b, state.paymentSort);
         });
 
@@ -1896,7 +1932,7 @@
           // Chave de subtotal por dia + situação + método no banco
           const remType = paymentRemittanceType(payment) || "";
           const isRemReq = statusRequiresRemittance(payment.status);
-          const methodKey = `${date}__${payment.status}__${isRemReq ? remType : "none"}`;
+          const methodKey = `${date}__${payment.status}__${isRemReq ? remType + manualTypeSuffix(payment) : "none"}`;
           dateMethodTotals.set(methodKey, (dateMethodTotals.get(methodKey) || 0) + amount);
         });
 
@@ -1918,11 +1954,11 @@
               <th class="col-title">Ações</th>
             </tr>` : "";
           const isLastOfDate = index === paymentsToRender.length - 1 || paymentsToRender[index + 1].dueDate !== payment.dueDate;
-          const currentMethodKey = `${payment.dueDate || ""}__${payment.status}__${needsRemittance ? remType : "none"}`;
+          const currentMethodKey = `${payment.dueDate || ""}__${payment.status}__${needsRemittance ? remType + manualTypeSuffix(payment) : "none"}`;
           const nextPayment = index < paymentsToRender.length - 1 ? paymentsToRender[index + 1] : null;
           const nextNeedsRem = nextPayment ? statusRequiresRemittance(nextPayment.status) : false;
           const nextRemType = nextPayment ? (paymentRemittanceType(nextPayment) || firstRemittanceId()) : "";
-          const nextMethodKey = nextPayment ? `${nextPayment.dueDate || ""}__${nextPayment.status}__${nextNeedsRem ? nextRemType : "none"}` : null;
+          const nextMethodKey = nextPayment ? `${nextPayment.dueDate || ""}__${nextPayment.status}__${nextNeedsRem ? nextRemType + manualTypeSuffix(nextPayment) : "none"}` : null;
           const isLastOfMethod = currentMethodKey !== nextMethodKey;
 
           const methodSubtotal = dateMethodTotals.get(currentMethodKey) || 0;
@@ -2247,24 +2283,29 @@
             const balUpdatedEl = $("balanceUpdatedAt");
             if (balUpdatedEl) balUpdatedEl.textContent = `Atualizado em ${company.balanceUpdatedAt}`;
           }
-          company.startDate = $("startDate").value;
-          company.endDate = $("endDate").value;
+          if (company.periodManual === true) {
+            company.startDate = $("startDate").value;
+            company.endDate = $("endDate").value;
+          } else {
+            autoAdjustCompanyPeriod(company);
+          }
           company.referenceTime = $("referenceTime").value;
         }
       }
 
       function readMetadata() {
         if (!state.draft) return;
-        state.draft.startDate = $("startDate").value;
-        state.draft.endDate = $("endDate").value;
-        state.draft.referenceTime = $("referenceTime").value;
-        // Período individual por empresa (lançamento individual)
         const activeCompany = state.draft.companies[state.activeCompany];
-        if (activeCompany) {
+        if (activeCompany && activeCompany.periodManual === true) {
           activeCompany.startDate = $("startDate").value;
           activeCompany.endDate = $("endDate").value;
-          activeCompany.referenceTime = $("referenceTime").value;
+        } else if (activeCompany) {
+          autoAdjustCompanyPeriod(activeCompany);
         }
+        if (activeCompany) activeCompany.referenceTime = $("referenceTime").value;
+        state.draft.startDate = activeCompany ? activeCompany.startDate || $("startDate").value : $("startDate").value;
+        state.draft.endDate = activeCompany ? activeCompany.endDate || $("endDate").value : $("endDate").value;
+        state.draft.referenceTime = $("referenceTime").value;
         readActiveCompany();
       }
 
@@ -3042,21 +3083,13 @@
       }
 
       function getCompanyPeriod(company) {
-        const paymentDates = [
-          ...(company.payments || []).map((p) => p.dueDate),
-          ...getCompanyReceipts(company).map((r) => r.date)
-        ].filter(Boolean).sort();
-        const firstCreatedPayment = (company.payments || [])
-          .filter((payment) => payment.createdAt)
-          .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))[0];
-        const firstCreatedTime = firstCreatedPayment?.createdAt
-          ? new Date(firstCreatedPayment.createdAt).toTimeString().slice(0, 5)
-          : "";
-        // Período individual da empresa tem prioridade; cai para o geral se vazio
+        autoAdjustCompanyPeriod(company);
+        const paymentDates = companyMovementDates(company).sort();
+        // Automático segue os lançamentos; manual preserva o ajuste dele.
         return {
           startDate: company.startDate || paymentDates[0] || state.draft.startDate,
           endDate: company.endDate || paymentDates[paymentDates.length - 1] || state.draft.endDate,
-          referenceTime: company.referenceTime || firstCreatedTime || state.draft.referenceTime
+          referenceTime: company.referenceTime || state.draft.referenceTime || ""
         };
       }
 
@@ -3154,10 +3187,10 @@
             const needsRemittance = statusRequiresRemittance(payment.status);
             const type = needsRemittance ? paymentRemittanceType(payment) : "";
             const remittanceDate = needsRemittance && methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
-            const key = `${payment.status}_${type}_${remittanceDate}`;
+            const key = `${payment.status}_${type}${manualTypeSuffix(payment)}_${remittanceDate}`;
             if (!groupsByKey.has(key)) {
               const methodConfig = type ? getRemittanceMethodConfig(type) : null;
-              const label = `${getStatusConfig(payment.status).label}${methodConfig ? " · " + methodConfig.label : ""}${remittanceDate ? " " + dateBR(remittanceDate) : ""}`;
+              const label = `${getStatusConfig(payment.status).label}${methodConfig ? " · " + methodConfig.label + manualTypeSuffix(payment) : ""}${remittanceDate ? " " + dateBR(remittanceDate) : ""}`;
               groupsByKey.set(key, {
                 kind: statusCountAs(payment.status),
                 label,
@@ -3226,7 +3259,7 @@
           ...focus.payments.map((payment) => {
             const methodConfig = statusRequiresRemittance(payment.status)
               ? getRemittanceMethodConfig(paymentRemittanceType(payment)) : null;
-            const methodLabel = methodConfig ? methodConfig.label.replace(/^\S+\s+/, "") : "";
+            const methodLabel = methodConfig ? methodConfig.label.replace(/^\S+\s+/, "") + manualTypeSuffix(payment) : "";
             const statusLabel = getStatusConfig(payment.status).label.replace(/^\S+\s+/, "");
             return {
               cents: Core.amountCentsOf(payment),
@@ -3249,7 +3282,7 @@
           ["✴️ A Autorizar", focusKindCents("open")]
         ].filter(([, cents]) => cents);
         const width = 1080;
-        const height = (hasReceipts ? 1180 : 1006) + shown.length * 64 + (items.length > shown.length ? 56 : 0) + (focusSubtotals.length ? 54 : 0);
+        const height = (hasReceipts ? 1226 : 1052) + shown.length * 64 + (items.length > shown.length ? 56 : 0) + (focusSubtotals.length ? 54 : 0);
         const canvas = document.createElement("canvas");
         canvas.width = width; canvas.height = height;
         const ctx = canvas.getContext("2d");
@@ -3273,6 +3306,9 @@
         ctx.fillText(companyName.slice(0, 34), 56, y); y += 52;
         const bank = getCompanyBankName(company);
         if (bank) { ctx.fillStyle = muted; ctx.font = "500 34px system-ui, sans-serif"; ctx.fillText(bank.slice(0, 44), 56, y); y += 30; }
+        const cardPeriod = getCompanyPeriod(company);
+        ctx.fillStyle = muted; ctx.font = "500 32px system-ui, sans-serif";
+        ctx.fillText(`Período: ${dateBR(cardPeriod.startDate)} a ${dateBR(cardPeriod.endDate)}${cardPeriod.referenceTime ? " · Corte " + cardPeriod.referenceTime : ""}`, 56, y + 16); y += 46;
         y += 26;
         const balanceBox = (label, cents, color) => {
           ctx.fillStyle = "#f2f6fc"; ctx.strokeStyle = line; ctx.lineWidth = 2;
@@ -3335,6 +3371,8 @@
       async function shareCompanyCard() {
         const company = state.draft && state.draft.companies[state.activeCompany];
         if (!company) return;
+        stampCompanyCopyTime(company);
+        updateWhatsAppPreview(); scheduleAutoSave();
         const blob = await buildCompanyCardBlob(company, state.activeCompany);
         const fileName = `levantamento-${(company.name || "empresa").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`;
         const preview = $("companyCardPreview");
@@ -3357,17 +3395,39 @@
         notify("Cartão baixado em imagem. Anexe no WhatsApp para enviar.");
       }
 
+      /* Horário de referência = hora em que ele copiou os dados da
+         empresa para enviar (regra do Thiago, 13/12/2026). Copiar,
+         enviar pelo WhatsApp, baixar o .txt ou compartilhar o cartão
+         carimba copiedAtISO/referenceTime naquele momento; a prévia
+         mostra o último carimbo (antes da primeira cópia, a hora
+         atual como provisória) e a próxima cópia atualiza. */
+      function stampCompanyCopyTime(company, when = new Date()) {
+        if (!company) return when;
+        company.copiedAtISO = when.toISOString();
+        company.referenceTime = when.toTimeString().slice(0, 5);
+        if (state.draft && state.draft.companies[state.activeCompany] === company) {
+          state.draft.referenceTime = company.referenceTime;
+          const input = $("referenceTime");
+          if (input) input.value = company.referenceTime;
+        }
+        return when;
+      }
+
+      function stampAllCompaniesCopyTime(when = new Date()) {
+        (state.draft ? state.draft.companies : []).forEach((company) => stampCompanyCopyTime(company, when));
+        if (state.draft) state.draft.referenceTime = when.toTimeString().slice(0, 5);
+        return when;
+      }
+
       function formatWhatsAppPeriodHeader(company = null) {
         const period = company ? getCompanyPeriod(company) : state.draft;
         const start = dateBR(period.startDate);
         const end = dateBR(period.endDate);
-        const now = new Date();
-        const nowDay = String(now.getDate()).padStart(2, "0");
-        const nowMonth = String(now.getMonth() + 1).padStart(2, "0");
-        const nowYear = String(now.getFullYear());
-        const nowHours = String(now.getHours()).padStart(2, "0");
-        const nowMinutes = String(now.getMinutes()).padStart(2, "0");
-        const dateTimeStr = `${nowDay}/${nowMonth}/${nowYear} | ${nowHours}:${nowMinutes}`;
+        const copiedAt = company && typeof company.copiedAtISO === "string"
+          ? new Date(company.copiedAtISO) : null;
+        const when = copiedAt && !Number.isNaN(copiedAt.getTime()) ? copiedAt : new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        const dateTimeStr = `${pad(when.getDate())}/${pad(when.getMonth() + 1)}/${when.getFullYear()} | ${pad(when.getHours())}:${pad(when.getMinutes())}`;
 
         const periodDatesStr = (start && end && start !== "|" && end !== "|")
           ? (start === end ? start : `${start} a ${end}`)
@@ -3404,7 +3464,9 @@
       }
 
       async function copyWhatsApp() {
+        stampAllCompaniesCopyTime();
         const text = formatWhatsApp();
+        updateWhatsAppPreview(); scheduleAutoSave();
         if (!navigator.clipboard || !navigator.clipboard.writeText) {
           throw new Error("A cópia automática não está disponível neste navegador. Use a opção 'Baixar .txt'.");
         }
@@ -3415,8 +3477,10 @@
       async function copyCompanyWhatsApp() {
         const company = state.draft && state.draft.companies[state.activeCompany];
         if (!company) return;
+        stampCompanyCopyTime(company);
         const header = state.activeCompany === 0 ? [...formatWhatsAppPeriodHeader(company), ""] : [];
         const text = [...header, ...formatCompanyWhatsApp(company, state.activeCompany)].join("\n");
+        updateWhatsAppPreview(); scheduleAutoSave();
         if (!navigator.clipboard || !navigator.clipboard.writeText) {
           throw new Error("A cópia automática não está disponível neste navegador.");
         }
@@ -3464,12 +3528,16 @@
       }
 
       function openWhatsApp() {
+        stampAllCompaniesCopyTime();
         const text = formatWhatsApp();
+        updateWhatsAppPreview(); scheduleAutoSave();
         window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
       }
 
       function downloadWhatsApp() {
+        stampAllCompaniesCopyTime();
         const text = formatWhatsApp();
+        updateWhatsAppPreview(); scheduleAutoSave();
         const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
@@ -3975,7 +4043,7 @@
         readActiveCompany();
         state.companies.push({ name: "", bankName: "" });
         state.draft.companies.push({ name: "", bankName: "", balance: 0,
-              balanceCents: 0, payments: [], receipts: [], startDate: "", endDate: "", referenceTime: "" });
+              balanceCents: 0, payments: [], receipts: [], startDate: "", endDate: "", referenceTime: "", periodManual: false, copiedAtISO: "" });
         renderCompanySettings();
         renderTabs();
         scheduleAutoSave();
@@ -4310,6 +4378,12 @@
             const value = event.target.value;
             if ((id === "startDate" || id === "endDate") && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
             if (id === "referenceTime" && value && !/^\d{2}:\d{2}$/.test(value)) return;
+            // Ajuste manual nas datas: a regra automática para de mexer
+            // nesta empresa até ele tocar em "Período automático".
+            if (id === "startDate" || id === "endDate") {
+              const active = state.draft && state.draft.companies[state.activeCompany];
+              if (active) active.periodManual = true;
+            }
             readMetadata();
             renderPayments();
             renderReceipts();
@@ -4317,6 +4391,18 @@
             updateWhatsAppPreview();
             scheduleAutoSave();
           });
+        });
+
+        const autoPeriodButton = $("autoPeriodButton");
+        if (autoPeriodButton) autoPeriodButton.addEventListener("click", () => {
+          const active = state.draft && state.draft.companies[state.activeCompany];
+          if (!active) return;
+          active.periodManual = false;
+          const changed = autoAdjustCompanyPeriod(active);
+          renderPayments(); renderReceipts(); renderOverview(); updateWhatsAppPreview(); scheduleAutoSave();
+          notify(changed || companyMovementDates(active).length
+            ? "Período automático: primeira data lançada até a última ou a sexta-feira."
+            : "Sem lançamento ainda: o período segue os lançamentos quando eles entrarem.");
         });
 
         $("searchPaymentsInput").addEventListener("input", (e) => {
@@ -4494,7 +4580,9 @@
         $("copyPreviewHeaderButton").addEventListener("click", async () => {
           const company = state.draft && state.draft.companies[state.activeCompany];
           if (!company) return;
+          stampCompanyCopyTime(company);
           const text = formatWhatsAppPeriodHeader(company).join("\n");
+          updateWhatsAppPreview(); scheduleAutoSave();
           if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
           await navigator.clipboard.writeText(text);
           notify("Cabeçalho do levantamento copiado!");
@@ -4503,7 +4591,9 @@
           const company = state.draft && state.draft.companies[state.activeCompany];
           if (!company) return;
           // Copia apenas os dados da empresa (corpo), sem o cabeçalho do período
+          stampCompanyCopyTime(company);
           const text = formatCompanyWhatsApp(company, state.activeCompany).join("\n");
+          updateWhatsAppPreview(); scheduleAutoSave();
           if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
           await navigator.clipboard.writeText(text);
           notify(`Dados da empresa ${company.name} copiados!`);
@@ -4511,7 +4601,9 @@
         $("copyPreviewObservationButton").addEventListener("click", async () => {
           const company = state.draft && state.draft.companies[state.activeCompany];
           if (!company) return;
+          stampCompanyCopyTime(company);
           const text = calculateCompanyObservation(company);
+          updateWhatsAppPreview(); scheduleAutoSave();
           if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
           await navigator.clipboard.writeText(text);
           notify(`Observação do saldo da empresa ${company.name} copiada!`);

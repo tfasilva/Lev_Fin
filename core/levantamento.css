@@ -445,9 +445,11 @@
     }
     /* Período: caixas dimensionadas ao conteúdo (data/hora), sem sobra */
     .field-grid.period-grid {
-      grid-template-columns: 168px 168px 168px;
+      grid-template-columns: 168px 168px 168px auto;
       justify-content: start;
+      align-items: end;
     }
+    .period-auto-field .button { height: 40px; white-space: nowrap; }
     @media (max-width: 640px) {
       .period-grid { grid-template-columns: 1fr 1fr; }
       .period-grid .field:last-child { grid-column: span 2; max-width: 220px; }
