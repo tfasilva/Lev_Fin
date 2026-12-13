@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; child-src blob:; connect-src 'self' https://cdn.jsdelivr.net blob: data:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; manifest-src 'self'; media-src 'self' blob: data:">
   <meta name="theme-color" content="#102a24">
   <title>LevFin — Levantamento Financeiro</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -12,10 +13,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="LevFin">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=20261212-fase1">
 </head>
 <body>
-  <main class="shell">
+  <main class="shell" id="appShell" inert aria-hidden="true">
     <!-- Topbar -->
     <header class="topbar">
       <div class="brand">
@@ -304,7 +305,7 @@
       <div class="panel-heading">
         <div>
           <h2 class="panel-title">🗂️ Histórico de Levantamentos Salvos</h2>
-          <p class="panel-description">Histórico armazenado com segurança no banco de dados local do seu navegador (IndexedDB).</p>
+          <p class="panel-description">Histórico armazenado localmente neste navegador (localStorage, em texto claro). A trava protege contra uso casual, não contra acesso técnico ao perfil do navegador.</p>
         </div>
       </div>
       <div class="history-list" id="historyList">
@@ -403,40 +404,91 @@
         <hr style="border: none; border-top: 1px solid var(--line); margin: 24px 0;">
 
         <h4 style="margin: 0 0 10px 0; font-size: 14px;">Cópia de Segurança (Backup Completo)</h4>
-        <p style="margin: 0 0 14px 0; font-size: 12px; color: var(--muted);">Exporte todos os relatórios salvos e configurações para um arquivo .json seguro, ou restaure em outro computador:</p>
+        <p style="margin: 0 0 14px 0; font-size: 12px; color: var(--muted);">Exporte os relatórios salvos e configurações para um arquivo JSON em texto claro, sem criptografia, ou restaure em outro computador. Guarde o backup em local privado e só restaure arquivos de fonte confiável:</p>
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
           <button class="button small" id="backupExportBtn" type="button">⬇️ Baixar Backup JSON</button>
           <input class="hidden" id="backupImportInput" type="file" accept=".json">
           <button class="button small" id="backupImportBtn" type="button">⬆️ Restaurar Backup JSON</button>
+        </div>
+
+        <hr style="border: none; border-top: 1px solid var(--line); margin: 24px 0;">
+
+        <h4 style="margin: 0 0 10px 0; font-size: 14px;">Senhas de Acesso (Master e Operacional)</h4>
+        <p style="margin: 0 0 14px 0; font-size: 12px; color: var(--muted);">Informe a senha Master atual e preencha somente a(s) nova(s) senha(s) que deseja trocar. Mínimo de 8 caracteres; Master e Operacional devem ser diferentes. As senhas não são gravadas em texto claro.</p>
+        <div class="password-change-grid">
+          <label>Senha Master atual
+            <span class="password-field"><input id="changeCurrentMasterPasswordInput" type="password" autocomplete="current-password"><button type="button" class="password-toggle" data-target="changeCurrentMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button></span>
+          </label>
+          <label>Nova senha Master
+            <span class="password-field"><input id="changeMasterPasswordInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button></span>
+          </label>
+          <label>Confirmar nova senha Master
+            <span class="password-field"><input id="changeMasterPasswordConfirmInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeMasterPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button></span>
+          </label>
+          <label>Nova senha Operacional
+            <span class="password-field"><input id="changeOperationalPasswordInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeOperationalPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button></span>
+          </label>
+          <label>Confirmar nova senha Operacional
+            <span class="password-field"><input id="changeOperationalPasswordConfirmInput" type="password" autocomplete="new-password"><button type="button" class="password-toggle" data-target="changeOperationalPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button></span>
+          </label>
+        </div>
+        <div style="margin-top: 14px;">
+          <button class="button small primary" id="changeAccessPasswordsBtn" type="button">Trocar senha(s) de acesso</button>
         </div>
       </div>
     </details>
   </main>
 
   <!-- Overlay de Proteção e Acesso Global -->
-  <div class="app-lock-overlay hidden" id="appLockOverlay" role="dialog" aria-modal="true" aria-labelledby="appLockTitle">
+  <div class="app-lock-overlay" id="appLockOverlay" role="dialog" aria-modal="true" aria-labelledby="appLockTitle">
     <div class="app-lock-modal">
       <div class="app-lock-icon">🔒</div>
       <h2 class="app-lock-title" id="appLockTitle">Acesso Protegido — LevFin</h2>
-      <p class="app-lock-subtitle">Digite a senha de segurança para desbloquear o manuseio do sistema e das configurações.</p>
-      <form class="app-lock-form" id="appLockForm" onsubmit="return false;">
-        <div class="app-lock-input-wrap">
-          <input class="app-lock-input" id="appLockPasswordInput" type="password" placeholder="Digite sua senha de acesso" autocomplete="current-password" autofocus>
-          <button type="button" class="password-toggle" data-target="appLockPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+      <p class="app-lock-subtitle" id="appLockSubtitle">Digite a senha Master ou Operacional para desbloquear o sistema.</p>
+      <form class="app-lock-form" id="appLockForm">
+        <div id="appLockLoginFields">
+          <label class="app-lock-label" for="appLockPasswordInput">Senha de acesso</label>
+          <div class="app-lock-input-wrap">
+            <input class="app-lock-input" id="appLockPasswordInput" type="password" placeholder="Digite sua senha de acesso" autocomplete="current-password">
+            <button type="button" class="password-toggle" data-target="appLockPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+          </div>
         </div>
-        <div class="app-lock-error hidden" id="appLockError"></div>
-        <button class="button primary app-lock-button" id="appUnlockBtn" type="button">Desbloquear Sistema</button>
+        <div id="appLockSetupFields" class="hidden">
+          <label class="app-lock-label" for="setupMasterPasswordInput">Nova senha Master (mínimo 8 caracteres)</label>
+          <div class="app-lock-input-wrap">
+            <input class="app-lock-input" id="setupMasterPasswordInput" type="password" autocomplete="new-password">
+            <button type="button" class="password-toggle" data-target="setupMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+          </div>
+          <label class="app-lock-label" for="setupMasterPasswordConfirmInput">Confirmar senha Master</label>
+          <div class="app-lock-input-wrap">
+            <input class="app-lock-input" id="setupMasterPasswordConfirmInput" type="password" autocomplete="new-password">
+            <button type="button" class="password-toggle" data-target="setupMasterPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+          </div>
+          <label class="app-lock-label" for="setupOperationalPasswordInput">Nova senha Operacional (mínimo 8 caracteres)</label>
+          <div class="app-lock-input-wrap">
+            <input class="app-lock-input" id="setupOperationalPasswordInput" type="password" autocomplete="new-password">
+            <button type="button" class="password-toggle" data-target="setupOperationalPasswordInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+          </div>
+          <label class="app-lock-label" for="setupOperationalPasswordConfirmInput">Confirmar senha Operacional</label>
+          <div class="app-lock-input-wrap">
+            <input class="app-lock-input" id="setupOperationalPasswordConfirmInput" type="password" autocomplete="new-password">
+            <button type="button" class="password-toggle" data-target="setupOperationalPasswordConfirmInput" aria-label="Mostrar senha" title="Mostrar senha">👁</button>
+          </div>
+          <p class="app-lock-note">Guarde as senhas em local seguro. Como os dados ficam neste navegador, esquecer a senha Master pode exigir reconfigurar o acesso local.</p>
+        </div>
+        <div class="app-lock-error hidden" id="appLockError" role="alert"></div>
+        <button class="button primary app-lock-button" id="appUnlockBtn" type="submit">Desbloquear Sistema</button>
       </form>
     </div>
   </div>
 
-  <footer class="app-footer">Criado por Thiago de Freitas (contato: <a href="mailto:tfasilva92@gmail.com">tfasilva92@gmail.com</a>)</footer>
+  <footer class="app-footer" inert aria-hidden="true">Criado por Thiago de Freitas (contato: <a href="mailto:tfasilva92@gmail.com">tfasilva92@gmail.com</a>)</footer>
 
   <!-- Notificação Toast -->
   <div class="notice hidden" id="notice" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=20261204-receipts" defer></script>
-  <dialog class="pdf-dialog" id="pdfDialog" aria-labelledby="pdfDialogTitle">
+  <script src="app.js?v=20261212-fase1" defer></script>
+  <dialog class="pdf-dialog" id="pdfDialog" inert aria-hidden="true" aria-labelledby="pdfDialogTitle">
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">
         <div>
@@ -453,7 +505,7 @@
     </div>
   </dialog>
   <section class="pdf-print-area hidden" id="pdfPrintArea"></section>
-  <dialog class="pdf-dialog new-payment-dialog" id="addPaymentDateDialog" aria-labelledby="addPaymentDateTitle">
+  <dialog class="pdf-dialog new-payment-dialog" id="addPaymentDateDialog" inert aria-hidden="true" aria-labelledby="addPaymentDateTitle">
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">
         <div>

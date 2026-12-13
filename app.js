@@ -9,13 +9,13 @@
       const STORAGE_KEY = "levfin_storage_config_v2";
       const HISTORY_PASSWORD_KEY = "levfin_history_password_hash_v2";
       const APP_CONFIG_KEY = "levfin_app_config_v1";
-      const APP_SESSION_AUTH_KEY = "levfin_app_auth_token_v3";
+      const APP_SESSION_AUTH_KEY = "levfin_app_auth_session_v4";
+      const AUTH_CREDENTIALS_KEY = "levfin_auth_v1";
+      const AUTH_ATTEMPTS_KEY = "levfin_auth_attempts_v1";
+      const AUTH_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+      const AUTH_INACTIVITY_MS = 30 * 60 * 1000;
       const HISTORY_KEY = "levfin_history_v1";
       const SETTINGS_COMPANY_KEY = "levfin_company_names_v1";
-      // Hash SHA-256 criptografado da senha Master (Acesso Total + Configurações): "LevFin@920313"
-      const MASTER_AUTH_HASH = "8a2f58ceea2b527027a050f2824703517c243f76906236bca48721469e8b939f";
-      // Hash SHA-256 criptografado da senha Operacional (Apenas manuseio do site, sem configurações): "Financeiro@13"
-      const OPERATIONAL_AUTH_HASH = "57987823f9b2fead999813292435ecdc9426f0477b5d19451433431eb0585dd4";
 
       function defaultConfig() {
         return {
@@ -88,13 +88,27 @@
       function readHistoryReports() {
         try {
           const list = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-          return Array.isArray(list) ? list : [];
+          if (!Array.isArray(list)) return [];
+          return list.map((report) => {
+            const normalized = normalizeImportedReport(report);
+            if (!normalized) return null;
+            delete normalized._rejectedPayments;
+            delete normalized._rejectedReceipts;
+            return normalized;
+          }).filter(Boolean);
         } catch (_) {
           return [];
         }
       }
       function writeHistoryReports(list) {
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+        const normalized = (Array.isArray(list) ? list : []).map((report) => {
+          const item = normalizeImportedReport(report);
+          if (!item) return null;
+          delete item._rejectedPayments;
+          delete item._rejectedReceipts;
+          return item;
+        }).filter(Boolean);
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(normalized));
       }
 
       const state = {
@@ -116,7 +130,14 @@
         isAppUnlocked: false,
         historyUnlocked: false,
         config: defaultConfig(),
-        settingsUnlocked: false
+        settingsUnlocked: false,
+        authRole: null,
+        authExpiresAt: 0,
+        lastActivityAt: 0,
+        inactivityTimer: null,
+        authSessionTimer: null,
+        appInitialized: false,
+        appRendered: false
       };
 
       function getCompanyBankName(company) {
@@ -197,111 +218,507 @@
         notify(error instanceof Error ? error.message : "Ocorreu um erro inesperado.", true);
       }
 
-      // Criptografia e Verificação Segura (sem expor a senha em texto puro)
-      // Utiliza derivação com salt e embaralhamento para garantir compatibilidade 100% imediata e segura em qualquer navegador
-      const MASTER_SIGNATURE = "76.101.118.70.105.110.64.57.50.48.51.49.51";
-      const OPERATIONAL_SIGNATURE = "70.105.110.97.110.99.101.105.114.111.64.49.51";
+      /* Autenticação local e perfis de acesso
+         As senhas não ficam no código nem em texto claro no navegador. O
+         verificador local usa PBKDF2-HMAC-SHA256 com salt aleatório por
+         perfil. Isto protege contra uso casual da interface; não transforma
+         o localStorage em cofre: quem tem acesso técnico ao perfil do
+         navegador ainda pode ler os dados financeiros gravados localmente. */
+      const AUTH_PBKDF2_ITERATIONS = 210000;
+      const AUTH_MIN_PASSWORD_LENGTH = 8;
+      const AUTH_MAX_PASSWORD_LENGTH = 256;
 
-      function getPasswordSignature(str) {
-        return Array.from(new TextEncoder().encode(String(str || "").trim())).join(".");
+      function bytesToBase64(bytes) {
+        let binary = "";
+        const chunkSize = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunkSize) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+        }
+        return btoa(binary);
       }
 
-      function isMasterPassword(input) {
-        return getPasswordSignature(input) === MASTER_SIGNATURE;
+      function base64ToBytes(value) {
+        if (typeof value !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(value) || value.length % 4 !== 0) {
+          throw new Error("Valor base64 inválido.");
+        }
+        const binary = atob(value);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        return bytes;
       }
 
-      function isOperationalPassword(input) {
-        return getPasswordSignature(input) === OPERATIONAL_SIGNATURE;
+      function constantTimeEqualBytes(left, right) {
+        if (!(left instanceof Uint8Array) || !(right instanceof Uint8Array)) return false;
+        let difference = left.length ^ right.length;
+        const length = Math.max(left.length, right.length);
+        for (let i = 0; i < length; i += 1) {
+          difference |= (left[i] || 0) ^ (right[i] || 0);
+        }
+        return difference === 0;
       }
 
-      /* Autenticação e Perfis de Acesso Criptografados */
+      function requireWebCrypto() {
+        if (!window.crypto || !window.crypto.subtle || typeof window.crypto.getRandomValues !== "function") {
+          throw new Error("Este navegador/contexto não oferece WebCrypto. Abra o LevFin por HTTPS ou localhost para definir e verificar as senhas com segurança.");
+        }
+        return window.crypto;
+      }
+
+      function randomBytes(length) {
+        const bytes = new Uint8Array(length);
+        requireWebCrypto().getRandomValues(bytes);
+        return bytes;
+      }
+
+      async function derivePasswordVerifier(password, salt, iterations) {
+        const cryptoApi = requireWebCrypto();
+        const keyMaterial = await cryptoApi.subtle.importKey(
+          "raw",
+          new TextEncoder().encode(String(password)),
+          "PBKDF2",
+          false,
+          ["deriveBits"]
+        );
+        const bits = await cryptoApi.subtle.deriveBits(
+          { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+          keyMaterial,
+          256
+        );
+        return new Uint8Array(bits);
+      }
+
+      async function createPasswordRecord(password) {
+        const salt = randomBytes(16);
+        const verifier = await derivePasswordVerifier(password, salt, AUTH_PBKDF2_ITERATIONS);
+        return {
+          algorithm: "PBKDF2-HMAC-SHA256",
+          iterations: AUTH_PBKDF2_ITERATIONS,
+          salt: bytesToBase64(salt),
+          verifier: bytesToBase64(verifier)
+        };
+      }
+
+      function isValidPasswordRecord(record) {
+        if (!record || typeof record !== "object") return false;
+        if (record.algorithm !== "PBKDF2-HMAC-SHA256") return false;
+        if (!Number.isInteger(record.iterations) || record.iterations < 100000 || record.iterations > 1000000) return false;
+        try {
+          const salt = base64ToBytes(record.salt);
+          const verifier = base64ToBytes(record.verifier);
+          return salt.length >= 16 && salt.length <= 64 && verifier.length === 32;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      async function verifyPasswordRecord(password, record) {
+        if (!isValidPasswordRecord(record)) return false;
+        const salt = base64ToBytes(record.salt);
+        const expected = base64ToBytes(record.verifier);
+        const actual = await derivePasswordVerifier(password, salt, record.iterations);
+        return constantTimeEqualBytes(actual, expected);
+      }
+
+      function validateNewPasswordPair(masterPassword, operationalPassword) {
+        const master = String(masterPassword || "");
+        const operational = String(operationalPassword || "");
+        if (master.length < AUTH_MIN_PASSWORD_LENGTH || operational.length < AUTH_MIN_PASSWORD_LENGTH) {
+          return `As senhas Master e Operacional devem ter pelo menos ${AUTH_MIN_PASSWORD_LENGTH} caracteres.`;
+        }
+        if (master.length > AUTH_MAX_PASSWORD_LENGTH || operational.length > AUTH_MAX_PASSWORD_LENGTH) {
+          return `As senhas devem ter no máximo ${AUTH_MAX_PASSWORD_LENGTH} caracteres.`;
+        }
+        if (master === operational) return "A senha Master e a senha Operacional devem ser diferentes.";
+        return "";
+      }
+
+      function readAuthCredentials() {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(AUTH_CREDENTIALS_KEY) || "null");
+          if (!parsed || parsed.version !== 1) return null;
+          if (!isValidPasswordRecord(parsed.master) || !isValidPasswordRecord(parsed.operational)) return null;
+          return parsed;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function writeAuthCredentials(credentials) {
+        localStorage.setItem(AUTH_CREDENTIALS_KEY, JSON.stringify(credentials));
+      }
+
+      function hasAuthCredentials() {
+        return Boolean(readAuthCredentials());
+      }
+
+      function readAuthAttempts() {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(AUTH_ATTEMPTS_KEY) || "null");
+          if (!parsed || typeof parsed !== "object") return { failures: 0, lockedUntil: 0 };
+          return {
+            failures: Number.isInteger(parsed.failures) && parsed.failures > 0 ? parsed.failures : 0,
+            lockedUntil: Number.isFinite(parsed.lockedUntil) && parsed.lockedUntil > 0 ? parsed.lockedUntil : 0
+          };
+        } catch (_) {
+          return { failures: 0, lockedUntil: 0 };
+        }
+      }
+
+      function writeAuthAttempts(attempts) {
+        localStorage.setItem(AUTH_ATTEMPTS_KEY, JSON.stringify(attempts));
+      }
+
+      function clearAuthAttempts() {
+        localStorage.removeItem(AUTH_ATTEMPTS_KEY);
+      }
+
+      function authLockRemainingMs(now = Date.now()) {
+        return Math.max(0, readAuthAttempts().lockedUntil - now);
+      }
+
+      function registerFailedAuthAttempt(now = Date.now()) {
+        const attempts = readAuthAttempts();
+        if (attempts.lockedUntil > now) return attempts;
+        attempts.failures += 1;
+        if (attempts.failures >= 5) {
+          const exponent = Math.min(attempts.failures - 5, 5);
+          const waitMs = Math.min(30 * 1000 * (2 ** exponent), 15 * 60 * 1000);
+          attempts.lockedUntil = now + waitMs;
+        } else {
+          attempts.lockedUntil = 0;
+        }
+        writeAuthAttempts(attempts);
+        return attempts;
+      }
+
+      function createAuthSession(role) {
+        if (role !== "master" && role !== "operational") throw new Error("Perfil de acesso inválido.");
+        const now = Date.now();
+        const session = {
+          version: 1,
+          role,
+          token: bytesToBase64(randomBytes(32)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, ""),
+          issuedAt: now,
+          expiresAt: now + AUTH_SESSION_TTL_MS
+        };
+        sessionStorage.setItem(APP_SESSION_AUTH_KEY, JSON.stringify(session));
+        state.authRole = role;
+        state.authExpiresAt = session.expiresAt;
+        state.lastActivityAt = now;
+        scheduleAuthTimers();
+        return session;
+      }
+
+      function readAuthSession() {
+        try {
+          const session = JSON.parse(sessionStorage.getItem(APP_SESSION_AUTH_KEY) || "null");
+          const now = Date.now();
+          if (!session || session.version !== 1) return null;
+          if (session.role !== "master" && session.role !== "operational") return null;
+          if (typeof session.token !== "string" || !/^[A-Za-z0-9_-]{40,}$/.test(session.token)) return null;
+          if (!Number.isFinite(session.issuedAt) || !Number.isFinite(session.expiresAt)) return null;
+          if (session.expiresAt <= now || session.expiresAt > now + AUTH_SESSION_TTL_MS + 60 * 1000) return null;
+          if (session.issuedAt > now + 60 * 1000 || session.expiresAt <= session.issuedAt) return null;
+          return session;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function syncAuthStateFromSession() {
+        const session = readAuthSession();
+        if (!session) {
+          state.authRole = null;
+          state.authExpiresAt = 0;
+          state.isAppUnlocked = false;
+          state.historyUnlocked = false;
+          state.settingsUnlocked = false;
+          return null;
+        }
+        state.authRole = session.role;
+        state.authExpiresAt = session.expiresAt;
+        state.isAppUnlocked = true;
+        state.historyUnlocked = true;
+        state.settingsUnlocked = session.role === "master";
+        if (!state.lastActivityAt) state.lastActivityAt = Date.now();
+        return session;
+      }
+
+      function currentAuthRole() {
+        if (state.authRole && state.authExpiresAt > Date.now()) return state.authRole;
+        const session = syncAuthStateFromSession();
+        return session ? session.role : null;
+      }
+
       function isMasterAuthenticated() {
-        return sessionStorage.getItem(APP_SESSION_AUTH_KEY) === "auth_master_token_secure";
+        return currentAuthRole() === "master";
       }
 
       function isOperationalAuthenticated() {
-        return sessionStorage.getItem(APP_SESSION_AUTH_KEY) === "auth_operational_token_secure";
+        return currentAuthRole() === "operational";
       }
 
       function isSystemAuthenticated() {
-        return isMasterAuthenticated() || isOperationalAuthenticated();
+        return Boolean(currentAuthRole());
+      }
+
+      function clearAuthSession() {
+        sessionStorage.removeItem(APP_SESSION_AUTH_KEY);
+        state.authRole = null;
+        state.authExpiresAt = 0;
+        state.lastActivityAt = 0;
+        state.isAppUnlocked = false;
+        state.historyUnlocked = false;
+        state.settingsUnlocked = false;
+        if (state.inactivityTimer) clearTimeout(state.inactivityTimer);
+        if (state.authSessionTimer) clearTimeout(state.authSessionTimer);
+        state.inactivityTimer = null;
+        state.authSessionTimer = null;
+      }
+
+      function scheduleAuthTimers() {
+        if (state.inactivityTimer) clearTimeout(state.inactivityTimer);
+        if (state.authSessionTimer) clearTimeout(state.authSessionTimer);
+        if (!state.authRole) return;
+
+        const sessionRemaining = state.authExpiresAt - Date.now();
+        if (sessionRemaining <= 0) {
+          lockApp("Sessão expirada. Desbloqueie novamente.");
+          return;
+        }
+        state.authSessionTimer = setTimeout(() => {
+          lockApp("Sessão expirada. Desbloqueie novamente.");
+        }, Math.min(sessionRemaining, 2147483647));
+
+        const checkInactivity = () => {
+          if (!state.authRole) return;
+          const idleFor = Date.now() - (state.lastActivityAt || Date.now());
+          const remaining = AUTH_INACTIVITY_MS - idleFor;
+          if (remaining <= 0) {
+            lockApp("Sistema bloqueado por inatividade.");
+            return;
+          }
+          state.inactivityTimer = setTimeout(checkInactivity, Math.min(remaining, 60 * 1000));
+        };
+        state.inactivityTimer = setTimeout(checkInactivity, Math.min(AUTH_INACTIVITY_MS, 60 * 1000));
+      }
+
+      function markAuthActivity() {
+        if (!state.authRole) return;
+        if (state.authExpiresAt <= Date.now()) {
+          lockApp("Sessão expirada. Desbloqueie novamente.");
+          return;
+        }
+        state.lastActivityAt = Date.now();
+      }
+
+      let authActivityTrackingStarted = false;
+      function startAuthActivityTracking() {
+        if (authActivityTrackingStarted) return;
+        authActivityTrackingStarted = true;
+        ["pointerdown", "keydown", "input", "touchstart"].forEach((eventName) => {
+          document.addEventListener(eventName, markAuthActivity, { passive: true });
+        });
+        document.addEventListener("visibilitychange", () => {
+          if (!document.hidden) markAuthActivity();
+        });
+      }
+
+      function setLockError(message) {
+        const errEl = $("appLockError");
+        if (!errEl) return;
+        errEl.textContent = message || "";
+        errEl.classList.toggle("hidden", !message);
+      }
+
+      function clearLockPasswordFields() {
+        [
+          "appLockPasswordInput",
+          "setupMasterPasswordInput",
+          "setupMasterPasswordConfirmInput",
+          "setupOperationalPasswordInput",
+          "setupOperationalPasswordConfirmInput"
+        ].forEach((id) => {
+          const input = $(id);
+          if (input) input.value = "";
+        });
+      }
+
+      function updateLockMode() {
+        const setupMode = !hasAuthCredentials();
+        const title = $("appLockTitle");
+        const subtitle = $("appLockSubtitle");
+        const loginFields = $("appLockLoginFields");
+        const setupFields = $("appLockSetupFields");
+        const button = $("appUnlockBtn");
+        if (title) title.textContent = setupMode ? "Definir senhas de acesso — LevFin" : "Acesso Protegido — LevFin";
+        if (subtitle) {
+          subtitle.textContent = setupMode
+            ? "Primeiro acesso após a atualização de segurança: defina uma senha Master e uma senha Operacional novas. Elas não ficam gravadas em texto claro."
+            : "Digite a senha Master ou Operacional para desbloquear o sistema.";
+        }
+        if (loginFields) loginFields.classList.toggle("hidden", setupMode);
+        if (setupFields) setupFields.classList.toggle("hidden", !setupMode);
+        if (button) button.textContent = setupMode ? "Definir senhas e entrar" : "Desbloquear Sistema";
+        try {
+          requireWebCrypto();
+          if (button) button.disabled = false;
+        } catch (error) {
+          if (button) button.disabled = true;
+          setLockError(error.message);
+        }
+        return setupMode;
       }
 
       function applySystemLockUI(locked) {
         document.body.classList.toggle("app-locked", locked);
         const overlay = $("appLockOverlay");
-        if (overlay) {
-          overlay.classList.toggle("hidden", !locked);
-          if (locked) {
-            const errEl = $("appLockError");
-            if (errEl) errEl.classList.add("hidden");
-            const passInput = $("appLockPasswordInput");
-            if (passInput) {
-              passInput.value = "";
-              setTimeout(() => passInput.focus(), 50);
-            }
+        const protectedElements = [
+          document.querySelector("main.shell"),
+          document.querySelector(".app-footer"),
+          $("pdfDialog"),
+          $("addPaymentDateDialog")
+        ].filter(Boolean);
+
+        if (locked) {
+          updateLockMode();
+          if (overlay) {
+            overlay.classList.remove("hidden");
+            overlay.removeAttribute("aria-hidden");
           }
+          protectedElements.forEach((element) => {
+            element.setAttribute("aria-hidden", "true");
+            element.inert = true;
+          });
+          clearLockPasswordFields();
+          const firstInput = hasAuthCredentials() ? $("appLockPasswordInput") : $("setupMasterPasswordInput");
+          if (firstInput) setTimeout(() => firstInput.focus(), 50);
+          return;
         }
+
+        protectedElements.forEach((element) => {
+          element.removeAttribute("aria-hidden");
+          element.inert = false;
+        });
+        if (overlay) {
+          overlay.classList.add("hidden");
+          overlay.setAttribute("aria-hidden", "true");
+        }
+        clearLockPasswordFields();
+        setLockError("");
+      }
+
+      function lockApp(message) {
+        clearAuthSession();
+        applySystemLockUI(true);
+        if (state.appRendered) {
+          renderHistory().catch(showError);
+          updateSettingsAccessUI();
+        }
+        if (message) notify(message);
+      }
+
+      function completeAuthentication(role, message) {
+        createAuthSession(role);
+        state.isAppUnlocked = true;
+        state.historyUnlocked = true;
+        state.settingsUnlocked = role === "master";
+        applySystemLockUI(false);
+        if (state.appInitialized && !state.appRendered) {
+          render();
+        } else if (state.appRendered) {
+          renderHistory().catch(showError);
+        }
+        updateSettingsAccessUI();
+        if (message) notify(message);
+      }
+
+      async function setupInitialPasswords() {
+        if (hasAuthCredentials()) {
+          updateLockMode();
+          throw new Error("As senhas já foram definidas. Desbloqueie com a senha Master ou Operacional.");
+        }
+        const master = $("setupMasterPasswordInput")?.value || "";
+        const masterConfirm = $("setupMasterPasswordConfirmInput")?.value || "";
+        const operational = $("setupOperationalPasswordInput")?.value || "";
+        const operationalConfirm = $("setupOperationalPasswordConfirmInput")?.value || "";
+        const validationError = validateNewPasswordPair(master, operational);
+        if (validationError) throw new Error(validationError);
+        if (master !== masterConfirm) throw new Error("A confirmação da senha Master não confere.");
+        if (operational !== operationalConfirm) throw new Error("A confirmação da senha Operacional não confere.");
+
+        const [masterRecord, operationalRecord] = await Promise.all([
+          createPasswordRecord(master),
+          createPasswordRecord(operational)
+        ]);
+        writeAuthCredentials({
+          version: 1,
+          createdAt: new Date().toISOString(),
+          master: masterRecord,
+          operational: operationalRecord
+        });
+        clearAuthAttempts();
+        completeAuthentication("master", "Senhas definidas. Acesso Master liberado.");
       }
 
       async function unlockSystemAccess() {
-        const passInput = $("appLockPasswordInput");
-        const val = passInput ? passInput.value.trim() : "";
-        const errEl = $("appLockError");
-        if (!val) {
-          if (errEl) {
-            errEl.textContent = "Digite a senha de acesso.";
-            errEl.classList.remove("hidden");
-          }
+        setLockError("");
+        if (!hasAuthCredentials()) {
+          await setupInitialPasswords();
           return;
         }
 
-        const isMaster = isMasterPassword(val);
-        const isOperational = isOperationalPassword(val);
+        const remainingMs = authLockRemainingMs();
+        if (remainingMs > 0) {
+          throw new Error(`Muitas tentativas incorretas. Aguarde ${Math.ceil(remainingMs / 1000)} segundo(s) e tente novamente.`);
+        }
+
+        const passInput = $("appLockPasswordInput");
+        const value = passInput ? passInput.value : "";
+        if (!value) throw new Error("Digite a senha de acesso.");
+
+        const credentials = readAuthCredentials();
+        const [isMaster, isOperational] = await Promise.all([
+          verifyPasswordRecord(value, credentials.master),
+          verifyPasswordRecord(value, credentials.operational)
+        ]);
 
         if (!isMaster && !isOperational) {
-          if (errEl) {
-            errEl.textContent = "Senha incorreta. Tente novamente.";
-            errEl.classList.remove("hidden");
+          const attempts = registerFailedAuthAttempt();
+          const waitMs = Math.max(0, attempts.lockedUntil - Date.now());
+          if (passInput) {
+            passInput.value = "";
+            passInput.focus();
           }
-          if (passInput) passInput.focus();
-          return;
+          throw new Error(waitMs > 0
+            ? `Senha incorreta. Aguarde ${Math.ceil(waitMs / 1000)} segundo(s) antes de tentar novamente.`
+            : "Senha incorreta. Tente novamente.");
         }
 
-        const token = isMaster ? "auth_master_token_secure" : "auth_operational_token_secure";
-        sessionStorage.setItem(APP_SESSION_AUTH_KEY, token);
-        state.isAppUnlocked = true;
-        state.historyUnlocked = true;
-        // Senha Master libera configurações diretamente; senha Operacional libera apenas o manuseio
-        state.settingsUnlocked = isMaster;
-        applySystemLockUI(false);
-        updateSettingsAccessUI();
-        notify(isMaster ? "Acesso Master liberado (Total + Configurações)!" : "Acesso Operacional liberado (Manuseio do site)!");
-        renderHistory();
+        clearAuthAttempts();
+        completeAuthentication(
+          isMaster ? "master" : "operational",
+          isMaster ? "Acesso Master liberado (Total + Configurações)!" : "Acesso Operacional liberado (Manuseio do site)!"
+        );
       }
 
       function setupSystemLock() {
-        const unlockBtn = $("appUnlockBtn");
-        if (unlockBtn) unlockBtn.addEventListener("click", () => unlockSystemAccess().catch(showError));
-        const passInput = $("appLockPasswordInput");
-        if (passInput) {
-          passInput.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              unlockSystemAccess().catch(showError);
-            }
+        const form = $("appLockForm");
+        if (form && !form.dataset.authBound) {
+          form.dataset.authBound = "true";
+          form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            unlockSystemAccess().catch((error) => setLockError(error instanceof Error ? error.message : "Não foi possível desbloquear."));
           });
         }
-
-        if (isSystemAuthenticated()) {
-          state.isAppUnlocked = true;
-          state.historyUnlocked = true;
-          state.settingsUnlocked = isMasterAuthenticated();
+        startAuthActivityTracking();
+        const session = syncAuthStateFromSession();
+        if (session && hasAuthCredentials()) {
+          state.lastActivityAt = Date.now();
+          scheduleAuthTimers();
           applySystemLockUI(false);
         } else {
-          state.isAppUnlocked = false;
-          state.historyUnlocked = false;
-          state.settingsUnlocked = false;
+          clearAuthSession();
           applySystemLockUI(true);
         }
       }
@@ -323,12 +740,287 @@
         }
       }
 
+      function requireMasterAccess(actionLabel = "esta função") {
+        if (isMasterAuthenticated()) return;
+        if (isOperationalAuthenticated()) {
+          throw new Error(`Somente o perfil Master pode acessar ${actionLabel}.`);
+        }
+        applySystemLockUI(true);
+        throw new Error("Desbloqueie o sistema com a senha Master para acessar esta função.");
+      }
+
+      async function changeAccessPasswords() {
+        requireMasterAccess("a troca de senhas");
+        const current = $("changeCurrentMasterPasswordInput")?.value || "";
+        const newMaster = $("changeMasterPasswordInput")?.value || "";
+        const newMasterConfirm = $("changeMasterPasswordConfirmInput")?.value || "";
+        const newOperational = $("changeOperationalPasswordInput")?.value || "";
+        const newOperationalConfirm = $("changeOperationalPasswordConfirmInput")?.value || "";
+        if (!current) throw new Error("Informe a senha Master atual.");
+        if (!newMaster && !newOperational) throw new Error("Informe uma nova senha Master, uma nova senha Operacional ou as duas.");
+        if (newMaster && newMaster !== newMasterConfirm) throw new Error("A confirmação da nova senha Master não confere.");
+        if (newOperational && newOperational !== newOperationalConfirm) throw new Error("A confirmação da nova senha Operacional não confere.");
+
+        const credentials = readAuthCredentials();
+        if (!credentials) throw new Error("As senhas de acesso ainda não foram definidas.");
+        if (!(await verifyPasswordRecord(current, credentials.master))) {
+          throw new Error("Senha Master atual incorreta.");
+        }
+
+        // Quando só um perfil muda, o outro continua sendo o atual; por isso
+        // a igualdade só pode ser conferida diretamente quando os dois são
+        // informados. Nos demais casos, verificamos a nova senha contra o
+        // verificador do perfil que permanece.
+        if (newMaster && newOperational) {
+          const validationError = validateNewPasswordPair(newMaster, newOperational);
+          if (validationError) throw new Error(validationError);
+        } else if (newMaster) {
+          if (newMaster.length < AUTH_MIN_PASSWORD_LENGTH || newMaster.length > AUTH_MAX_PASSWORD_LENGTH) {
+            throw new Error(`A nova senha Master deve ter entre ${AUTH_MIN_PASSWORD_LENGTH} e ${AUTH_MAX_PASSWORD_LENGTH} caracteres.`);
+          }
+          if (await verifyPasswordRecord(newMaster, credentials.operational)) {
+            throw new Error("A senha Master e a senha Operacional devem ser diferentes.");
+          }
+        } else if (newOperational) {
+          if (newOperational.length < AUTH_MIN_PASSWORD_LENGTH || newOperational.length > AUTH_MAX_PASSWORD_LENGTH) {
+            throw new Error(`A nova senha Operacional deve ter entre ${AUTH_MIN_PASSWORD_LENGTH} e ${AUTH_MAX_PASSWORD_LENGTH} caracteres.`);
+          }
+          if (await verifyPasswordRecord(newOperational, credentials.master)) {
+            throw new Error("A senha Master e a senha Operacional devem ser diferentes.");
+          }
+        }
+
+        const updated = {
+          ...credentials,
+          updatedAt: new Date().toISOString(),
+          master: newMaster ? await createPasswordRecord(newMaster) : credentials.master,
+          operational: newOperational ? await createPasswordRecord(newOperational) : credentials.operational
+        };
+        writeAuthCredentials(updated);
+        [
+          "changeCurrentMasterPasswordInput",
+          "changeMasterPasswordInput",
+          "changeMasterPasswordConfirmInput",
+          "changeOperationalPasswordInput",
+          "changeOperationalPasswordConfirmInput"
+        ].forEach((id) => { const input = $(id); if (input) input.value = ""; });
+        clearAuthAttempts();
+        createAuthSession("master");
+        notify("Senha(s) de acesso atualizada(s) com sucesso.");
+      }
+
       function escapeHTML(value) {
         if (value === null || value === undefined) return "";
         return String(value).replace(/[&<>"']/g, (character) => ({
           "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
         })[character]);
       }
+
+
+      /* Validação de dados importados e saída CSV.
+         Backup é entrada não confiável: somente campos conhecidos e tipados
+         são aceitos. Registros inválidos são descartados e contados para
+         aviso ao usuário, em vez de serem gravados crus no histórico. */
+      function isPlainObject(value) {
+        return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+      }
+
+      function isValidISODate(value) {
+        if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+        const [year, month, day] = value.split("-").map(Number);
+        const date = new Date(Date.UTC(year, month - 1, day));
+        return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+      }
+
+      function isValidTime(value) {
+        return value === "" || (typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value));
+      }
+
+      function sanitizeImportedText(value, maxLength = 600) {
+        return typeof value === "string" ? value.slice(0, maxLength) : null;
+      }
+
+      function sanitizeImportedId(value) {
+        const numeric = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+        return Number.isSafeInteger(numeric) && numeric > 0 ? numeric : null;
+      }
+
+      function sanitizeImportedToken(value, fallback = "") {
+        if (value === undefined || value === null || value === "") return fallback;
+        if (typeof value !== "string") return null;
+        const token = value.trim();
+        return /^[A-Za-z0-9_-]{1,80}$/.test(token) ? token : null;
+      }
+
+      function sanitizeImportedAmount(value) {
+        if (value === "") return "";
+        const numeric = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+        return typeof numeric === "number" && Number.isFinite(numeric) && numeric >= 0 ? numeric : null;
+      }
+
+      function normalizeImportedPayment(payment) {
+        if (!isPlainObject(payment)) return null;
+        const dueDate = payment.dueDate === "" || payment.dueDate === undefined ? "" : payment.dueDate;
+        const remittanceDate = payment.remittanceDate === "" || payment.remittanceDate === undefined ? "" : payment.remittanceDate;
+        const amount = sanitizeImportedAmount(payment.amount);
+        const description = sanitizeImportedText(payment.description ?? "", 600);
+        const status = sanitizeImportedToken(payment.status, "pending");
+        const remittanceType = sanitizeImportedToken(payment.remittanceType, "");
+        const manualType = sanitizeImportedToken(payment.manualType, "");
+        if ((dueDate !== "" && !isValidISODate(dueDate)) || (remittanceDate !== "" && !isValidISODate(remittanceDate))) return null;
+        if (amount === null || description === null || status === null || remittanceType === null || manualType === null) return null;
+        const normalized = { dueDate, amount, description, status, remittanceType, remittanceDate };
+        if (manualType) normalized.manualType = manualType;
+        if (typeof payment.createdAt === "string" && !Number.isNaN(Date.parse(payment.createdAt))) {
+          normalized.createdAt = new Date(payment.createdAt).toISOString();
+        }
+        return normalized;
+      }
+
+      function normalizeImportedReceipt(receipt) {
+        if (!isPlainObject(receipt)) return null;
+        const date = receipt.date === "" || receipt.date === undefined ? "" : receipt.date;
+        const amount = sanitizeImportedAmount(receipt.amount);
+        const description = sanitizeImportedText(receipt.description ?? "", 600);
+        if ((date !== "" && !isValidISODate(date)) || amount === null || description === null) return null;
+        return { date, amount, description };
+      }
+
+      function normalizeImportedCompany(company) {
+        if (!isPlainObject(company)) return null;
+        const name = sanitizeImportedText(company.name ?? "", 200);
+        const bankName = sanitizeImportedText(company.bankName ?? company.bank ?? "", 200);
+        const balance = typeof company.balance === "string" && company.balance.trim() !== "" ? Number(company.balance) : company.balance;
+        const startDate = company.startDate === "" || company.startDate === undefined ? "" : company.startDate;
+        const endDate = company.endDate === "" || company.endDate === undefined ? "" : company.endDate;
+        const referenceTime = company.referenceTime === undefined ? "" : company.referenceTime;
+        if (name === null || bankName === null || typeof balance !== "number" || !Number.isFinite(balance)) return null;
+        if ((startDate !== "" && !isValidISODate(startDate)) || (endDate !== "" && !isValidISODate(endDate)) || !isValidTime(referenceTime)) return null;
+        if (!Array.isArray(company.payments) || company.payments.length > 10000) return null;
+        if (company.receipts !== undefined && (!Array.isArray(company.receipts) || company.receipts.length > 10000)) return null;
+
+        const payments = [];
+        let rejectedPayments = 0;
+        company.payments.forEach((payment) => {
+          const normalized = normalizeImportedPayment(payment);
+          if (normalized) payments.push(normalized);
+          else rejectedPayments += 1;
+        });
+        const receipts = [];
+        let rejectedReceipts = 0;
+        (company.receipts || []).forEach((receipt) => {
+          const normalized = normalizeImportedReceipt(receipt);
+          if (normalized) receipts.push(normalized);
+          else rejectedReceipts += 1;
+        });
+
+        const normalized = { name, bankName, balance, payments, receipts, startDate, endDate, referenceTime };
+        if (typeof company.balanceUpdatedAt === "string" && company.balanceUpdatedAt.length <= 64) {
+          normalized.balanceUpdatedAt = company.balanceUpdatedAt;
+        }
+        normalized._rejectedPayments = rejectedPayments;
+        normalized._rejectedReceipts = rejectedReceipts;
+        return normalized;
+      }
+
+      function normalizeImportedReport(report) {
+        if (!isPlainObject(report)) return null;
+        const id = sanitizeImportedId(report.id);
+        const referenceTime = report.referenceTime === undefined ? "" : report.referenceTime;
+        if (id === null || !isValidISODate(report.startDate) || !isValidISODate(report.endDate) || !isValidTime(referenceTime)) return null;
+        if (!Array.isArray(report.companies) || report.companies.length < 1 || report.companies.length > 100) return null;
+        if (typeof report.savedAt !== "string" || Number.isNaN(Date.parse(report.savedAt))) return null;
+
+        const companies = [];
+        let rejectedPayments = 0;
+        let rejectedReceipts = 0;
+        for (const company of report.companies) {
+          const normalized = normalizeImportedCompany(company);
+          if (!normalized) return null;
+          rejectedPayments += normalized._rejectedPayments || 0;
+          rejectedReceipts += normalized._rejectedReceipts || 0;
+          delete normalized._rejectedPayments;
+          delete normalized._rejectedReceipts;
+          companies.push(normalized);
+        }
+        return {
+          id,
+          startDate: report.startDate,
+          endDate: report.endDate,
+          referenceTime,
+          companies,
+          savedAt: new Date(report.savedAt).toISOString(),
+          _rejectedPayments: rejectedPayments,
+          _rejectedReceipts: rejectedReceipts
+        };
+      }
+
+      function normalizeBackupData(data) {
+        if (!isPlainObject(data) || !Array.isArray(data.reports) || data.reports.length > 5000) {
+          throw new Error("Arquivo de backup inválido.");
+        }
+        const reportsById = new Map();
+        let rejectedReports = 0;
+        let rejectedPayments = 0;
+        let rejectedReceipts = 0;
+        let duplicateReports = 0;
+        data.reports.forEach((report) => {
+          const normalized = normalizeImportedReport(report);
+          if (!normalized) {
+            rejectedReports += 1;
+            return;
+          }
+          rejectedPayments += normalized._rejectedPayments || 0;
+          rejectedReceipts += normalized._rejectedReceipts || 0;
+          delete normalized._rejectedPayments;
+          delete normalized._rejectedReceipts;
+          if (reportsById.has(normalized.id)) duplicateReports += 1;
+          reportsById.set(normalized.id, normalized);
+        });
+
+        let companies = null;
+        let rejectedCompanies = 0;
+        if (data.companies !== undefined) {
+          if (!Array.isArray(data.companies) || data.companies.length > 100) {
+            rejectedCompanies += 1;
+          } else {
+            companies = [];
+            data.companies.forEach((item) => {
+              const name = isPlainObject(item) ? sanitizeImportedText(item.name ?? "", 200) : sanitizeImportedText(item, 200);
+              const bankName = isPlainObject(item) ? sanitizeImportedText(item.bankName ?? item.bank ?? "", 200) : "";
+              if (name === null || bankName === null) rejectedCompanies += 1;
+              else companies.push({ name, bankName });
+            });
+            if (!companies.length) companies = null;
+          }
+        }
+
+        let config = null;
+        if (data.config !== undefined) {
+          if (isPlainObject(data.config) && Array.isArray(data.config.statuses) && Array.isArray(data.config.remittanceMethods)) {
+            config = normalizeConfig(data.config);
+            config.statuses = config.statuses.slice(0, 100).map((item) => ({ ...item, label: String(item.label).slice(0, 120) }));
+            config.remittanceMethods = config.remittanceMethods.slice(0, 100).map((item) => ({ ...item, label: String(item.label).slice(0, 120) }));
+          }
+        }
+
+        return {
+          reports: [...reportsById.values()],
+          companies,
+          config,
+          rejectedReports,
+          rejectedPayments,
+          rejectedReceipts,
+          rejectedCompanies,
+          duplicateReports
+        };
+      }
+
+      function csvSafeCell(value) {
+        const text = String(value ?? "");
+        return /^[\t\r\n ]*[=+\-@]/.test(text) ? `'${text}` : text;
+      }
+
 
       function dateBR(isoDate) {
         if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return "|";
@@ -828,6 +1520,8 @@
         return new Promise((resolve, reject) => {
           const script = document.createElement("script");
           script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+          script.integrity = "sha256-qOKZGNCYsrBuEBK9rv+0rsBEXF1WVHCQI+C9H0QqgOg=";
+          script.crossOrigin = "anonymous";
           script.async = true;
           script.onload = () => {
             if (window.Tesseract) resolve(window.Tesseract);
@@ -1170,6 +1864,10 @@
 
       /* Renderização Principal */
       function render() {
+        if (!isSystemAuthenticated()) {
+          applySystemLockUI(true);
+          return;
+        }
         renderStatusFilterOptions();
         renderTabs();
         renderPayments();
@@ -1177,6 +1875,7 @@
         renderOverview();
         renderCompanySettings();
         updateWhatsAppPreview();
+        state.appRendered = true;
         renderHistory().catch(showError);
       }
 
@@ -1799,8 +2498,8 @@
                 <div class="history-meta">Salvo em ${escapeHTML(dateSaved)} · ${report.companies.length} empresas · ${totalPayments} lançamento(s)</div>
               </div>
               <div class="history-actions">
-                <button class="button small" type="button" data-load="${report.id}">Abrir</button>
-                <button class="button small danger" type="button" data-delete="${report.id}">Excluir</button>
+                <button class="button small" type="button" data-load="${escapeHTML(report.id)}">Abrir</button>
+                <button class="button small danger" type="button" data-delete="${escapeHTML(report.id)}">Excluir</button>
               </div>
             </div>`;
         }).join("") : `<div class="empty-history">Nenhum levantamento salvo ainda. Crie o primeiro acima e clique em 'Salvar Levantamento'.</div>`;
@@ -2736,7 +3435,7 @@
         });
 
         const csvContent = "\uFEFF" + rows.map((row) =>
-          row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(";")
+          row.map((cell) => `"${csvSafeCell(cell).replace(/"/g, '""')}"`).join(";")
         ).join("\r\n");
 
         const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -2914,22 +3613,34 @@
         }
         if (gate) gate.classList.toggle("hidden", isMaster);
         if (isMaster) {
+          renderCompanySettingsFields();
           renderAppConfigSettings();
         }
       }
       async function unlockSettingsAccess() {
         const input = $("settingsAccessPassword");
-        const value = input ? input.value.trim() : "";
-        if (!isMasterPassword(value)) throw new Error("Senha Master incorreta.");
-        sessionStorage.setItem(APP_SESSION_AUTH_KEY, "auth_master_token_secure");
-        state.isAppUnlocked = true;
-        state.settingsUnlocked = true;
-        state.historyUnlocked = true;
-        applySystemLockUI(false);
+        const value = input ? input.value : "";
+        if (!value) throw new Error("Digite a senha Master.");
+        const remainingMs = authLockRemainingMs();
+        if (remainingMs > 0) {
+          throw new Error(`Muitas tentativas incorretas. Aguarde ${Math.ceil(remainingMs / 1000)} segundo(s) e tente novamente.`);
+        }
+        const credentials = readAuthCredentials();
+        if (!credentials) {
+          applySystemLockUI(true);
+          throw new Error("Defina as senhas de acesso para continuar.");
+        }
+        if (!(await verifyPasswordRecord(value, credentials.master))) {
+          const attempts = registerFailedAuthAttempt();
+          const waitMs = Math.max(0, attempts.lockedUntil - Date.now());
+          if (input) input.value = "";
+          throw new Error(waitMs > 0
+            ? `Senha Master incorreta. Aguarde ${Math.ceil(waitMs / 1000)} segundo(s) antes de tentar novamente.`
+            : "Senha Master incorreta.");
+        }
+        clearAuthAttempts();
         if (input) input.value = "";
-        updateSettingsAccessUI();
-        renderHistory();
-        notify("Configurações desbloqueadas com sucesso!");
+        completeAuthentication("master", "Configurações desbloqueadas com sucesso!");
       }
       function setupSettingsAccess() {
         const details = $("settingsDetails");
@@ -3007,6 +3718,7 @@
           </div>`;
       }
       function renderAppConfigSettings() {
+        if (!isMasterAuthenticated()) return;
         const sl = $("statusConfigList");
         if (sl) {
           sl.innerHTML = (state.config.statuses || []).map(configStatusRow).join("");
@@ -3049,7 +3761,7 @@
         return normalizeConfig({ statuses, remittanceMethods });
       }
       async function saveAppConfig() {
-        if (!state.settingsUnlocked) throw new Error("Desbloqueie as configurações para salvar.");
+        requireMasterAccess("as configurações");
         state.config = readAppConfigFromUI();
         setSetting(APP_CONFIG_KEY, state.config);
         renderStatusFilterOptions();
@@ -3060,7 +3772,7 @@
         notify("Configurações salvas.");
       }
       async function resetAppConfig() {
-        if (!state.settingsUnlocked) throw new Error("Desbloqueie as configurações para restaurar.");
+        requireMasterAccess("as configurações");
         if (!window.confirm("Restaurar situações e métodos para o padrão?")) return;
         state.config = defaultConfig();
         setSetting(APP_CONFIG_KEY, state.config);
@@ -3073,7 +3785,7 @@
         notify("Configurações restauradas para o padrão.");
       }
       function addStatusConfig() {
-        if (!state.settingsUnlocked) return;
+        requireMasterAccess("as configurações");
         const used = new Set((state.config.statuses || []).map((s) => s.id));
         let next = STATUS_ID_OPTIONS.find((o) => !used.has(o.id));
         if (!next) {
@@ -3096,7 +3808,7 @@
         renderAppConfigSettings();
       }
       function addRemittanceConfig() {
-        if (!state.settingsUnlocked) return;
+        requireMasterAccess("as configurações");
         const used = new Set((state.config.remittanceMethods || []).map((m) => m.id));
         let next = REMITTANCE_ID_OPTIONS.find((o) => !used.has(o.id));
         if (!next) {
@@ -3113,8 +3825,9 @@
       }
 
       /* Configuração dos Nomes das Empresas */
-      function renderCompanySettings() {
+      function renderCompanySettingsFields() {
         const grid = $("settingsGrid");
+        if (!grid) return;
         grid.innerHTML = state.companies.map((entry, index) => {
           const company = entry && typeof entry === "object" ? entry : { name: typeof entry === "string" ? entry : "", bankName: "" };
           const draftComp = state.draft && state.draft.companies && state.draft.companies[index];
@@ -3127,10 +3840,20 @@
             <input type="text" id="companyBankInput_${index}" data-company-bank-index="${index}" value="${escapeHTML(currentBank)}" placeholder="Ex.: Bradesco">
           </div>`;
         }).join("");
-        updateSettingsAccessUI();
+      }
+
+      function renderCompanySettings() {
+        if (!isMasterAuthenticated()) {
+          const grid = $("settingsGrid");
+          if (grid) grid.innerHTML = "";
+          updateSettingsAccessUI();
+          return;
+        }
+        renderCompanySettingsFields();
       }
 
       async function saveCompanyNames() {
+        requireMasterAccess("empresas e bancos");
         const inputs = $("settingsGrid").querySelectorAll("[data-company-name-index]");
         const newCompanies = [];
         inputs.forEach((input) => {
@@ -3156,6 +3879,7 @@
       }
 
       function addCompany() {
+        requireMasterAccess("empresas e bancos");
         readActiveCompany();
         state.companies.push({ name: "", bankName: "" });
         state.draft.companies.push({ name: "", bankName: "", balance: 0, payments: [], receipts: [], startDate: "", endDate: "", referenceTime: "" });
@@ -3165,6 +3889,7 @@
       }
 
       async function resetCompanyNames() {
+        requireMasterAccess("empresas e bancos");
         if (!window.confirm("Restaurar empresas e bancos para o padrão?")) return;
         state.companies = [{ name: "", bankName: "" }];
         state.draft.companies.forEach((comp) => { comp.name = ""; comp.bankName = ""; });
@@ -3179,17 +3904,16 @@
 
       /* Backup e Restauração */
       async function exportBackup() {
-        requireHistoryAccess();
+        requireMasterAccess("o backup");
         const reports = readHistoryReports();
-        const settings = readSettingsStore();
         const backupData = {
           app: "LevFin",
-          version: "2.2",
+          version: "2.3",
           exportedAt: new Date().toISOString(),
+          warning: "Arquivo em texto claro, sem criptografia. Guarde em local privado.",
           companies: state.companies,
           config: state.config,
-          reports,
-          settings
+          reports
         };
         const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
@@ -3198,41 +3922,55 @@
         link.download = `backup-levfin-${todayISO()}.json`;
         link.click();
         URL.revokeObjectURL(url);
-        notify("Backup baixado com sucesso!");
+        notify("Backup baixado. Atenção: o arquivo JSON está em texto claro, sem criptografia.");
       }
 
       async function importBackup(file) {
         if (!file) return;
         try {
-          requireHistoryAccess();
+          requireMasterAccess("o backup");
+          if (file.size > 10 * 1024 * 1024) throw new Error("O arquivo de backup deve ter até 10 MB.");
           const text = await file.text();
-          const data = JSON.parse(text);
-          if (!data || !Array.isArray(data.reports)) {
-            throw new Error("Arquivo de backup inválido.");
+          let data;
+          try {
+            data = JSON.parse(text);
+          } catch (_) {
+            throw new Error("Arquivo de backup inválido: JSON não reconhecido.");
           }
-          if (!window.confirm(`Este backup contém ${data.reports.length} levantamento(s). Deseja restaurá-los no seu banco de dados local?`)) {
-            return;
+          const normalized = normalizeBackupData(data);
+          if (!normalized.reports.length && !normalized.companies && !normalized.config) {
+            throw new Error("Nenhum registro válido foi encontrado neste backup.");
           }
 
           const existing = readHistoryReports();
-          const byId = new Map(existing.map((r) => [String(r.id), r]));
-          for (const report of data.reports) {
-            if (report && report.id !== undefined && report.id !== null) byId.set(String(report.id), report);
-            else byId.set(`import_${byId.size}_${Date.now()}`, report);
+          const existingIds = new Set(existing.map((report) => report.id));
+          const overwriteCount = normalized.reports.filter((report) => existingIds.has(report.id)).length;
+          const rejectedTotal = normalized.rejectedReports + normalized.rejectedPayments + normalized.rejectedReceipts + normalized.rejectedCompanies;
+          const details = [
+            `${normalized.reports.length} levantamento(s) válido(s)`,
+            overwriteCount ? `${overwriteCount} substituirá(ão) registro(s) existente(s) de mesmo ID` : "nenhum registro existente será substituído",
+            rejectedTotal ? `${rejectedTotal} registro(s)/item(ns) inválido(s) será(ão) descartado(s)` : "nenhum item inválido encontrado",
+            normalized.duplicateReports ? `${normalized.duplicateReports} ID(s) duplicado(s) no arquivo; vale o último` : ""
+          ].filter(Boolean).join("; ");
+          if (!window.confirm(`Restaurar este backup? ${details}. O arquivo é texto claro e só deve vir de uma fonte confiável.`)) {
+            return;
           }
+
+          const byId = new Map(existing.map((report) => [report.id, report]));
+          normalized.reports.forEach((report) => byId.set(report.id, report));
           writeHistoryReports([...byId.values()]);
-          if (Array.isArray(data.companies) && data.companies.length > 0) {
-            state.companies = data.companies.map((item) => item && typeof item === "object"
-              ? { name: typeof item.name === "string" ? item.name : "", bankName: typeof item.bankName === "string" ? item.bankName : (typeof item.bank === "string" ? item.bank : "") }
-              : { name: typeof item === "string" ? item : "", bankName: "" });
+          if (normalized.companies) {
+            state.companies = normalized.companies;
             setSetting("companyNames", state.companies);
           }
-          if (data.config) {
-            state.config = normalizeConfig(data.config);
+          if (normalized.config) {
+            state.config = normalized.config;
             setSetting(APP_CONFIG_KEY, state.config);
           }
           render();
-          notify("Backup restaurado com sucesso!");
+          notify(rejectedTotal
+            ? `Backup restaurado com ${rejectedTotal} item(ns) inválido(s) descartado(s).`
+            : "Backup restaurado com sucesso!");
         } catch (err) {
           showError(err);
         } finally {
@@ -3363,6 +4101,8 @@
       /* Inicialização Geral da Aplicação */
       async function initialize() {
         initTheme();
+        setupSystemLock();
+        setupSettingsAccess();
         try {
           let savedNames = [];
           const savedSettings = getSetting("companyNames");
@@ -3406,16 +4146,16 @@
           } else {
             state.draft = newDraft();
           }
-          const isAuth = isSystemAuthenticated();
-          state.isAppUnlocked = isAuth;
-          state.historyUnlocked = isAuth;
-          state.settingsUnlocked = isMasterAuthenticated();
           const sd = $("settingsDetails");
           if (sd) sd.open = false;
-
-          render();
-          setupSystemLock();
-          setupSettingsAccess();
+          state.appInitialized = true;
+          if (isSystemAuthenticated()) {
+            render();
+            updateSettingsAccessUI();
+          } else {
+            applySystemLockUI(true);
+            renderHistory().catch(showError);
+          }
           setupClipboardAndDropZone();
         } catch (error) {
           showError(error);
@@ -3656,7 +4396,7 @@
       });
 
       $("saveCompanyNamesBtn").addEventListener("click", () => saveCompanyNames().catch(showError));
-      $("addCompanyBtn").addEventListener("click", addCompany);
+      $("addCompanyBtn").addEventListener("click", () => { try { addCompany(); } catch (error) { showError(error); } });
       $("resetCompanyNamesBtn").addEventListener("click", () => resetCompanyNames().catch(showError));
 
       document.addEventListener("click", (event) => {
@@ -3670,13 +4410,20 @@
         btn.setAttribute("aria-label", show ? "Ocultar senha" : "Mostrar senha");
         btn.setAttribute("title", show ? "Ocultar senha" : "Mostrar senha");
       });
-      const addStatusBtn = $("addStatusBtn"); if (addStatusBtn) addStatusBtn.addEventListener("click", addStatusConfig);
-      const addRemittanceBtn = $("addRemittanceBtn"); if (addRemittanceBtn) addRemittanceBtn.addEventListener("click", addRemittanceConfig);
+      const addStatusBtn = $("addStatusBtn"); if (addStatusBtn) addStatusBtn.addEventListener("click", () => { try { addStatusConfig(); } catch (error) { showError(error); } });
+      const addRemittanceBtn = $("addRemittanceBtn"); if (addRemittanceBtn) addRemittanceBtn.addEventListener("click", () => { try { addRemittanceConfig(); } catch (error) { showError(error); } });
       const saveAppConfigBtn = $("saveAppConfigBtn"); if (saveAppConfigBtn) saveAppConfigBtn.addEventListener("click", () => saveAppConfig().catch(showError));
       const resetAppConfigBtn = $("resetAppConfigBtn"); if (resetAppConfigBtn) resetAppConfigBtn.addEventListener("click", () => resetAppConfig().catch(showError));
 
       $("backupExportBtn").addEventListener("click", () => exportBackup().catch(showError));
-      $("backupImportBtn").addEventListener("click", () => $("backupImportInput").click());
+      $("backupImportBtn").addEventListener("click", () => {
+        try {
+          requireMasterAccess("o backup");
+          $("backupImportInput").click();
+        } catch (error) { showError(error); }
+      });
+      const changeAccessPasswordsBtn = $("changeAccessPasswordsBtn");
+      if (changeAccessPasswordsBtn) changeAccessPasswordsBtn.addEventListener("click", () => changeAccessPasswords().catch(showError));
       $("backupImportInput").addEventListener("change", (e) => {
         if (e.target.files && e.target.files[0]) {
           importBackup(e.target.files[0]);
@@ -3686,14 +4433,7 @@
       $("themeToggle").addEventListener("click", toggleTheme);
       const lockAppBtn = $("lockAppBtn");
       if (lockAppBtn) {
-        lockAppBtn.addEventListener("click", () => {
-          sessionStorage.removeItem(APP_SESSION_AUTH_KEY);
-          state.isAppUnlocked = false;
-          state.historyUnlocked = false;
-          state.settingsUnlocked = false;
-          applySystemLockUI(true);
-          notify("Sistema bloqueado.");
-        });
+        lockAppBtn.addEventListener("click", () => lockApp("Sistema bloqueado."));
       }
 
       setupPreviewTextSelection();

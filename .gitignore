@@ -1,3 +1,30 @@
 node_modules/
 .env
+.env.*
 npm-debug.log*
+
+# Backups e dados locais nunca devem ir para o repositório público
+backup-levfin-*.json
+*backup*.json
+*.local.json
+
+# Scripts temporários de patch/diagnóstico
+_patch*
+_diag*
+_probe*
+_controls.*
+_fix_*
+_auditoria.html
+_balcao.html
+_*.css
+_*.html
+_*.sql
+apply_all_fixes.py
+fix_*.py
+fix_*.js
+fix_*.mjs
+
+# Arquivos de servidor não fazem parte do LevFin estático
+api.php
+schema.sql
+deploy-xampp.ps1

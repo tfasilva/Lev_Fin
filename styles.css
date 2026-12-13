@@ -2328,3 +2328,38 @@ select.manual-type-select.is-empty option {
 @media (max-width: 520px) {
   .new-payment-grid { grid-template-columns: 1fr; }
 }
+
+  /* Fase 1 — definição/troca de senhas e conteúdo inerte atrás da trava */
+  .app-lock-modal { max-height: calc(100dvh - 40px); overflow-y: auto; }
+  .app-lock-label {
+    display: block;
+    margin: 12px 0 6px;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink-secondary, var(--ink));
+  }
+  .app-lock-label:first-child { margin-top: 0; }
+  .app-lock-note {
+    margin: 12px 0 0;
+    text-align: left;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+  .password-change-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 14px;
+  }
+  .password-change-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-secondary);
+  }
+  .password-change-grid .password-field { width: 100%; }
+  .password-change-grid input { width: 100%; min-height: 40px; }
+  [inert] { pointer-events: none !important; user-select: none !important; }
