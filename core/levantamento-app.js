@@ -1065,7 +1065,15 @@
             gzip: false,
             workerPath: "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js",
             corePath: "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.0.0",
-            langPath: new URL("./", document.baseURI).href,
+            // O hospedeiro pode indicar onde mora o por.traineddata
+            // (no gestão, dentro do submodule); sem indicação, vale a
+            // base da página, como no GitHub Pages.
+            langPath: new URL(
+              typeof dataSource.capabilities.ocrLangPath === "string" && dataSource.capabilities.ocrLangPath
+                ? dataSource.capabilities.ocrLangPath
+                : "./",
+              document.baseURI
+            ).href,
             logger: (progress) => {
               if (!progress || !Number.isFinite(progress.progress)) return;
               $("ocrProgress").value = progress.progress;

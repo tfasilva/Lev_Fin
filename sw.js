@@ -1,10 +1,10 @@
-const CACHE_NAME = "levfin-v6-20261212-layout-ocr";
+const CACHE_NAME = "levfin-v7-20261212-modulo-premium";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./core/finance-core.js?v=20261212-layout-ocr",
   "./core/ocr-print.js?v=20261212-layout-ocr",
-  "./core/levantamento-app.js?v=20261212-layout-ocr",
+  "./core/levantamento-app.js?v=20261212-modulo-premium",
   "./core/levantamento.css?v=20261212-layout-ocr",
   "./core/levantamento.html?v=20261212-layout-ocr",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",

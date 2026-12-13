@@ -22,7 +22,7 @@ git fica no navegador; o que ele faz no gestão vai para o banco de dados.
 | `finance-core.js` | Regras puras: centavos inteiros, parser de moeda, regra do saldo, período, histórico semanal, normalização. Sem DOM. |
 | `ocr-print.js` | Motor puro de leitura de print: acha a tabela pelo cabeçalho em qualquer imagem, extrai só o necessário e ignora o restante (regra do espaço incluída). Sem DOM; devolve linhas + diagnóstico. |
 | `levantamento-app.js` | Estado e comportamento da tela: lançamentos, histórico/versões, virada do dia, OCR, WhatsApp, PDF, Excel/CSV, backup, desfazer. Expõe `LevantamentoCore.createApp({ root, createAdapters })`. |
-| `levantamento.html` | Fragmento da tela (sem cabeçalho, trava, rodapé ou PWA). Tem um espaço que o hospedeiro pode preencher: `hostAuthSettings` (senhas, só no Pages). |
+| `levantamento.html` | Fragmento da tela (sem cabeçalho, trava, rodapé ou PWA). Tem um espaço que o hospedeiro pode preencher: `hostAuthSettings` (senhas, só no Pages). O hospedeiro também fornece `#notice` (avisos/desfazer) fora do fragmento. |
 | `levantamento.css` | Estilo da tela e variáveis de cor do módulo. Ainda contém seletores da casca do Pages (topo, trava, rodapé); separá-los é limpeza futura, sem mudança visual. |
 
 ## Contrato de adaptadores
@@ -64,7 +64,9 @@ permissões do gestão, com o servidor respondendo 403 sem o módulo.
 
 - `kind` e `capabilities` (`manualEntry`, `ocrImport`,
   `externalParcels`, `externalBalance`, `externalForecast`,
-  `manageCompanies`).
+  `manageCompanies` e, opcional, `ocrLangPath`: onde mora o
+  `por.traineddata` do OCR — no gestão, dentro do submodule; sem ele,
+  vale a base da página, como no Pages).
 - `getCompaniesSeed()` → lista de empresas ou `null` (usa as
   configurações salvas).
 - `getDraftSeed()` → rascunho inicial ou `null` (rascunho salvo/novo).
