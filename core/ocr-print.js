@@ -102,9 +102,12 @@
   function headerEntries(mode) {
     var receipts = mode === "receipts";
     var entries = [];
-    function add(field, tier, phrases) {
+    function add(field, tier, phrases, part) {
       phrases.forEach(function (phrase) {
-        entries.push({ field: field, tier: tier, phrase: phrase, ignored: false });
+        entries.push({
+          field: field, tier: tier, phrase: phrase, ignored: false,
+          part: part || null
+        });
       });
     }
     function ignore(candidateField, candidateTier, kind, reason, phrases) {
@@ -152,20 +155,20 @@
       add("description", 100, [
         "cliente", "origem", "pagador", "razao social",
         "nome do cliente", "cliente origem"
-      ]);
-      add("description", 70, ["fornecedor", "favorecido", "beneficiario"]);
+      ], "supplier");
+      add("description", 70, ["fornecedor", "favorecido", "beneficiario"], "supplier");
     } else {
       add("description", 100, [
         "fornecedor", "favorecido", "razao social", "beneficiario",
         "nome do fornecedor", "fornecedor favorecido"
-      ]);
-      add("description", 70, ["cliente", "origem", "pagador"]);
+      ], "supplier");
+      add("description", 70, ["cliente", "origem", "pagador"], "supplier");
     }
     add("description", 90, [
       "descricao", "historico", "lancamento", "titulo", "discriminacao"
-    ]);
-    add("description", 80, ["nome fantasia"]);
-    add("description", 60, ["nome"]);
+    ], "history");
+    add("description", 80, ["nome fantasia"], "supplier");
+    add("description", 60, ["nome"], "supplier");
 
     add("status", 100, [
       "situacao", "status", "estado", "condicao", "etapa",
@@ -312,6 +315,7 @@
     }
     return {
       field: best.entry.field, tier: best.entry.tier,
+      part: best.entry.part || null,
       matchScore: best.score, ignoredReason: null, kind: "field",
       candidateTiers: candidateTiers
     };
@@ -515,6 +519,7 @@
       cell.centerX = (cell.x0 + cell.x1) / 2;
       var classification = classifyLabel(label, entries);
       cell.field = classification.field;
+      cell.detailPart = classification.part || null;
       cell.tier = classification.tier;
       cell.matchScore = classification.matchScore;
       cell.ignoredReason = classification.ignoredReason;
@@ -1086,8 +1091,36 @@
         seenCells.push(cell);
       }
     });
+    /* Fornecedor e Histórico em colunas separadas: cada uma cai no seu
+       campo. A coluna principal de descrição ganha a companheira do
+       outro lado (fornecedor x histórico) quando o print traz as duas. */
+    var detail = { supplier: null, history: null };
+    var mainDetail = used.description;
+    if (mainDetail && mainDetail.detailPart) {
+      detail[mainDetail.detailPart] = mainDetail;
+      var otherPart = mainDetail.detailPart === "supplier" ? "history" : "supplier";
+      var companion = cells.filter(function (cell) {
+        return cell !== mainDetail && cell.field === "description" &&
+          cell.detailPart === otherPart && cell.tier >= 70 &&
+          FIELDS.every(function (field) { return used[field] !== cell; });
+      }).sort(function (a, b) {
+        return b.tier - a.tier || b.matchScore - a.matchScore || a.x0 - b.x0;
+      })[0] || null;
+      if (companion) {
+        detail[otherPart] = companion;
+        superseded = superseded.filter(function (item) {
+          return item.cell !== companion;
+        });
+        ambiguities = ambiguities.filter(function (ambiguity) {
+          return !(ambiguity.field === "description" &&
+            ambiguity.cells.indexOf(companion) >= 0);
+        });
+      }
+    } else if (mainDetail) {
+      detail.supplier = mainDetail;
+    }
     return {
-      used: used, ambiguities: ambiguities,
+      used: used, ambiguities: ambiguities, detail: detail,
       superseded: superseded, mappingIssues: mappingIssues
     };
   }
@@ -1371,6 +1404,10 @@
     /* colunas usadas / ignoradas / opções de mapeamento */
     var usedCells = FIELDS.map(function (field) { return mapping.used[field]; })
       .filter(Boolean);
+    ["supplier", "history"].forEach(function (part) {
+      var cell = mapping.detail && mapping.detail[part];
+      if (cell && usedCells.indexOf(cell) < 0) usedCells.push(cell);
+    });
     FIELDS.forEach(function (field) {
       if (mapping.used[field]) {
         diagnostics.usedColumns.push({
@@ -1382,6 +1419,14 @@
             mapping.used[field].label + "\" foi reconhecido como " +
             FIELD_NAMES[field] + " — confira.");
         }
+      }
+    });
+    ["supplier", "history"].forEach(function (part) {
+      var cell = mapping.detail && mapping.detail[part];
+      if (cell && cell !== mapping.used.description) {
+        diagnostics.usedColumns.push({
+          field: part, label: cell.label
+        });
       }
     });
     var supersededByCell = {};
@@ -1520,10 +1565,36 @@
       var statusResult = mapping.used.status
         ? parseStatusText(extracted.status.text, mode)
         : { status: "", confirmed: false, issues: [] };
-      var description = extracted.description.text
-        .replace(/\s+/g, " ")
-        .replace(/^[\s\-–—|•·]+|[\s|•·]+$/g, "")
-        .trim();
+      function cleanDetailText(text) {
+        return String(text || "").replace(/\s+/g, " ")
+          .replace(/^[\s\-–—|•·]+|[\s|•·]+$/g, "").trim();
+      }
+      function extractDetailCell(cell) {
+        if (!cell) return "";
+        var chunks = splitChunks(wordsInZone(line.words, cell), medianHeight);
+        var chunk = chooseChunk(chunks, cell, "description", opts);
+        return cleanDetailText(chunk ? chunk.text : "");
+      }
+      var supplierText = "";
+      var historyText = "";
+      var detailCells = mapping.detail || {};
+      if (detailCells.supplier && detailCells.history) {
+        supplierText = extractDetailCell(detailCells.supplier);
+        historyText = extractDetailCell(detailCells.history);
+      } else {
+        /* coluna única: "Fornecedor | Histórico" divide no primeiro "|" */
+        var single = cleanDetailText(extracted.description.text);
+        var pipeAt = single.indexOf("|");
+        if (pipeAt >= 0) {
+          supplierText = cleanDetailText(single.slice(0, pipeAt));
+          historyText = cleanDetailText(single.slice(pipeAt + 1));
+        } else if (detailCells.history && !detailCells.supplier) {
+          historyText = single;
+        } else {
+          supplierText = single;
+        }
+      }
+      var description = [supplierText, historyText].filter(Boolean).join(" | ");
 
       var reason = footerReason(line.text, Boolean(dateResult.iso));
       if (reason) {
@@ -1542,8 +1613,11 @@
            linha parcial a conferir (nunca descartada em silêncio) */
         var previousRow = rows[rows.length - 1];
         if (previousRow && gapFromPrevious <= medianHeight * 2.6) {
-          previousRow.description = (previousRow.description + " " +
-            description).trim();
+          var continuationPart = previousRow.history ? "history" : "supplier";
+          previousRow[continuationPart] =
+            ((previousRow[continuationPart] || "") + " " + description).trim();
+          previousRow.description = [previousRow.supplier, previousRow.history]
+            .filter(Boolean).join(" | ");
           previousRow.issues = previousRow.issues.filter(function (issue) {
             return !/^Descrição não lida/.test(issue);
           });
@@ -1611,6 +1685,8 @@
           ? "" : Math.round(amountResult.cents) / 100,
         amountCents: amountResult.cents,
         description: description.slice(0, 600),
+        supplier: supplierText.slice(0, 300),
+        history: historyText.slice(0, 300),
         status: statusResult.status || "",
         confirmed: mode === "receipts" ? Boolean(statusResult.confirmed) : false,
         confidence: Math.round(clamp(confidence, 0, 100)),

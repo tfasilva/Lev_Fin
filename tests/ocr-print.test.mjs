@@ -655,3 +655,31 @@ test("fallback de moeda sem parser do hospedeiro equivale ao parser único", () 
   });
   assert.equal(rows[0].amountCents, 123456);
 });
+
+test("print separa fornecedor e histórico: colunas separadas e coluna única com |", () => {
+  const twoColumns = tableWords(
+    ["Vencimento", "Fornecedor", "Histórico", "Valor", "Situação"],
+    [["12/12/2026", "Papelaria Central", "NF 123 material", "R$ 1.250,00", "Pago"]]
+  );
+  const parsedTwo = OcrPrint.parsePrintWords(twoColumns.words, {
+    mode: "payments", imageWidth: twoColumns.imageWidth,
+    imageHeight: twoColumns.imageHeight, referenceYear: 2026
+  });
+  assert.equal(parsedTwo.rows.length, 1);
+  assert.equal(parsedTwo.rows[0].supplier, "Papelaria Central");
+  assert.equal(parsedTwo.rows[0].history, "NF 123 material");
+  assert.equal(parsedTwo.rows[0].description, "Papelaria Central | NF 123 material");
+
+  const singleColumn = tableWords(
+    ["Vencimento", "Descrição", "Valor", "Situação"],
+    [["12/12/2026", "Papelaria Central | NF 123", "R$ 1.250,00", "Pago"]],
+    { colX: [20, 240, 700, 920] }
+  );
+  const parsedSingle = OcrPrint.parsePrintWords(singleColumn.words, {
+    mode: "payments", imageWidth: singleColumn.imageWidth,
+    imageHeight: singleColumn.imageHeight, referenceYear: 2026
+  });
+  assert.equal(parsedSingle.rows.length, 1);
+  assert.equal(parsedSingle.rows[0].supplier, "Papelaria Central");
+  assert.equal(parsedSingle.rows[0].history, "NF 123");
+});

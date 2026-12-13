@@ -2423,3 +2423,57 @@ select.manual-type-select.is-empty option {
    sistema monta "Fornecedor | Histórico" nas saídas. */
 .detail-fields { display: grid; gap: 6px; }
 .detail-fields input { width: 100%; }
+
+/* Espaçamento e alinhamento das linhas de lançamento: mesma régua em
+   todas as colunas e linhas do mesmo dia — padding único nas células,
+   controles com a mesma altura e baseline, Fornecedor e Histórico lado
+   a lado, método/remessa numa fileira só. Sem quebra entre um
+   lançamento e outro. */
+#paymentRows tr[data-payment] > td,
+#receiptRows tr[data-receipt] > td {
+  padding: 6px 4px;
+  vertical-align: middle;
+}
+#paymentRows tr[data-payment] input,
+#paymentRows tr[data-payment] select,
+#receiptRows tr[data-receipt] input:not(.confirm-checkbox),
+#receiptRows tr[data-receipt] select {
+  width: 100%;
+  height: var(--control-height);
+  min-height: var(--control-height);
+  box-sizing: border-box;
+}
+.detail-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+#paymentRows .remittance-cell {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+#paymentRows .remittance-cell select { flex: 1 1 auto; min-width: 0; }
+#paymentRows .remittance-cell select.manual-type-select { flex: 0 0 104px; }
+#paymentRows .remittance-cell input[type="date"] { flex: 0 0 132px; width: 132px; }
+#paymentRows .remittance-cell .hidden { display: none; }
+#paymentRows .row-actions,
+#receiptRows .row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+@media (max-width: 1100px) {
+  #paymentRows tr[data-payment], #receiptRows tr[data-receipt] {
+    gap: 10px 12px;
+    align-items: start;
+  }
+  #paymentRows tr[data-payment] > td,
+  #receiptRows tr[data-receipt] > td { padding: 0; }
+  .detail-fields { grid-template-columns: 1fr; gap: 8px; }
+  #paymentRows .remittance-cell { flex-wrap: wrap; }
+  #paymentRows .remittance-cell input[type="date"] { flex: 1 1 150px; width: auto; }
+}
