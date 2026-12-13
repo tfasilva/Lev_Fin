@@ -1917,10 +1917,10 @@
   .remittance-status-confirmation { color: var(--blue-badge-text); background: var(--blue-pale); border-color: color-mix(in srgb, var(--blue) 40%, transparent); }
 
   .config-list { display: grid; gap: 10px; }
-  .config-row { display: grid; grid-template-columns: 1.4fr .9fr .9fr .7fr auto; gap: 8px; align-items: end; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas-subtle); }
-  .config-row.remittance-row { grid-template-columns: 1.6fr 1fr .8fr auto; }
+  .config-row { display: grid; grid-template-columns: minmax(220px, 1fr) 168px 168px 228px 40px; gap: 8px; align-items: end; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas-subtle); }
+  .config-row.remittance-row { grid-template-columns: minmax(220px, 1fr) 168px 240px 40px; }
   .config-row label { font-size: 11px; color: var(--muted); margin-bottom: 4px; display: block; }
-  .config-row input, .config-row select { width: 100%; min-height: var(--control-height); }
+  .config-row input, .config-row select { width: 100%; height: var(--touch-height); min-height: var(--touch-height); box-sizing: border-box; }
   .config-row .button { min-width: var(--touch-height); min-height: var(--touch-height); }
   .config-row .button { align-self: end; }
   @media (max-width: 900px) { .config-row, .config-row.remittance-row { grid-template-columns: 1fr 1fr; } }
