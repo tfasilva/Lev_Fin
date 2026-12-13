@@ -2,7 +2,7 @@
       "use strict";
 
       const DB_NAME = "levfin-db";
-      const DB_VERSION = 2;
+      const DB_VERSION = 3;
       const DEFAULT_NAMES = [];
       const AUTOSAVE_KEY = "levfin_autosave_draft_v2";
       const THEME_KEY = "levfin_theme_v2";
@@ -16,6 +16,129 @@
       const AUTH_INACTIVITY_MS = 30 * 60 * 1000;
       const HISTORY_KEY = "levfin_history_v1";
       const SETTINGS_COMPANY_KEY = "levfin_company_names_v1";
+      const Core = window.LevFinCore;
+      if (!Core) throw new Error("finance-core.js não carregou. Atualize a página com Ctrl+F5.");
+
+      /* Persistência Fase 2: IndexedDB é a fonte principal dos dados
+         (histórico, rascunho e configurações), com cache em memória para as
+         leituras síncronas da tela e espelho em localStorage como reserva.
+         Na primeira abertura, os dados existentes no localStorage são
+         migrados sem apagar a cópia antiga. Senhas continuam fora daqui. */
+      const DATA_STORAGE_KEYS = ["levfin_settings_v1", HISTORY_KEY, AUTOSAVE_KEY];
+      const storageCache = {};
+      let dataDbPromise = null;
+      let storageFailureNotified = false;
+      const storageTabId = Math.random().toString(36).slice(2);
+      let storageChannel = null;
+      try { storageChannel = "BroadcastChannel" in window ? new BroadcastChannel("levfin-data") : null; } catch (_) { storageChannel = null; }
+
+      function openDataDb() {
+        if (dataDbPromise) return dataDbPromise;
+        dataDbPromise = new Promise((resolve, reject) => {
+          if (!("indexedDB" in window)) { reject(new Error("IndexedDB indisponível")); return; }
+          const request = indexedDB.open(DB_NAME, DB_VERSION);
+          request.onupgradeneeded = () => {
+            const db = request.result;
+            if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
+          };
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error || new Error("Falha ao abrir IndexedDB"));
+        });
+        return dataDbPromise;
+      }
+      function idbGet(key) {
+        return openDataDb().then((db) => new Promise((resolve, reject) => {
+          const tx = db.transaction("kv", "readonly");
+          const req = tx.objectStore("kv").get(key);
+          req.onsuccess = () => resolve(req.result === undefined ? null : req.result);
+          req.onerror = () => reject(req.error);
+        }));
+      }
+      function idbSet(key, value) {
+        return openDataDb().then((db) => new Promise((resolve, reject) => {
+          const tx = db.transaction("kv", "readwrite");
+          tx.objectStore("kv").put(value, key);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error || new Error("Gravação interrompida"));
+        }));
+      }
+      function idbDelete(key) {
+        return openDataDb().then((db) => new Promise((resolve, reject) => {
+          const tx = db.transaction("kv", "readwrite");
+          tx.objectStore("kv").delete(key);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        }));
+      }
+      function reportStorageFailure(error) {
+        console.warn("Falha ao salvar dados:", error);
+        const indicator = document.getElementById("autoSaveIndicator");
+        if (indicator) indicator.textContent = "⚠️ Falha ao salvar — exporte um backup";
+        if (!storageFailureNotified) {
+          storageFailureNotified = true;
+          try { notify("Não foi possível salvar os dados neste navegador. Exporte um backup agora.", true); } catch (_) {}
+        }
+      }
+      function storageGet(key) {
+        if (Object.prototype.hasOwnProperty.call(storageCache, key)) return storageCache[key];
+        try { return localStorage.getItem(key); } catch (_) { return null; }
+      }
+      function storageSet(key, value) {
+        storageCache[key] = value;
+        let localOk = true;
+        try { localStorage.setItem(key, value); } catch (_) { localOk = false; }
+        if (storageChannel) {
+          try { storageChannel.postMessage({ tabId: storageTabId, key, at: Date.now() }); } catch (_) {}
+        }
+        return idbSet(key, value).catch((error) => {
+          if (!localOk) reportStorageFailure(error);
+          return false;
+        });
+      }
+      function storageRemove(key) {
+        delete storageCache[key];
+        try { localStorage.removeItem(key); } catch (_) {}
+        if (storageChannel) {
+          try { storageChannel.postMessage({ tabId: storageTabId, key, at: Date.now() }); } catch (_) {}
+        }
+        return idbDelete(key).catch(() => false);
+      }
+      async function initDataStorage() {
+        const withTimeout = (promise) => Promise.race([
+          promise,
+          new Promise((resolve) => setTimeout(() => resolve(null), 3000))
+        ]);
+        for (const key of DATA_STORAGE_KEYS) {
+          let value = null;
+          try { value = await withTimeout(idbGet(key)); } catch (_) { value = null; }
+          if (value === null || value === undefined) {
+            try { value = localStorage.getItem(key); } catch (_) { value = null; }
+            if (value !== null && value !== undefined) {
+              storageCache[key] = value;
+              idbSet(key, value).catch(() => {});
+            }
+          } else {
+            storageCache[key] = value;
+          }
+        }
+        if (storageChannel) {
+          storageChannel.onmessage = (event) => {
+            const data = event && event.data;
+            if (!data || data.tabId === storageTabId) return;
+            notify("Outra aba salvou dados do LevFin. Recarregue esta aba antes de continuar editando para não sobrescrever.", true);
+            idbGet(data.key).then((value) => {
+              if (value !== null && value !== undefined) storageCache[data.key] = value;
+              if (data.key === HISTORY_KEY && typeof renderHistory === "function") renderHistory().catch(() => {});
+            }).catch(() => {});
+          };
+        }
+        window.addEventListener("storage", (event) => {
+          if (event.key && DATA_STORAGE_KEYS.includes(event.key)) {
+            notify("Outra aba salvou dados do LevFin. Recarregue esta aba antes de continuar editando para não sobrescrever.", true);
+          }
+        });
+      }
 
       function defaultConfig() {
         return {
@@ -65,17 +188,17 @@
 
       const $ = (id) => document.getElementById(id);
 
-      /* Persistência em localStorage (substitui o IndexedDB) */
+      /* Persistência em IndexedDB com cache em memória (Fase 2) */
       function readSettingsStore() {
         try {
-          const raw = JSON.parse(localStorage.getItem("levfin_settings_v1") || "{}");
+          const raw = JSON.parse(storageGet("levfin_settings_v1") || "{}");
           return raw && typeof raw === "object" ? raw : {};
         } catch (_) {
           return {};
         }
       }
       function writeSettingsStore(store) {
-        localStorage.setItem("levfin_settings_v1", JSON.stringify(store || {}));
+        storageSet("levfin_settings_v1", JSON.stringify(store || {}));
       }
       function getSetting(key) {
         return readSettingsStore()[key];
@@ -87,7 +210,7 @@
       }
       function readHistoryReports() {
         try {
-          const list = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+          const list = JSON.parse(storageGet(HISTORY_KEY) || "[]");
           if (!Array.isArray(list)) return [];
           return list.map((report) => {
             const normalized = normalizeImportedReport(report);
@@ -108,7 +231,7 @@
           delete item._rejectedReceipts;
           return item;
         }).filter(Boolean);
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(normalized));
+        return storageSet(HISTORY_KEY, JSON.stringify(normalized));
       }
 
       const state = {
@@ -136,6 +259,8 @@
         lastActivityAt: 0,
         inactivityTimer: null,
         authSessionTimer: null,
+        historySearch: "",
+        historyLimit: 20,
         appInitialized: false,
         appRendered: false
       };
@@ -192,6 +317,7 @@
               name: typeof obj.name === "string" ? obj.name : "",
               bankName: typeof obj.bankName === "string" ? obj.bankName : (typeof obj.bank === "string" ? obj.bank : ""),
               balance: 0,
+              balanceCents: 0,
               payments: [],
               receipts: [],
               startDate: "",
@@ -211,6 +337,51 @@
         box.classList.remove("hidden");
         clearTimeout(state.noticeTimer);
         state.noticeTimer = setTimeout(() => box.classList.add("hidden"), 4000);
+      }
+
+      let undoSnapshot = null;
+      function snapshotDraft() {
+        return JSON.parse(JSON.stringify(state.draft));
+      }
+      function showUndo(message, snapshot) {
+        undoSnapshot = snapshot;
+        const box = $("notice");
+        box.innerHTML = "";
+        const text = document.createElement("span");
+        text.textContent = message + " ";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "button small";
+        button.textContent = "Desfazer";
+        button.addEventListener("click", () => {
+          if (!undoSnapshot) return;
+          if (undoSnapshot.history) {
+            writeHistoryReports(undoSnapshot.history);
+            renderHistory().catch(showError);
+          }
+          if (undoSnapshot.companies) {
+            state.companies = undoSnapshot.companies;
+            setSetting("companyNames", state.companies);
+          }
+          if (undoSnapshot.config) {
+            state.config = undoSnapshot.config;
+            setSetting(APP_CONFIG_KEY, state.config);
+          }
+          if (undoSnapshot.draft) {
+            state.draft = undoSnapshot.draft;
+            render();
+            scheduleAutoSave();
+          } else if (undoSnapshot.companies || undoSnapshot.config) {
+            render();
+          }
+          undoSnapshot = null;
+          box.classList.add("hidden");
+          notify("Ação desfeita.");
+        });
+        box.append(text, button);
+        box.classList.remove("hidden", "error");
+        clearTimeout(state.noticeTimer);
+        state.noticeTimer = setTimeout(() => box.classList.add("hidden"), 12000);
       }
 
       function showError(error) {
@@ -869,8 +1040,14 @@
         const manualType = sanitizeImportedToken(payment.manualType, "");
         if ((dueDate !== "" && !isValidISODate(dueDate)) || (remittanceDate !== "" && !isValidISODate(remittanceDate))) return null;
         if (amount === null || description === null || status === null || remittanceType === null || manualType === null) return null;
-        const normalized = { dueDate, amount, description, status, remittanceType, remittanceDate };
+        const amountCents = Number.isSafeInteger(payment.amountCents) && payment.amountCents >= 0
+          ? payment.amountCents
+          : (amount === "" ? "" : Core.centsFromValue(amount));
+        const normalized = { dueDate, amount: amountCents === "" ? "" : amountCents / 100, amountCents, description, status, remittanceType, remittanceDate };
         if (manualType) normalized.manualType = manualType;
+        if (typeof payment.paidAt === "string" && !Number.isNaN(Date.parse(payment.paidAt))) {
+          normalized.paidAt = new Date(payment.paidAt).toISOString();
+        }
         if (typeof payment.createdAt === "string" && !Number.isNaN(Date.parse(payment.createdAt))) {
           normalized.createdAt = new Date(payment.createdAt).toISOString();
         }
@@ -883,7 +1060,12 @@
         const amount = sanitizeImportedAmount(receipt.amount);
         const description = sanitizeImportedText(receipt.description ?? "", 600);
         if ((date !== "" && !isValidISODate(date)) || amount === null || description === null) return null;
-        return { date, amount, description };
+        const amountCents = Number.isSafeInteger(receipt.amountCents) && receipt.amountCents >= 0
+          ? receipt.amountCents
+          : (amount === "" ? "" : Core.centsFromValue(amount));
+        const normalized = { date, amount: amountCents === "" ? "" : amountCents / 100, amountCents, description };
+        if (typeof receipt.confirmed === "boolean") normalized.confirmed = receipt.confirmed;
+        return normalized;
       }
 
       function normalizeImportedCompany(company) {
@@ -914,13 +1096,44 @@
           else rejectedReceipts += 1;
         });
 
-        const normalized = { name, bankName, balance, payments, receipts, startDate, endDate, referenceTime };
+        const balanceCents = Number.isSafeInteger(company.balanceCents) ? company.balanceCents : Core.centsFromValue(balance);
+        const normalized = { name, bankName, balance: balanceCents / 100, balanceCents, payments, receipts, startDate, endDate, referenceTime };
         if (typeof company.balanceUpdatedAt === "string" && company.balanceUpdatedAt.length <= 64) {
           normalized.balanceUpdatedAt = company.balanceUpdatedAt;
+        }
+        if (typeof company.balanceUpdatedAtISO === "string" && !Number.isNaN(Date.parse(company.balanceUpdatedAtISO))) {
+          normalized.balanceUpdatedAtISO = new Date(company.balanceUpdatedAtISO).toISOString();
         }
         normalized._rejectedPayments = rejectedPayments;
         normalized._rejectedReceipts = rejectedReceipts;
         return normalized;
+      }
+
+      function sanitizeFrozenTotals(value) {
+        if (!isPlainObject(value)) return null;
+        const num = (v) => Number.isSafeInteger(v) ? v : null;
+        const fields = ["balanceCents","payableCents","paidCents","openForBalanceCents","receiptsCents","afterOpenCents","projectedCents"];
+        const out = {};
+        for (const field of fields) {
+          const v = num(value[field]);
+          if (v === null) return null;
+          out[field] = v;
+        }
+        out.companies = [];
+        if (Array.isArray(value.companies)) {
+          for (const item of value.companies.slice(0, 100)) {
+            if (!isPlainObject(item)) continue;
+            const entry = { name: typeof item.name === "string" ? item.name.slice(0, 200) : "" };
+            let ok = true;
+            for (const field of fields) {
+              const v = num(item[field]);
+              if (v === null) { ok = false; break; }
+              entry[field] = v;
+            }
+            if (ok) out.companies.push(entry);
+          }
+        }
+        return out;
       }
 
       function normalizeImportedReport(report) {
@@ -943,16 +1156,27 @@
           delete normalized._rejectedReceipts;
           companies.push(normalized);
         }
-        return {
+        const normalized = {
           id,
           startDate: report.startDate,
           endDate: report.endDate,
           referenceTime,
           companies,
           savedAt: new Date(report.savedAt).toISOString(),
+          schemaVersion: 2,
+          rootId: sanitizeImportedId(report.rootId) || id,
+          version: Number.isSafeInteger(report.version) && report.version > 0 ? report.version : 1,
           _rejectedPayments: rejectedPayments,
           _rejectedReceipts: rejectedReceipts
         };
+        const parentId = sanitizeImportedId(report.parentId);
+        if (parentId) normalized.parentId = parentId;
+        if (typeof report.closedAt === "string" && !Number.isNaN(Date.parse(report.closedAt))) {
+          normalized.closedAt = new Date(report.closedAt).toISOString();
+        }
+        const frozen = sanitizeFrozenTotals(report.frozenTotals);
+        if (frozen) normalized.frozenTotals = frozen;
+        return normalized;
       }
 
       function normalizeBackupData(data) {
@@ -1029,23 +1253,15 @@
       }
 
       function dateShort(isoDate) {
-        if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return "|";
-        const [year, month, day] = isoDate.split("-");
-        return `${day}.${month}.${year}`;
+        return dateBR(isoDate);
       }
 
       /* Formatação de Moeda Brasileira */
       function formatCurrencyBR(value) {
-        if (value === null || value === undefined || value === "" || isNaN(value)) {
-          return "R$ 0,00";
-        }
-        const num = Number(value);
-        const isNegative = num < 0;
-        const absVal = Math.abs(num);
-        const parts = absVal.toFixed(2).split(".");
-        const intPart = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-        const decPart = parts[1];
-        return `R$ ${isNegative ? "-" : ""}${intPart},${decPart}`;
+        return Core.formatMoneyBR(value);
+      }
+      function formatCentsBR(cents) {
+        return Core.formatCentsBR(cents);
       }
 
       function formatPaymentAmount(value) {
@@ -1055,30 +1271,45 @@
       function parsePaymentAmount(value) {
         const text = String(value || "").trim();
         if (!text) return "";
-        if (/R\$|,/.test(text) || /^\d{1,3}(?:\.\d{3})+$/.test(text)) return parseBrazilianAmount(text);
-        const parsed = Number(text);
-        return Number.isFinite(parsed) ? parsed : "";
+        const cents = Core.parseMoneyToCents(text);
+        return cents === null ? "" : cents / 100;
+      }
+      function parseAmountCents(value) {
+        const text = String(value || "").trim();
+        if (!text) return "";
+        const cents = Core.parseMoneyToCents(text);
+        return cents === null ? "" : cents;
       }
 
       /* Cálculos Financeiros */
+      function companyPeriodOf(company) {
+        const period = getCompanyPeriod(company || {});
+        return Core.hasPeriod(period) ? { startDate: period.startDate, endDate: period.endDate } : null;
+      }
+      function companyFinance(company) {
+        return Core.companySummary(company || {}, (payment) => statusCountAs(payment.status), companyPeriodOf(company || {}));
+      }
+      /* Totais em reais derivados de centavos inteiros (compatibilidade com
+         as telas existentes, sem soma em float). */
       function paymentTotals(company) {
-        const payments = company.payments || [];
-        return payments.reduce((totals, payment) => {
-          const amount = Number(payment.amount) || 0;
-          totals.payable += amount;
-          const kind = statusCountAs(payment.status);
-          if (kind === "paid") {
-            totals.paid += amount;
-            totals.authorizedOrPaid += amount;
-          } else if (kind === "authorized") {
-            totals.authorized += amount;
-            totals.authorizedOrPaid += amount;
-          } else {
-            totals.pending += amount;
-            totals.forecastOutflow += amount;
-          }
-          return totals;
-        }, { payable: 0, paid: 0, authorized: 0, authorizedOrPaid: 0, pending: 0, forecastOutflow: 0 });
+        const summary = companyFinance(company);
+        const reais = (cents) => cents / 100;
+        return {
+          payable: reais(summary.payableCents),
+          paid: reais(summary.paidCents),
+          authorized: reais(summary.authorizedCents),
+          authorizedOrPaid: reais(summary.authorizedCents + summary.paidCents),
+          pending: reais(summary.pendingCents),
+          forecastOutflow: reais(summary.pendingCents),
+          open: reais(summary.openStatusCents),
+          openForBalance: reais(summary.openForBalanceCents),
+          paidAfterBalanceUpdate: reais(summary.paidAfterBalanceUpdateCents),
+          paidAlreadyDebited: reais(summary.paidAlreadyDebitedCents),
+          receipts: reais(summary.receiptsCents),
+          afterOpen: reais(summary.afterOpenCents),
+          projected: reais(summary.projectedCents),
+          summary
+        };
       }
 
       function paymentRemittanceType(payment) {
@@ -1111,26 +1342,29 @@
         return `${base}${date ? ` - ${dateShort(date)}` : ""}`;
       }
 
-      /* Salvamento Automático de Rascunho no localStorage */
+      /* Salvamento automático do rascunho (histórico só ao clicar em Salvar) */
       function scheduleAutoSave() {
         clearTimeout(state.autoSaveTimer);
+        const indicator = $("autoSaveIndicator");
+        if (indicator) indicator.textContent = "✏️ Alterações não salvas no histórico";
         state.autoSaveTimer = setTimeout(() => {
           try {
             readMetadata();
-            localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(state.draft));
+            const result = storageSet(AUTOSAVE_KEY, JSON.stringify(state.draft));
             const now = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-            $("autoSaveIndicator").textContent = `⚡ Salvo às ${now}`;
-            // Salva também no histórico automaticamente (mesmo levantamento = sobrescreve)
-            scheduleHistoryAutoSave();
+            Promise.resolve(result).then((ok) => {
+              const el = $("autoSaveIndicator");
+              if (el && ok !== false) el.textContent = `⚡ Rascunho salvo às ${now} (histórico só ao clicar em Salvar)`;
+            });
           } catch (e) {
-            console.warn("Falha no auto-save:", e);
+            reportStorageFailure(e);
           }
         }, 600);
       }
 
       function loadAutoSavedDraft() {
         try {
-          const raw = localStorage.getItem(AUTOSAVE_KEY);
+          const raw = storageGet(AUTOSAVE_KEY);
           if (!raw) return null;
           const parsed = JSON.parse(raw);
           if (parsed && Array.isArray(parsed.companies)) return parsed;
@@ -1155,101 +1389,47 @@
       }
 
       function parseBrazilianAmount(value) {
-        const normalized = value.replace(/[Oo]/g, "0").replace(/[lI]/g, "1").replace(/R\$/gi, "").replace(/\s/g, "");
-        const commaDecimal = normalized.match(/^-?\d[\d.]*,\d{1,2}$/);
-        if (commaDecimal) return Number(commaDecimal[0].replace(/\./g, "").replace(",", "."));
-        const dotDecimal = normalized.match(/^-?\d+\.\d{1,2}$/);
-        if (dotDecimal) return Number(dotDecimal[0]);
-        const groupedInteger = normalized.match(/^-?\d{1,3}(?:\.\d{3})+$/);
-        if (groupedInteger) return Number(groupedInteger[0].replace(/\./g, ""));
-        const digits = normalized.replace(/\D/g, "");
-        if (!digits) return null;
-        const amount = Number(digits) / 100;
-        return normalized.trim().startsWith("-") ? -amount : amount;
+        const cents = Core.parseMoneyToCents(value, { ocr: true });
+        return cents === null ? null : cents / 100;
       }
 
       function autoAdjustCompanyPeriod(company) {
         if (!company) return;
-        const validDates = (company.payments || [])
-          .map((p) => p.dueDate)
-          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
-          .sort();
-        if (!validDates.length) {
-          company.startDate = "";
-          company.endDate = "";
-          if (state.draft && state.draft.companies[state.activeCompany] === company) {
-            $("startDate").value = "";
-            $("endDate").value = "";
-          }
-          return;
-        }
-        const minDate = validDates[0];
-        const maxDate = validDates[validDates.length - 1];
-        company.startDate = minDate;
-        company.endDate = maxDate;
+        if (company.startDate && company.endDate) return;
+        const validDates = [
+          ...(company.payments || []).map((p) => p.dueDate),
+          ...getCompanyReceipts(company).map((r) => r.date)
+        ].filter((d) => Core.isValidISODate(d)).sort();
+        if (!validDates.length) return;
+        if (!company.startDate) company.startDate = validDates[0];
+        if (!company.endDate) company.endDate = validDates[validDates.length - 1];
         if (state.draft && state.draft.companies[state.activeCompany] === company) {
-          $("startDate").value = minDate;
-          $("endDate").value = maxDate;
+          $("startDate").value = company.startDate;
+          $("endDate").value = company.endDate;
         }
       }
 
       function updatePeriodFromOcrRows(rows) {
-        const dates = rows
-          .map((row) => row.dueDate)
-          .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))
-          .sort();
-        if (!dates.length) return false;
-
         const targetCompany = state.draft.companies[state.importCompanyIndex];
-        const existingDates = (targetCompany?.payments || [])
-          .map((payment) => payment.dueDate)
-          .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date));
-        const allDates = [...existingDates, ...dates].sort();
-        const startDate = allDates[0];
-        const endDate = allDates[allDates.length - 1];
-
-        // Período individual da empresa que está recebendo a importação
-        if (targetCompany) {
-          targetCompany.startDate = startDate;
-          targetCompany.endDate = endDate;
-        }
-        state.draft.startDate = state.draft.startDate || startDate;
-        state.draft.endDate = state.draft.endDate || endDate;
-        $("startDate").value = startDate;
-        $("endDate").value = endDate;
-        return true;
+        if (!targetCompany) return false;
+        const beforeStart = targetCompany.startDate;
+        const beforeEnd = targetCompany.endDate;
+        autoAdjustCompanyPeriod(targetCompany);
+        return targetCompany.startDate !== beforeStart || targetCompany.endDate !== beforeEnd;
       }
       function updatePeriodFromReceiptRows(rows) {
-        const dates = rows
-          .map((row) => row.dueDate)
-          .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))
-          .sort();
-        if (!dates.length) return false;
-
         const targetCompany = state.draft.companies[state.importCompanyIndex];
-        const existingDates = getCompanyReceipts(targetCompany || {})
-          .map((r) => r.date)
-          .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date));
-        const allDates = [...existingDates, ...dates].sort();
-        const startDate = allDates[0];
-        const endDate = allDates[allDates.length - 1];
-
-        if (targetCompany) {
-          targetCompany.startDate = startDate;
-          targetCompany.endDate = endDate;
-        }
-        state.draft.startDate = state.draft.startDate || startDate;
-        state.draft.endDate = state.draft.endDate || endDate;
-        $("startDate").value = startDate;
-        $("endDate").value = endDate;
-        return true;
+        if (!targetCompany) return false;
+        const beforeStart = targetCompany.startDate;
+        const beforeEnd = targetCompany.endDate;
+        autoAdjustCompanyPeriod(targetCompany);
+        return targetCompany.startDate !== beforeStart || targetCompany.endDate !== beforeEnd;
       }
       function parseReviewAmount(value) {
-        const text = String(value).trim().replace(/R\$\s?/gi, '').replace(/\s/g, '');
+        const text = String(value).trim();
         if (!text) return null;
-        if (text.includes(',')) return Number(text.replace(/\./g, '').replace(',', '.'));
-        if (/^-?\d{1,3}(\.\d{3})+$/.test(text)) return Number(text.replace(/\./g, ''));
-        return Number(text);
+        const cents = Core.parseMoneyToCents(text);
+        return cents === null ? null : cents / 100;
       }
 
       function formatReviewAmount(value) {
@@ -1604,7 +1784,7 @@
             state.importRows = chooseMoreReliableRows(state.importRows, secondRows);
           }
           state.importRows = await refineOcrAmounts(state.importRows, canvas, worker);
-          const periodUpdated = state.importMode === "receipts" ? updatePeriodFromReceiptRows(state.importRows) : updatePeriodFromOcrRows(state.importRows);
+          const periodUpdated = false;
           if (!state.importRows.length) {
             const recognizedText = (result.data.text || "").slice(0, 250).trim();
             throw new Error(`Não consegui associar as linhas aos títulos das colunas. Confira se o print inclui os cabeçalhos Vencimento e Valor e se as linhas estão legíveis.${recognizedText ? ` Texto lido: ${recognizedText}` : ""}`);
@@ -1612,9 +1792,7 @@
           renderOcrPreview();
           $("ocrReview").classList.remove("hidden");
           const companyName = state.draft.companies[state.importCompanyIndex].name;
-          $("ocrStatus").textContent = `${state.importRows.length} ${state.importMode === "receipts" ? "recebimento(s)" : "lançamento(s)"} lido(s) para ${companyName}.${periodUpdated ? ` Período ajustado para ${dateBR(state.draft.startDate)} a ${dateBR(state.draft.endDate)}.` : ""}`;
-          updateWhatsAppPreview();
-          scheduleAutoSave();
+          $("ocrStatus").textContent = `${state.importRows.length} ${state.importMode === "receipts" ? "recebimento(s)" : "lançamento(s)"} lido(s) para ${companyName}. Confira e confirme para importar; cancelar não altera nada.`;
         } finally {
           if (bitmap) bitmap.close();
           $("ocrProgress").classList.add("hidden");
@@ -1727,7 +1905,7 @@
       function sortRows(a, b, sort) {
         if (sort === "amount-desc" || sort === "amount-asc") {
           const direction = sort === "amount-desc" ? -1 : 1;
-          return ((Number(a.amount) || 0) - (Number(b.amount) || 0)) * direction;
+          return (Core.amountCentsOf(a) - Core.amountCentsOf(b)) * direction;
         }
         if (sort === "description-asc") return String(a.description || "").localeCompare(String(b.description || ""), "pt-BR");
         const direction = sort === "date-desc" ? -1 : 1;
@@ -1737,48 +1915,44 @@
       function renderOcrSummary() {
         const summary = $("ocrSummary");
         if (!summary) return;
-
+        const isReceiptImport = state.importMode === "receipts";
         const groups = new Map();
-        let total = 0;
+        let totalCents = 0;
         state.importRows.forEach((row) => {
-          const amount = Number(row.amount);
-          if (!Number.isFinite(amount) || amount < 0) return;
+          const cents = Core.amountCentsOf(row);
+          if (!Number.isFinite(cents) || cents < 0 || row.amount === "") return;
           const date = row.dueDate || "";
-          if (!groups.has(date)) groups.set(date, 0);
-          groups.set(date, groups.get(date) + amount);
-          total += amount;
+          groups.set(date, (groups.get(date) || 0) + cents);
+          totalCents += cents;
         });
-
         const company = state.draft && state.draft.companies[state.importCompanyIndex];
-        const bankBalance = Number(company && company.balance) || 0;
-        let remainingBalance = bankBalance;
+        const bankBalanceCents = Core.balanceCentsOf(company || {});
+        let remainingCents = bankBalanceCents;
         const dateRows = [...groups.entries()]
           .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
-          .map(([date, dateTotal]) => {
-            remainingBalance -= dateTotal;
+          .map(([date, dateTotalCents]) => {
+            remainingCents += isReceiptImport ? dateTotalCents : -dateTotalCents;
             return `
             <div class="ocr-summary-date">
               <div>
-                <span>${date ? `Vencimentos de ${escapeHTML(dateBR(date))}` : "Data não informada"}</span>
-                <strong>Total da data: ${formatCurrencyBR(dateTotal)}</strong>
+                <span>${date ? `${isReceiptImport ? "Recebimentos de" : "Vencimentos de"} ${escapeHTML(dateBR(date))}` : "Data não informada"}</span>
+                <strong>Total da data: ${formatCentsBR(dateTotalCents)}</strong>
               </div>
-              <strong class="${remainingBalance < 0 ? "money-negative" : ""}">Saldo após desconto: ${formatCurrencyBR(remainingBalance)}</strong>
-            </div>
-          `;
+              <strong class="${remainingCents < 0 ? "money-negative" : ""}">${isReceiptImport ? "Saldo após recebimentos" : "Saldo após desconto"}: ${formatCentsBR(remainingCents)}</strong>
+            </div>`;
           }).join("");
-
         summary.innerHTML = `
           <div class="ocr-summary-heading">
             <div>
               <strong>Resumo da conferência por data</strong>
               <span>Os valores são atualizados enquanto você corrige os campos.</span>
             </div>
-            <span>Saldo do banco: <strong>${formatCurrencyBR(bankBalance)}</strong></span>
+            <span>Saldo bancário atual: <strong>${formatCentsBR(bankBalanceCents)}</strong></span>
           </div>
           <div class="ocr-summary-dates">${dateRows || '<div class="ocr-summary-empty">Informe valores válidos para visualizar o resumo.</div>'}</div>
           <div class="ocr-summary-totals">
-            <span>Total final <strong>${formatCurrencyBR(total)}</strong></span>
-            <span class="${remainingBalance < 0 ? "money-negative" : ""}">Saldo final após todos os descontos <strong>${formatCurrencyBR(remainingBalance)}</strong></span>
+            <span>Total final <strong>${formatCentsBR(totalCents)}</strong></span>
+            <span class="${remainingCents < 0 ? "money-negative" : ""}">${isReceiptImport ? "Saldo projetado com estes recebimentos" : "Saldo após todos os descontos"} <strong>${formatCentsBR(remainingCents)}</strong></span>
           </div>`;
       }
 
@@ -1786,33 +1960,31 @@
         if (state.importMode === "receipts") return importReceiptOcrRows();
         const company = state.draft.companies[state.importCompanyIndex];
         const createdAt = new Date().toISOString();
-        if (!company.referenceTime) company.referenceTime = createdAt.slice(11, 16);
         state.importRows.forEach((row, index) => {
           if (!row.dueDate || row.amount === "" || !Number.isFinite(Number(row.amount)) || Number(row.amount) < 0 || !row.description.trim()) {
             throw new Error(`Confira vencimento, valor e fornecedor/histórico do lançamento ${index + 1}.`);
           }
-          if (!getStatusConfig(row.status) || !(state.config.statuses || []).some((s) => s.id === row.status)) {
+          if (!getStatusConfig(row.status) || !(state.config.statuses || []).some((status) => status.id === row.status)) {
             throw new Error(`Confirme a situação do lançamento ${index + 1}.`);
           }
         });
-
-        company.payments.push(...state.importRows.map(({ dueDate, amount, description, status }) => {
+        const { accepted, duplicates } = Core.dedupeImportRows(state.importRows, company.payments || [], true);
+        company.payments.push(...accepted.map(({ dueDate, amount, description, status }) => {
           const needsRem = statusRequiresRemittance(status);
           const method = firstRemittanceId();
-          return {
+          const amountCents = Core.centsFromValue(amount);
+          const payment = {
             dueDate,
-            amount: Number(amount),
+            amount: amountCents / 100,
+            amountCents,
             description: description.trim(),
             status,
             remittanceType: needsRem ? method : "",
             remittanceDate: needsRem && methodRequiresDate(method) ? dueDate : "",
             createdAt
           };
+          return payment;
         }));
-
-        autoAdjustCompanyPeriod(company);
-
-        const count = state.importRows.length;
         state.importRows = [];
         $("ocrReview").classList.add("hidden");
         $("printDialog").close();
@@ -1821,7 +1993,7 @@
         renderOverview();
         updateWhatsAppPreview();
         scheduleAutoSave();
-        notify(`${count} lançamento(s) importado(s) com sucesso para ${company.name}!`);
+        notify(`${accepted.length} lançamento(s) importado(s) para ${company.name}${duplicates.length ? `; ${duplicates.length} duplicado(s) ignorado(s)` : ""}.`);
       }
 
       function importReceiptOcrRows() {
@@ -1831,16 +2003,12 @@
             throw new Error(`Confira data, valor e cliente/origem do recebimento ${index + 1}.`);
           }
         });
-
-        getCompanyReceipts(company).push(...state.importRows.map(({ dueDate, amount, description }) => ({
-          date: dueDate,
-          amount: Number(amount),
-          description: description.trim()
-        })));
-
-        updatePeriodFromReceiptRows([]);
-
-        const count = state.importRows.length;
+        const existing = getCompanyReceipts(company).map((receipt) => ({ ...receipt, dueDate: receipt.date }));
+        const { accepted, duplicates } = Core.dedupeImportRows(state.importRows, existing, false);
+        getCompanyReceipts(company).push(...accepted.map(({ dueDate, amount, description }) => {
+          const amountCents = Core.centsFromValue(amount);
+          return { date: dueDate, amount: amountCents / 100, amountCents, description: description.trim(), confirmed: false };
+        }));
         state.importRows = [];
         state.importMode = "payments";
         $("ocrReview").classList.add("hidden");
@@ -1849,7 +2017,7 @@
         renderOverview();
         updateWhatsAppPreview();
         scheduleAutoSave();
-        notify(`${count} recebimento(s) importado(s) com sucesso para ${company.name}!`);
+        notify(`${accepted.length} recebimento(s) importado(s) para ${company.name}${duplicates.length ? `; ${duplicates.length} duplicado(s) ignorado(s)` : ""}.`);
       }
 
       function openReceiptPrintDialog() {
@@ -1904,6 +2072,9 @@
               <td class="description-cell" data-label="Descrição / Origem">
                 <input aria-label="Descrição do recebimento" type="text" maxlength="600" placeholder="Cliente, depósito, transferência..." data-field="description" value="${escapeHTML(receipt.description || "")}">
               </td>
+              <td data-label="Confirmado" style="text-align: center;">
+                <input aria-label="Recebimento confirmado" type="checkbox" data-field="confirmed"${receipt.confirmed === false ? "" : " checked"}>
+              </td>
               <td style="text-align: center;">
                 <div class="row-actions">
                   <button type="button" class="action-btn-sm" data-duplicate-receipt="${originalIndex}" title="Duplicar este recebimento">📋</button>
@@ -1928,18 +2099,20 @@
         $("receiptRows").querySelectorAll("[data-remove-receipt]").forEach((btn) => {
           btn.addEventListener("click", () => {
             const company2 = state.draft.companies[state.activeCompany];
+            const snapshot = { draft: snapshotDraft() };
             getCompanyReceipts(company2).splice(Number(btn.dataset.removeReceipt), 1);
             renderReceipts();
             renderOverview();
             updateWhatsAppPreview();
             scheduleAutoSave();
+            showUndo("Recebimento removido.", snapshot);
           });
         });
         $("receiptRows").querySelectorAll("[data-duplicate-receipt]").forEach((btn) => {
           btn.addEventListener("click", () => {
             const company2 = state.draft.companies[state.activeCompany];
             const list = getCompanyReceipts(company2);
-            list.push({ ...list[Number(btn.dataset.duplicateReceipt)] });
+            list.push({ ...list[Number(btn.dataset.duplicateReceipt)], confirmed: false });
             renderReceipts();
             renderOverview();
             updateWhatsAppPreview();
@@ -1964,7 +2137,10 @@
         if (!receipt) return;
         const field = event.target.dataset.field;
         if (field === "amount") {
-          receipt[field] = parsePaymentAmount(event.target.value);
+          receipt.amount = parsePaymentAmount(event.target.value);
+          receipt.amountCents = parseAmountCents(event.target.value);
+        } else if (field === "confirmed") {
+          receipt.confirmed = Boolean(event.target.checked);
         } else if (field === "date") {
           if (!/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) return;
           receipt[field] = event.target.value;
@@ -1985,7 +2161,7 @@
       function addReceipt() {
         const company = state.draft.companies[state.activeCompany];
         const list = getCompanyReceipts(company);
-        list.push({ date: state.draft.endDate || todayISO(), amount: "", description: "" });
+        list.push({ date: state.draft.endDate || todayISO(), amount: "", amountCents: "", description: "", confirmed: false });
         renderReceipts();
         renderOverview();
         updateWhatsAppPreview();
@@ -2003,12 +2179,13 @@
         const list = getCompanyReceipts(company);
         if (!list.length) return;
         if (!window.confirm(`Tem certeza que deseja apagar todos os recebimentos previstos da empresa ${company.name}?`)) return;
+        const snapshot = { draft: snapshotDraft() };
         company.receipts = [];
         renderReceipts();
         renderOverview();
         updateWhatsAppPreview();
         scheduleAutoSave();
-        notify(`Recebimentos de ${company.name} foram removidos.`);
+        showUndo(`Recebimentos de ${company.name} foram removidos.`, snapshot);
       }
 
       function renderTabs() {
@@ -2036,6 +2213,22 @@
         });
       }
 
+      function visiblePayments(company) {
+        let list = [...(company.payments || [])];
+        if (state.filterText) {
+          const term = normalizeText(state.filterText);
+          list = list.filter((payment) =>
+            normalizeText(payment.description || "").includes(term) ||
+            String(payment.amount || "").includes(term) ||
+            dateBR(payment.dueDate).includes(term)
+          );
+        }
+        if (state.paymentStatusFilter !== "all") {
+          list = list.filter((payment) => payment.status === state.paymentStatusFilter);
+        }
+        return list;
+      }
+
       function renderPayments() {
         const company = state.draft.companies[state.activeCompany];
         $("balanceInput").value = (company.balance !== undefined && company.balance !== null && company.balance !== "") ? formatCurrencyBR(company.balance) : "";
@@ -2048,18 +2241,7 @@
         $("endDate").value = companyPeriod.endDate || "";
         $("referenceTime").value = companyPeriod.referenceTime || "";
 
-        let paymentsToRender = company.payments || [];
-        if (state.filterText) {
-          const term = normalizeText(state.filterText);
-          paymentsToRender = paymentsToRender.filter((p) =>
-            normalizeText(p.description || "").includes(term) ||
-            String(p.amount || "").includes(term) ||
-            dateBR(p.dueDate).includes(term)
-          );
-        }
-        if (state.paymentStatusFilter !== "all") {
-          paymentsToRender = paymentsToRender.filter((payment) => payment.status === state.paymentStatusFilter);
-        }
+        let paymentsToRender = visiblePayments(company);
         const dateDirection = state.paymentSort === "date-desc" ? -1 : 1;
         // Ordenação inteligente: primeiro por Vencimento, depois por Situação (paid -> authorized -> open), depois pelo Método
         const statusSortOrder = (status) => {
@@ -2092,7 +2274,7 @@
 
         paymentsToRender.forEach((payment) => {
           const date = payment.dueDate || "";
-          const amount = Number(payment.amount) || 0;
+          const amount = Core.amountCentsOf(payment) / 100;
           dateTotals.set(date, (dateTotals.get(date) || 0) + amount);
           if (!dateByStatus.has(date)) dateByStatus.set(date, {});
           const statusMap = dateByStatus.get(date);
@@ -2250,13 +2432,14 @@
         $("paymentRows").querySelectorAll("[data-remove]").forEach((btn) => {
           btn.addEventListener("click", () => {
             readActiveCompany();
+            const snapshot = { draft: snapshotDraft() };
             company.payments.splice(Number(btn.dataset.remove), 1);
-            autoAdjustCompanyPeriod(company);
             renderPayments();
             renderTabs();
             renderOverview();
             updateWhatsAppPreview();
             scheduleAutoSave();
+            showUndo("Lançamento removido.", snapshot);
           });
         });
 
@@ -2264,8 +2447,9 @@
           btn.addEventListener("click", () => {
             readActiveCompany();
             const source = company.payments[Number(btn.dataset.duplicate)];
-            company.payments.push({ ...source });
-            autoAdjustCompanyPeriod(company);
+            const copy = { ...source };
+            delete copy.paidAt;
+            company.payments.push(copy);
             renderPayments();
             renderTabs();
             renderOverview();
@@ -2281,56 +2465,60 @@
       function updatePaymentDateTotals() {
         const company = state.draft.companies[state.activeCompany];
         if (!company) return;
-        const payments = company.payments || [];
+        const payments = visiblePayments(company);
         $("paymentRows").querySelectorAll(".payment-date-total").forEach((totalRow) => {
           const dateKey = totalRow.dataset.dayGroup ?? "";
-          const dayPayments = payments.filter((p) => (p.dueDate || "") === dateKey);
+          const dayPayments = payments.filter((payment) => (payment.dueDate || "") === dateKey);
           const byStatus = {};
-          let overall = 0;
-          dayPayments.forEach((p) => {
-            const amt = Number(p.amount) || 0;
-            overall += amt;
-            const sid = getStatusConfig(p.status).id;
-            byStatus[sid] = (byStatus[sid] || 0) + amt;
+          let overallCents = 0;
+          dayPayments.forEach((payment) => {
+            const cents = Core.amountCentsOf(payment);
+            overallCents += cents;
+            const sid = getStatusConfig(payment.status).id;
+            byStatus[sid] = (byStatus[sid] || 0) + cents;
           });
           totalRow.querySelectorAll("[data-status-id]").forEach((chip) => {
-            const sid = chip.dataset.statusId;
             const strong = chip.querySelector("strong");
-            if (strong) strong.textContent = formatCurrencyBR(byStatus[sid] || 0);
+            if (strong) strong.textContent = formatCentsBR(byStatus[chip.dataset.statusId] || 0);
           });
           const overallEl = totalRow.querySelector('[data-day-total="overall"]') || totalRow.querySelector("[data-day-total]");
-          if (overallEl) overallEl.textContent = formatCurrencyBR(overall);
+          if (overallEl) overallEl.textContent = formatCentsBR(overallCents);
         });
-
         const methodTotals = new Map();
-        payments.forEach((p) => {
-          const date = p.dueDate || "";
-          const amt = Number(p.amount) || 0;
-          const remType = paymentRemittanceType(p) || "";
-          const isRemReq = statusRequiresRemittance(p.status);
-          const key = `${date}__${p.status}__${isRemReq ? remType : "none"}`;
-          methodTotals.set(key, (methodTotals.get(key) || 0) + amt);
+        payments.forEach((payment) => {
+          const remType = paymentRemittanceType(payment) || "";
+          const isRemReq = statusRequiresRemittance(payment.status);
+          const key = `${payment.dueDate || ""}__${payment.status}__${isRemReq ? remType : "none"}`;
+          methodTotals.set(key, (methodTotals.get(key) || 0) + Core.amountCentsOf(payment));
         });
         $("paymentRows").querySelectorAll(".payment-subtotal-method-row[data-subtotal-key]").forEach((subRow) => {
-          const key = subRow.dataset.subtotalKey;
           const strong = subRow.querySelector("strong");
-          if (strong) strong.textContent = formatCurrencyBR(methodTotals.get(key) || 0);
+          if (strong) strong.textContent = formatCentsBR(methodTotals.get(subRow.dataset.subtotalKey) || 0);
         });
       }
 
       function totalsMarkup(company) {
-        const totals = paymentTotals(company);
-        const balance = Number(company.balance) || 0;
-        const open = Math.max(0, (totals.payable || 0) - (totals.paid || 0));
-        const finalBalance = balance - open;
+        const summary = companyFinance(company);
+        const warnings = [];
+        if (summary.outOfPeriodPayments || summary.outOfPeriodReceipts) {
+          warnings.push(`${summary.outOfPeriodPayments + summary.outOfPeriodReceipts} lançamento(s) fora do período não entram nos totais.`);
+        }
+        if (summary.undatedPayments) warnings.push(`${summary.undatedPayments} lançamento(s) sem vencimento.`);
+        if (summary.inconsistent) warnings.push("Há valores inválidos/negativos: confira os lançamentos.");
+        if (summary.paidAfterBalanceUpdateCents) {
+          warnings.push(`Pago após a atualização do saldo: ${formatCentsBR(summary.paidAfterBalanceUpdateCents)} ainda considerado contra este saldo.`);
+        }
         return `
           <div class="totals-grid" aria-label="Resumo financeiro da empresa">
-            <div class="totals-item tone-balance"><span class="totals-label">Saldo Inicial</span><span class="totals-value">${formatCurrencyBR(balance)}</span></div>
-            <div class="totals-item tone-general"><span class="totals-label">Total Geral</span><span class="totals-value">${formatCurrencyBR(totals.payable)}</span></div>
-            <div class="totals-item tone-paid"><span class="totals-label">Total Pago</span><span class="totals-value">${formatCurrencyBR(totals.paid)}</span></div>
-            <div class="totals-item tone-open"><span class="totals-label">Total em Aberto</span><span class="totals-value">${formatCurrencyBR(open)}</span></div>
-            <div class="totals-item tone-final ${finalBalance < 0 ? "is-negative" : ""}"><span class="totals-label">Saldo Final</span><span class="totals-value">${formatCurrencyBR(finalBalance)}</span></div>
-          </div>`;
+            <div class="totals-item tone-balance"><span class="totals-label">Saldo bancário atual</span><span class="totals-value">${formatCentsBR(summary.balanceCents)}</span></div>
+            <div class="totals-item tone-general"><span class="totals-label">Total Geral</span><span class="totals-value">${formatCentsBR(summary.payableCents)}</span></div>
+            <div class="totals-item tone-paid"><span class="totals-label">Total Pago</span><span class="totals-value">${formatCentsBR(summary.paidCents)}</span></div>
+            <div class="totals-item tone-open"><span class="totals-label">Total em Aberto</span><span class="totals-value">${formatCentsBR(summary.openForBalanceCents)}</span></div>
+            <div class="totals-item tone-receipt"><span class="totals-label">Recebimentos Previstos</span><span class="totals-value">${formatCentsBR(summary.receiptsCents)}</span></div>
+            <div class="totals-item tone-final ${summary.afterOpenCents < 0 ? "is-negative" : ""}"><span class="totals-label">Saldo após pagamentos em aberto</span><span class="totals-value">${formatCentsBR(summary.afterOpenCents)}</span></div>
+            <div class="totals-item tone-final ${summary.projectedCents < 0 ? "is-negative" : ""}"><span class="totals-label">Saldo projetado com recebimentos</span><span class="totals-value">${formatCentsBR(summary.projectedCents)}</span></div>
+          </div>
+          ${warnings.length ? `<div class="totals-warning" role="alert">⚠️ ${warnings.map(escapeHTML).join(" ")}</div>` : ""}`;
       }
 
       function updatePaymentFromInput(event) {
@@ -2340,7 +2528,8 @@
         const field = event.target.dataset.field;
 
         if (field === "amount") {
-          payment[field] = parsePaymentAmount(event.target.value);
+          payment.amount = parsePaymentAmount(event.target.value);
+          payment.amountCents = parseAmountCents(event.target.value);
         } else if (field === "remittanceType") {
           payment.remittanceType = event.target.value;
           if (event.target.value !== "manual") {
@@ -2357,6 +2546,11 @@
           payment.remittanceDate = event.target.value;
         } else if (field === "status") {
           payment[field] = event.target.value;
+          if (statusCountAs(payment.status) === "paid") {
+            if (!payment.paidAt) payment.paidAt = new Date().toISOString();
+          } else {
+            delete payment.paidAt;
+          }
           if (!statusRequiresRemittance(payment.status)) {
             payment.remittanceType = "";
             payment.remittanceDate = "";
@@ -2375,7 +2569,6 @@
               const remittanceDateInput = row.querySelector('[data-field="remittanceDate"]');
               if (remittanceDateInput) remittanceDateInput.value = event.target.value;
             }
-            autoAdjustCompanyPeriod(company);
           }
         }
 
@@ -2391,9 +2584,11 @@
         const company = state.draft.companies[state.activeCompany];
         if (company) {
           const val = $("balanceInput").value;
-          company.balance = val === "" ? 0 : (parsePaymentAmount(val) || 0);
+          company.balanceCents = val === "" ? 0 : (parseAmountCents(val) || 0);
+          company.balance = company.balanceCents / 100;
           if (updateBalanceTimestamp && val.trim() !== "") {
             const now = new Date();
+            company.balanceUpdatedAtISO = now.toISOString();
             const day = String(now.getDate()).padStart(2, "0");
             const month = String(now.getMonth() + 1).padStart(2, "0");
             const year = now.getFullYear();
@@ -2403,7 +2598,6 @@
             const balUpdatedEl = $("balanceUpdatedAt");
             if (balUpdatedEl) balUpdatedEl.textContent = `Atualizado em ${company.balanceUpdatedAt}`;
           }
-          // Período individual da empresa (lançamento individual)
           company.startDate = $("startDate").value;
           company.endDate = $("endDate").value;
           company.referenceTime = $("referenceTime").value;
@@ -2427,51 +2621,73 @@
 
       function renderOverview() {
         const companies = state.draft.companies;
-        const metrics = companies.map((company) => {
-          const totals = paymentTotals(company);
-          const balance = Number(company.balance) || 0;
-          const payable = totals.payable || 0;
-          const paid = totals.paid || 0;
-          const open = Math.max(0, payable - paid);
-          const final = balance - open;
-          return { company, balance, payable, paid, open, final };
-        });
-        const sum = (key) => metrics.reduce((acc, item) => acc + item[key], 0);
-        const balance = sum("balance");
-        const payable = sum("payable");
-        const paid = sum("paid");
-        const open = sum("open");
-        const final = sum("final");
-        const receipts = companies.reduce((acc, c) => acc + receiptTotals(c), 0);
-
-        const breakdown = (key) => metrics.map((item, index) => `
-          <div class="stat-breakdown-row">
-            <span title="${escapeHTML(item.company.name || `Empresa ${index + 1}`)}">${escapeHTML(item.company.name || `Empresa ${index + 1}`)}</span>
-            <strong>${formatCurrencyBR(item[key])}</strong>
-          </div>`).join("");
-
-        $("overallReceipts").textContent = formatCurrencyBR(receipts);
-        $("receiptsByCompany").innerHTML = companies.map((company, index) => `
+        const summaries = companies.map((company) => companyFinance(company));
+        const total = Core.sumSummaries(summaries);
+        const breakdown = (key) => companies.map((company, index) => `
           <div class="stat-breakdown-row">
             <span title="${escapeHTML(company.name || `Empresa ${index + 1}`)}">${escapeHTML(company.name || `Empresa ${index + 1}`)}</span>
-            <strong>${formatCurrencyBR(receiptTotals(company))}</strong>
+            <strong>${formatCentsBR(summaries[index][key])}</strong>
           </div>`).join("");
-        $("overallBalance").textContent = formatCurrencyBR(balance);
-        $("overallGeneral").textContent = formatCurrencyBR(payable);
-        $("overallOpen").textContent = formatCurrencyBR(open);
-        $("overallPaid").textContent = formatCurrencyBR(paid);
-        $("overallFinal").textContent = formatCurrencyBR(final);
-        $("overallFinalCard").classList.toggle("is-negative", final < 0);
-        $("overallFinalCard").classList.toggle("is-positive", final >= 0);
-
-        $("balanceByCompany").innerHTML = breakdown("balance");
-        $("generalByCompany").innerHTML = breakdown("payable");
-        $("openByCompany").innerHTML = breakdown("open");
-        $("paidByCompany").innerHTML = breakdown("paid");
-        $("finalByCompany").innerHTML = breakdown("final");
+        $("overallReceipts").textContent = formatCentsBR(total.receiptsCents);
+        $("receiptsByCompany").innerHTML = breakdown("receiptsCents");
+        $("overallBalance").textContent = formatCentsBR(total.balanceCents);
+        $("overallGeneral").textContent = formatCentsBR(total.payableCents);
+        $("overallOpen").textContent = formatCentsBR(total.openForBalanceCents);
+        $("overallPaid").textContent = formatCentsBR(total.paidCents);
+        $("overallFinal").textContent = formatCentsBR(total.afterOpenCents);
+        $("overallFinalCard").classList.toggle("is-negative", total.afterOpenCents < 0);
+        $("overallFinalCard").classList.toggle("is-positive", total.afterOpenCents >= 0);
+        const projectedEl = $("overallProjected");
+        if (projectedEl) {
+          projectedEl.textContent = formatCentsBR(total.projectedCents);
+          $("projectedByCompany").innerHTML = breakdown("projectedCents");
+          $("overallProjectedCard").classList.toggle("is-negative", total.projectedCents < 0);
+          $("overallProjectedCard").classList.toggle("is-positive", total.projectedCents >= 0);
+        }
+        $("balanceByCompany").innerHTML = breakdown("balanceCents");
+        $("generalByCompany").innerHTML = breakdown("payableCents");
+        $("openByCompany").innerHTML = breakdown("openForBalanceCents");
+        $("paidByCompany").innerHTML = breakdown("paidCents");
+        $("finalByCompany").innerHTML = breakdown("afterOpenCents");
       }
 
-      /* Histórico de Levantamentos */
+      /* Histórico de Levantamentos (Fase 2):
+         - salvar cria uma NOVA VERSÃO, nunca sobrescreve o original;
+         - dia passado sem pendência fecha: sai do ativo, fica no backup,
+           aparece no topo fechado só com o sintético (totais congelados),
+           abre ao clicar e não interfere no dia atual/futuros;
+         - pendência = lançamento não pago ou recebimento não confirmado. */
+      function reportStatusKind(payment) { return statusCountAs(payment.status); }
+      function latestReportsByRoot(reports) {
+        const byRoot = new Map();
+        reports.forEach((report) => {
+          const rootId = report.rootId || report.id;
+          const current = byRoot.get(rootId);
+          if (!current || (report.version || 1) > (current.version || 1) ||
+              ((report.version || 1) === (current.version || 1) && String(report.savedAt) > String(current.savedAt))) {
+            byRoot.set(rootId, report);
+          }
+        });
+        return [...byRoot.values()];
+      }
+      function ensureClosedFrozen(reports) {
+        let changed = false;
+        const today = todayISO();
+        reports.forEach((report) => {
+          if (Core.isClosedReport(report, today, reportStatusKind) && !report.frozenTotals) {
+            report.frozenTotals = Core.frozenTotalsFor(report, reportStatusKind, (company) => companyPeriodOf(company));
+            report.closedAt = report.closedAt || new Date().toISOString();
+            changed = true;
+          }
+        });
+        if (changed) writeHistoryReports(reports);
+        return reports;
+      }
+      function syntheticLine(report) {
+        const frozen = report.frozenTotals || Core.frozenTotalsFor(report, reportStatusKind, (company) => companyPeriodOf(company));
+        const companies = report.companies.map((c) => c.name).filter(Boolean).join(", ");
+        return `${dateBR(report.startDate)} a ${dateBR(report.endDate)}${companies ? " · " + companies : ""} · Pago ${formatCentsBR(frozen.paidCents)} · Em aberto ${formatCentsBR(frozen.openForBalanceCents)} · Recebimentos ${formatCentsBR(frozen.receiptsCents)} · Saldo após pagamentos ${formatCentsBR(frozen.afterOpenCents)} · Projetado ${formatCentsBR(frozen.projectedCents)}`;
+      }
       async function renderHistory() {
         if (!isSystemAuthenticated()) {
           $("historyList").innerHTML = `
@@ -2483,32 +2699,88 @@
           $("unlockHistoryButton").addEventListener("click", () => applySystemLockUI(true));
           return;
         }
-        const reports = readHistoryReports();
-        reports.sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)));
+        const allReports = ensureClosedFrozen(readHistoryReports());
+        const latest = latestReportsByRoot(allReports)
+          .sort((a, b) => String(b.endDate).localeCompare(String(a.endDate)) || String(b.savedAt).localeCompare(String(a.savedAt)));
+        const today = todayISO();
+        const term = normalizeText(state.historySearch || "");
+        const matches = (report) => !term || normalizeText(
+          `${dateBR(report.startDate)} ${dateBR(report.endDate)} ${report.companies.map((c) => c.name).join(" ")}`
+        ).includes(term);
+        const closed = latest.filter((report) => Core.isClosedReport(report, today, reportStatusKind) && matches(report));
+        const activeAll = latest.filter((report) => !Core.isClosedReport(report, today, reportStatusKind) && matches(report));
+        const limit = state.historyLimit || 20;
+        const active = activeAll.slice(0, limit);
+        const versionCount = (report) => allReports.filter((r) => (r.rootId || r.id) === (report.rootId || report.id)).length;
 
-        $("historyList").innerHTML = reports.length ? reports.map((report) => {
-          const label = `${dateBR(report.startDate)} a ${dateBR(report.endDate)}`;
-          const dateSaved = new Date(report.savedAt).toLocaleString("pt-BR");
-          const totalPayments = report.companies.reduce((sum, c) => sum + (c.payments ? c.payments.length : 0), 0);
+        const closedHtml = closed.length ? `
+          <div class="history-closed-heading">🔒 Dias fechados (sem pendência) — clique para abrir o detalhe</div>
+          ${closed.map((report) => {
+            const frozen = report.frozenTotals;
+            const detailCompanies = report.companies.map((company, index) => {
+              const fc = frozen && frozen.companies[index];
+              const payments = (company.payments || []).map((payment) =>
+                `<div class="history-detail-line">${escapeHTML(dateBR(payment.dueDate))} · ${escapeHTML(formatCentsBR(Core.amountCentsOf(payment)))} · ${escapeHTML(payment.description || "Sem descrição")} · ${escapeHTML(getStatusConfig(payment.status).label)}</div>`).join("");
+              const receipts = (company.receipts || []).map((receipt) =>
+                `<div class="history-detail-line">📥 ${escapeHTML(dateBR(receipt.date))} · ${escapeHTML(formatCentsBR(Core.amountCentsOf(receipt)))} · ${escapeHTML(receipt.description || "Recebimento")}</div>`).join("");
+              return `<div class="history-detail-company">
+                <strong>${escapeHTML(company.name || `Empresa ${index + 1}`)}</strong>
+                ${fc ? `<span> Pago ${escapeHTML(formatCentsBR(fc.paidCents))} · Projetado ${escapeHTML(formatCentsBR(fc.projectedCents))}</span>` : ""}
+                ${payments}${receipts}
+              </div>`;
+            }).join("");
+            return `<details class="history-item history-closed">
+              <summary class="history-summary">
+                <span class="history-title">📅 ${escapeHTML(syntheticLine(report))}</span>
+                <span class="history-meta">Fechado · versão ${report.version || 1}${versionCount(report) > 1 ? ` de ${versionCount(report)}` : ""}</span>
+              </summary>
+              <div class="history-detail">${detailCompanies || '<div class="history-detail-line">Sem lançamentos.</div>'}
+                <div class="history-actions">
+                  ${isMasterAuthenticated() ? `<button class="button small" type="button" data-reopen="${escapeHTML(report.id)}">Reabrir para corrigir (Master)</button>` : ""}
+                  <button class="button small danger" type="button" data-delete="${escapeHTML(report.id)}">Excluir</button>
+                </div>
+              </div>
+            </details>`;
+          }).join("")}` : "";
 
-          return `
+        const activeHtml = active.length ? `
+          <div class="history-closed-heading">📂 Levantamentos ativos</div>
+          ${active.map((report) => {
+            const label = `${dateBR(report.startDate)} a ${dateBR(report.endDate)}`;
+            const dateSaved = new Date(report.savedAt).toLocaleString("pt-BR");
+            const totalPayments = report.companies.reduce((sum, c) => sum + (c.payments ? c.payments.length : 0), 0);
+            const pendencies = Core.reportPendencies(report, reportStatusKind).total;
+            return `
             <div class="history-item">
               <div>
                 <div class="history-title">📅 Levantamento: ${escapeHTML(label)}</div>
-                <div class="history-meta">Salvo em ${escapeHTML(dateSaved)} · ${report.companies.length} empresas · ${totalPayments} lançamento(s)</div>
+                <div class="history-meta">Salvo em ${escapeHTML(dateSaved)} · ${report.companies.length} empresas · ${totalPayments} lançamento(s) · versão ${report.version || 1}${versionCount(report) > 1 ? ` de ${versionCount(report)}` : ""}${pendencies ? ` · ${pendencies} pendência(s)` : ""}</div>
+                <div class="history-meta">${escapeHTML(syntheticLine(report))}</div>
               </div>
               <div class="history-actions">
                 <button class="button small" type="button" data-load="${escapeHTML(report.id)}">Abrir</button>
                 <button class="button small danger" type="button" data-delete="${escapeHTML(report.id)}">Excluir</button>
               </div>
             </div>`;
-        }).join("") : `<div class="empty-history">Nenhum levantamento salvo ainda. Crie o primeiro acima e clique em 'Salvar Levantamento'.</div>`;
+          }).join("")}
+          ${activeAll.length > active.length ? `<button class="button small" type="button" id="historyMoreButton">Mostrar mais (${activeAll.length - active.length} restante(s))</button>` : ""}` : "";
+
+        $("historyList").innerHTML = (closedHtml + activeHtml) ||
+          `<div class="empty-history">Nenhum levantamento salvo ainda. Crie o primeiro acima e clique em 'Salvar Levantamento'.</div>`;
 
         $("historyList").querySelectorAll("[data-load]").forEach((button) => {
-          button.addEventListener("click", () => loadReport(Number(button.dataset.load)));
+          button.addEventListener("click", () => loadReport(Number(button.dataset.load)).catch(showError));
+        });
+        $("historyList").querySelectorAll("[data-reopen]").forEach((button) => {
+          button.addEventListener("click", () => loadReport(Number(button.dataset.reopen), "local", true).catch(showError));
         });
         $("historyList").querySelectorAll("[data-delete]").forEach((button) => {
-          button.addEventListener("click", () => deleteReport(Number(button.dataset.delete)));
+          button.addEventListener("click", () => deleteReport(Number(button.dataset.delete)).catch(showError));
+        });
+        const moreButton = $("historyMoreButton");
+        if (moreButton) moreButton.addEventListener("click", () => {
+          state.historyLimit = (state.historyLimit || 20) + 20;
+          renderHistory().catch(showError);
         });
       }
 
@@ -2532,6 +2804,12 @@
             if (!payment.dueDate) throw new Error(`Informe o vencimento de todos os lançamentos de ${company.name}.`);
             if (!payment.description.trim()) throw new Error(`Informe a descrição de todos os lançamentos de ${company.name}.`);
           }
+          for (const receipt of getCompanyReceipts(company)) {
+            if (receipt.amount === "" || !Number.isFinite(Number(receipt.amount)) || Number(receipt.amount) < 0) {
+              throw new Error(`Confira os valores dos recebimentos de ${company.name}.`);
+            }
+            if (!receipt.date) throw new Error(`Informe a data de todos os recebimentos de ${company.name}.`);
+          }
         }
       }
 
@@ -2540,36 +2818,45 @@
         try { validateDraft(); } catch (e) { if (!silent) showError(e); return; }
         const record = JSON.parse(JSON.stringify(state.draft));
         record.savedAt = new Date().toISOString();
+        record.schemaVersion = 2;
         delete record._storage;
-        // Histórico em localStorage
+        delete record._reopenedFrom;
         const history = readHistoryReports();
-        const existingIdx = state.draft.id !== null && state.draft.id !== undefined ? history.findIndex((r) => String(r.id) === String(state.draft.id)) : -1;
-        if (existingIdx >= 0) {
-          record.id = history[existingIdx].id;
-          history[existingIdx] = record;
-        } else {
-          record.id = Date.now();
+        const existing = state.draft.id !== null && state.draft.id !== undefined
+          ? history.find((r) => String(r.id) === String(state.draft.id))
+          : null;
+        if (existing) {
+          const comparable = (item) => JSON.stringify({
+            startDate: item.startDate, endDate: item.endDate, referenceTime: item.referenceTime, companies: item.companies
+          });
+          if (comparable(existing) === comparable(record)) {
+            if (!silent) notify("Nenhuma alteração para salvar — o histórico continua como estava.");
+            return;
+          }
+          record.rootId = existing.rootId || existing.id;
+          record.parentId = existing.id;
+          record.version = (existing.version || 1) + 1;
+          record.id = Date.now() + Math.floor(Math.random() * 1000);
+          delete record.closedAt;
+          delete record.frozenTotals;
           history.unshift(record);
-          state.draft.id = record.id;
+        } else {
+          record.id = Date.now() + Math.floor(Math.random() * 1000);
+          record.rootId = record.id;
+          record.version = 1;
+          history.unshift(record);
         }
-        writeHistoryReports(history);
+        state.draft.id = record.id;
+        state.draft.rootId = record.rootId;
+        state.draft.version = record.version;
+        const ok = await writeHistoryReports(history);
+        if (ok === false) {
+          notify("Não foi possível gravar o histórico neste navegador. Exporte um backup agora.", true);
+          return;
+        }
         $("saveReportButton").textContent = "💾 Atualizar Levantamento";
-        if (!silent) notify("Levantamento salvo com sucesso.");
+        if (!silent) notify(`Levantamento salvo no histórico (versão ${record.version}).`);
         renderHistory();
-      }
-
-      /* Salvamento Automático no Histórico (mesmo levantamento = sobrescreve; novo = cria) */
-      let historyAutoSaveTimer = null;
-      function scheduleHistoryAutoSave() {
-        clearTimeout(historyAutoSaveTimer);
-        historyAutoSaveTimer = setTimeout(() => {
-          // Não salva no histórico se não houver nada lançado ainda
-          const hasContent = state.draft && state.draft.companies.some((c) =>
-            (c.payments || []).length > 0 || (c.receipts || []).length > 0 || (Number(c.balance) || 0) !== 0
-          );
-          if (!hasContent) return;
-          saveReport(true).catch((e) => console.warn("Auto-save do histórico falhou:", e));
-        }, 1500);
       }
 
       function openPdfDialog() {
@@ -2589,18 +2876,7 @@
         const statusLabel = (payment) => (getStatusConfig(payment.status).label || "").replace(/^[^\p{L}\p{N}]+/u, "").trim() || getStatusConfig(payment.status).label || "";
         const statusClass = (payment) => { const k = statusCountAs(payment.status); return k === "paid" ? "is-paid" : k === "authorized" ? "is-authorized" : "is-pending"; };
 
-        const consolidated = companies.reduce((acc, company) => {
-          const totals = paymentTotals(company);
-          const balance = Number(company.balance) || 0;
-          const open = Math.max(0, (totals.payable || 0) - (totals.paid || 0));
-          acc.balance += balance;
-          acc.payable += totals.payable || 0;
-          acc.paid += totals.paid || 0;
-          acc.open += open;
-          acc.receipts += receiptTotals(company);
-          acc.final += balance - open + receiptTotals(company);
-          return acc;
-        }, { balance: 0, payable: 0, paid: 0, open: 0, receipts: 0, final: 0 });
+        const consolidated = Core.sumSummaries(companies.map((company) => companyFinance(company)));
 
         const moneyClass = (value) => value < 0 ? "pdf-negative" : "pdf-positive";
 
@@ -2616,13 +2892,13 @@
               : `${getStatusConfig(payment.status).label || statusLabel(payment)} (não se aplica)`;
             return `
             <tr class="${statusClass(payment)}">
-              <td class="pdf-col-amount">${escapeHTML(formatCurrencyBR(Number(payment.amount) || 0))}</td>
+              <td class="pdf-col-amount">${escapeHTML(formatCentsBR(Core.amountCentsOf(payment)))}</td>
               <td class="pdf-col-desc">${escapeHTML(payment.description || "Sem descrição")}</td>
               <td class="pdf-col-status"><span class="pdf-status-pill ${statusClass(payment)}">${escapeHTML(statusLabel(payment))}</span></td>
               <td class="pdf-col-method">${escapeHTML(methodText)}</td>
             </tr>`;
           };
-          const totalsBy = (list) => list.reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0);
+          const totalsBy = (list) => list.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0) / 100;
           const pending = payments.filter((p) => statusCountAs(p.status) === "open");
           const settled = payments.filter((p) => statusCountAs(p.status) !== "open");
           const footer = (list, label) => {
@@ -2644,23 +2920,26 @@
         const datesForCompany = (company) => getRelevantPaymentDates(company).map((date) => {
           const payments = (company.payments || []).filter((payment) => payment.dueDate === date);
           const dayReceipts = getCompanyReceipts(company).filter((r) => (r.date || "") === date);
-          const receiptTotal = dayReceipts.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+          const receiptTotal = dayReceipts.reduce((sum, r) => sum + Core.amountCentsOf(r), 0) / 100;
           return `<div class="pdf-date-group">
             <div class="pdf-date-heading">
               <span>${escapeHTML(dateBR(date))}</span>
-              <span class="pdf-date-meta">${payments.length ? `${payments.length} lançamento(s)` : "Sem movimentação"}${payments.length ? ` · ${formatCurrencyBR(payments.reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0))}` : ""}${receiptTotal ? ` · 📥 ${formatCurrencyBR(receiptTotal)}` : ""}</span>
+              <span class="pdf-date-meta">${payments.length ? `${payments.length} lançamento(s)` : "Sem movimentação"}${payments.length ? ` · ${formatCentsBR(payments.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0))}` : ""}${receiptTotal ? ` · 📥 ${formatCurrencyBR(receiptTotal)}` : ""}</span>
             </div>
-            ${receiptTotal ? `<div class="pdf-receipt-note">📥 Recebimentos previstos nesta data: <strong>${formatCurrencyBR(receiptTotal)}</strong>${dayReceipts.length ? ` (${dayReceipts.map((r) => `${escapeHTML(formatCurrencyBR(Number(r.amount) || 0))} ${escapeHTML(r.description || "")}`).join(" · ")})` : ""}</div>` : ""}
+            ${receiptTotal ? `<div class="pdf-receipt-note">📥 Recebimentos previstos nesta data: <strong>${formatCurrencyBR(receiptTotal)}</strong>${dayReceipts.length ? ` (${dayReceipts.map((r) => `${escapeHTML(formatCentsBR(Core.amountCentsOf(r)))} ${escapeHTML(r.description || "")}`).join(" · ")})` : ""}</div>` : ""}
             ${rowsForDate(payments)}
           </div>`;
         }).join("");
 
         const generatedAt = new Date().toLocaleString("pt-BR");
+        const companyPeriods = companies.map((company) => getCompanyPeriod(company)).filter((period) => period.startDate && period.endDate);
+        const generalStart = companyPeriods.map((period) => period.startDate).sort()[0] || state.draft.startDate;
+        const generalEnd = companyPeriods.map((period) => period.endDate).sort().reverse()[0] || state.draft.endDate;
         $("pdfPrintArea").innerHTML = `
           <header class="pdf-report-header">
             <div>
               <h1>Levantamento Financeiro</h1>
-              <p class="pdf-report-subtitle">Período geral: ${escapeHTML(dateBR(state.draft.startDate))} a ${escapeHTML(dateBR(state.draft.endDate))}${state.draft.referenceTime ? ` · ${escapeHTML(state.draft.referenceTime)}` : ""}</p>
+              <p class="pdf-report-subtitle">Período geral: ${escapeHTML(dateBR(generalStart))} a ${escapeHTML(dateBR(generalEnd))}</p>
             </div>
             <div class="pdf-report-meta">
               <span>${escapeHTML(String(companies.length))} empresa(s)</span>
@@ -2671,21 +2950,19 @@
           <section class="pdf-section-block">
             <h3 class="pdf-section-title">Consolidado</h3>
             <div class="pdf-kpi-row">
-              <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">Saldo Atual</span><strong class="pdf-kpi-value">${formatCurrencyBR(consolidated.balance)}</strong></div>
-              <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCurrencyBR(consolidated.payable)}</strong></div>
-              <div class="pdf-kpi-card tone-open"><span class="pdf-kpi-label">Total em Aberto</span><strong class="pdf-kpi-value">${formatCurrencyBR(consolidated.open)}</strong></div>
-              <div class="pdf-kpi-card tone-paid"><span class="pdf-kpi-label">Total Pago</span><strong class="pdf-kpi-value">${formatCurrencyBR(consolidated.paid)}</strong></div>
-              <div class="pdf-kpi-card tone-receipt-pdf"><span class="pdf-kpi-label">Recebimentos Previstos</span><strong class="pdf-kpi-value">${formatCurrencyBR(consolidated.receipts)}</strong></div>
-              <div class="pdf-kpi-card tone-final ${moneyClass(consolidated.final)}"><span class="pdf-kpi-label">Saldo Final Projetado</span><strong class="pdf-kpi-value">${formatCurrencyBR(consolidated.final)}</strong></div>
+              <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">Saldo bancário atual</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.balanceCents)}</strong></div>
+              <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.payableCents)}</strong></div>
+              <div class="pdf-kpi-card tone-open"><span class="pdf-kpi-label">Total em Aberto</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.openForBalanceCents)}</strong></div>
+              <div class="pdf-kpi-card tone-paid"><span class="pdf-kpi-label">Total Pago</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.paidCents)}</strong></div>
+              <div class="pdf-kpi-card tone-receipt-pdf"><span class="pdf-kpi-label">Recebimentos Previstos</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.receiptsCents)}</strong></div>
+              <div class="pdf-kpi-card tone-final ${moneyClass(consolidated.afterOpenCents)}"><span class="pdf-kpi-label">Saldo após pagamentos em aberto</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.afterOpenCents)}</strong></div>
+              <div class="pdf-kpi-card tone-final ${moneyClass(consolidated.projectedCents)}"><span class="pdf-kpi-label">Saldo projetado com recebimentos</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.projectedCents)}</strong></div>
             </div>
           </section>
 
           <section class="pdf-company-list">
             ${companies.map((company, index) => {
-              const totals = paymentTotals(company);
-              const balance = Number(company.balance) || 0;
-              const open = Math.max(0, (totals.payable || 0) - (totals.paid || 0));
-              const finalBalance = balance - open;
+              const summary = companyFinance(company);
               const companyPeriod = getCompanyPeriod(company);
               return `<article class="pdf-company-section">
                 <div class="pdf-company-header">
@@ -2695,12 +2972,13 @@
                   </div>
                 </div>
                 <div class="pdf-kpi-row pdf-kpi-row-company">
-                  <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">Saldo Atual</span><strong class="pdf-kpi-value">${formatCurrencyBR(balance)}</strong></div>
-                  <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCurrencyBR(totals.payable || 0)}</strong></div>
-                  <div class="pdf-kpi-card tone-open"><span class="pdf-kpi-label">Total em Aberto</span><strong class="pdf-kpi-value">${formatCurrencyBR(open)}</strong></div>
-                  <div class="pdf-kpi-card tone-paid"><span class="pdf-kpi-label">Total Pago</span><strong class="pdf-kpi-value">${formatCurrencyBR(totals.paid || 0)}</strong></div>
-                  <div class="pdf-kpi-card tone-receipt-pdf"><span class="pdf-kpi-label">Recebimentos Previstos</span><strong class="pdf-kpi-value">${formatCurrencyBR(receiptTotals(company))}</strong></div>
-                  <div class="pdf-kpi-card tone-final ${moneyClass(finalBalance + receiptTotals(company))}"><span class="pdf-kpi-label">Saldo Final Projetado</span><strong class="pdf-kpi-value">${formatCurrencyBR(finalBalance + receiptTotals(company))}</strong></div>
+                  <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">Saldo bancário atual</span><strong class="pdf-kpi-value">${formatCentsBR(summary.balanceCents)}</strong></div>
+                  <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCentsBR(summary.payableCents)}</strong></div>
+                  <div class="pdf-kpi-card tone-open"><span class="pdf-kpi-label">Total em Aberto</span><strong class="pdf-kpi-value">${formatCentsBR(summary.openForBalanceCents)}</strong></div>
+                  <div class="pdf-kpi-card tone-paid"><span class="pdf-kpi-label">Total Pago</span><strong class="pdf-kpi-value">${formatCentsBR(summary.paidCents)}</strong></div>
+                  <div class="pdf-kpi-card tone-receipt-pdf"><span class="pdf-kpi-label">Recebimentos Previstos</span><strong class="pdf-kpi-value">${formatCentsBR(summary.receiptsCents)}</strong></div>
+                  <div class="pdf-kpi-card tone-final ${moneyClass(summary.afterOpenCents)}"><span class="pdf-kpi-label">Saldo após pagamentos em aberto</span><strong class="pdf-kpi-value">${formatCentsBR(summary.afterOpenCents)}</strong></div>
+                  <div class="pdf-kpi-card tone-final ${moneyClass(summary.projectedCents)}"><span class="pdf-kpi-label">Saldo projetado com recebimentos</span><strong class="pdf-kpi-value">${formatCentsBR(summary.projectedCents)}</strong></div>
                 </div>
                 <div class="pdf-dates">${datesForCompany(company) || '<div class="pdf-empty">Sem lançamentos no período.</div>'}</div>
               </article>`;
@@ -2730,7 +3008,7 @@
           .pdf-report-meta { text-align: right; color: #5b7268; font-size: 10.5px; display: flex; flex-direction: column; gap: 2px; }
           .pdf-section-block { margin-bottom: 14px; }
           .pdf-section-title { font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: #35584a; margin: 0 0 8px; }
-          .pdf-kpi-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+          .pdf-kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
           .pdf-kpi-card.tone-receipt-pdf { background: #eaf2ff; border-color: #bfd4ff; border-left-color: #2563eb; }
           .pdf-kpi-card.tone-receipt-pdf .pdf-kpi-label, .pdf-kpi-card.tone-receipt-pdf .pdf-kpi-value { color: #1e40af; }
           .pdf-kpi-row-company { margin-bottom: 10px; }
@@ -2802,32 +3080,46 @@
         }, 400);
       }
 
-      async function loadReport(id, storage = "local") {
+      async function loadReport(id, storage = "local", reopenClosed = false) {
         requireHistoryAccess();
+        if (reopenClosed) requireMasterAccess("reabrir um dia fechado");
         const report = readHistoryReports().find((r) => String(r.id) === String(id));
         if (!report) throw new Error("Levantamento não encontrado.");
-        report._storage = "local";
-        report.companies.forEach((company, index) => {
+        const draft = JSON.parse(JSON.stringify(report));
+        draft._storage = "local";
+        if (reopenClosed) draft._reopenedFrom = report.id;
+        delete draft.closedAt;
+        delete draft.frozenTotals;
+        draft.companies.forEach((company, index) => {
           const entry = state.companies[index];
           if (!company.name || company.name === `Empresa ${index + 1}`) company.name = (entry && typeof entry === "object" ? entry.name : (typeof entry === "string" ? entry : "")) || "";
           if (company.bankName === undefined || company.bankName === null) company.bankName = (entry && typeof entry === "object" ? (entry.bankName || "") : "");
-          // Garante período individual por empresa (compatibilidade com relatórios antigos)
           if (company.startDate === undefined) company.startDate = "";
           if (company.endDate === undefined) company.endDate = "";
           if (company.referenceTime === undefined) company.referenceTime = "";
           if (!Array.isArray(company.receipts)) company.receipts = [];
         });
-        state.draft = report; state.activeCompany = 0;
+        state.draft = draft; state.activeCompany = 0;
         $("saveReportButton").textContent = "💾 Atualizar Levantamento";
-        render(); scheduleAutoSave(); notify("Levantamento carregado para consulta ou edição.");
+        render();
+        notify(reopenClosed
+          ? "Dia fechado reaberto para correção. Ao salvar, nasce uma nova versão; o fechamento original continua no histórico."
+          : "Levantamento carregado. Editar aqui não altera o original: salvar cria uma nova versão.");
       }
 
       async function deleteReport(id, storage = "local") {
         requireHistoryAccess();
-        if (!window.confirm("Deseja realmente excluir este levantamento salvo? Esta ação não pode ser desfeita.")) return;
-        writeHistoryReports(readHistoryReports().filter((r) => String(r.id) !== String(id)));
-        if (String(state.draft.id) === String(id) && state.draft._storage === "local") { state.draft.id = null; state.draft._storage = null; $("saveReportButton").textContent = "💾 Salvar Levantamento"; }
-        renderHistory(); notify("Levantamento excluído com sucesso.");
+        const history = readHistoryReports();
+        const target = history.find((r) => String(r.id) === String(id));
+        if (!target) return;
+        const rootId = target.rootId || target.id;
+        const versions = history.filter((r) => (r.rootId || r.id) === rootId);
+        if (!window.confirm(`Excluir este levantamento (${versions.length} versão(ões)) do histórico?`)) return;
+        const snapshot = { history: JSON.parse(JSON.stringify(history)) };
+        writeHistoryReports(history.filter((r) => (r.rootId || r.id) !== rootId));
+        if (String(state.draft.id) === String(id)) { state.draft.id = null; state.draft.rootId = null; state.draft.version = null; $("saveReportButton").textContent = "💾 Salvar Levantamento"; }
+        renderHistory();
+        showUndo("Levantamento excluído do histórico.", snapshot);
       }
 
       /* Utilitários de Dias Úteis */
@@ -2892,19 +3184,11 @@
       }
 
       function getRelevantPaymentDates(company) {
-        const paymentDates = [
-          ...(company.payments || []).map((p) => p.dueDate),
-          ...getCompanyReceipts(company).map((r) => r.date)
+        const movementDates = [
+          ...(company.payments || []).map((payment) => payment.dueDate),
+          ...getCompanyReceipts(company).map((receipt) => receipt.date)
         ].filter(Boolean);
-        const period = getCompanyPeriod(company);
-        if (!period.startDate || !period.endDate) {
-          return [...new Set(paymentDates)].filter((date) => isBusinessDay(date)).sort();
-        }
-
-        const minDate = [period.startDate, ...paymentDates].sort()[0];
-        const maxDate = [period.endDate, ...paymentDates].sort().reverse()[0];
-        // Retorna estritamente os dias úteis (segunda a sexta) no intervalo, ignorando sábados e domingos
-        return getBusinessDaysInRange(minDate, maxDate);
+        return Core.detailDates(companyPeriodOf(company), movementDates);
       }
 
       /* Previsão de Recebimentos (entradas) */
@@ -2913,258 +3197,180 @@
       }
 
       function receiptTotals(company) {
-        return getCompanyReceipts(company).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+        return companyFinance(company).receiptsCents / 100;
       }
 
       function getReceiptDates(company) {
-        const dates = getCompanyReceipts(company).map((r) => r.date).filter(Boolean);
-        const payments = getRelevantPaymentDates(company);
-        const all = [...new Set([...dates, ...payments])].filter((date) => isBusinessDay(date)).sort();
-        return all;
+        return getRelevantPaymentDates(company);
       }
 
       function calculateCompanyReceiptObservation(company) {
         const allDates = getRelevantPaymentDates(company);
         const payments = company.payments || [];
         const receipts = getCompanyReceipts(company);
-        const initialBalance = Number(company.balance) || 0;
-
+        const summary = companyFinance(company);
         if (!allDates.length || (!payments.length && !receipts.length)) {
           return "✅ *Sem movimentações previstas no período.*";
         }
-
+        const updatedMs = Core.balanceUpdatedAtMs(company);
+        const countsAgainstBalance = (payment) => {
+          if (statusCountAs(payment.status) !== "paid") return true;
+          const paidMs = Core.paidAtMs(payment);
+          return paidMs !== null && updatedMs !== null && paidMs > updatedMs;
+        };
         const lines = [];
-        let currentBalance = initialBalance;
-
+        let currentCents = summary.balanceCents;
         allDates.forEach((date, dateIndex) => {
-          const dayPayments = payments.filter((p) => p.dueDate === date);
-          const openPayments = dayPayments.filter((p) => statusCountAs(p.status) !== "paid" && (Number(p.amount) || 0) > 0);
-          const dayOpenTotal = openPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-          const dayReceipts = receipts.filter((r) => (r.date || "") === date);
-          const dayReceiptTotal = dayReceipts.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
-
+          const dayPayments = payments.filter((payment) => payment.dueDate === date && countsAgainstBalance(payment) && Core.amountCentsOf(payment) > 0);
+          const dayOpenCents = dayPayments.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
+          const dayReceiptCents = receipts
+            .filter((receipt) => (receipt.date || "") === date)
+            .reduce((sum, receipt) => sum + Core.amountCentsOf(receipt), 0);
           lines.push(`➡️ *PARA ${dateBR(date)}:*`);
-          if (dayReceiptTotal > 0) {
-            lines.push(`📥 *Total a receber:* *${formatCurrencyBR(dayReceiptTotal)}*`);
-          }
-          lines.push(`💵 *Total a pagar:* *${formatCurrencyBR(dayOpenTotal)}*`);
-
-          // Entradas do dia são creditadas antes das saídas (recebimento cai antes do pagamento)
-          currentBalance += dayReceiptTotal;
-
-          if (openPayments.length === 0) {
-            const saldoIcon = currentBalance >= 0 ? "🟢" : "🔴";
-            lines.push(`${saldoIcon} *Saldo para a data:* *${formatCurrencyBR(currentBalance)}*`);
+          if (dayReceiptCents > 0) lines.push(`📥 *Total a receber:* *${formatCentsBR(dayReceiptCents)}*`);
+          lines.push(`💵 *Total a pagar:* *${formatCentsBR(dayOpenCents)}*`);
+          currentCents += dayReceiptCents;
+          if (dayPayments.length === 0) {
+            lines.push(`${currentCents >= 0 ? "🟢" : "🔴"} *Saldo para a data:* *${formatCentsBR(currentCents)}*`);
             lines.push("📝 *OBS:* Sem pagamentos pendentes nesta data.");
-          } else if (currentBalance >= dayOpenTotal) {
-            currentBalance -= dayOpenTotal;
-            lines.push(`🟢 *Saldo para a data:* *${formatCurrencyBR(currentBalance)}*`);
+          } else if (currentCents >= dayOpenCents) {
+            currentCents -= dayOpenCents;
+            lines.push(`🟢 *Saldo para a data:* *${formatCentsBR(currentCents)}*`);
             lines.push("📝 *OBS:* Saldo suficiente.");
           } else {
-            const sortedPayments = openPayments.slice().sort((a, b) => {
-              const diff = (Number(a.amount) || 0) - (Number(b.amount) || 0);
+            const sortedPayments = dayPayments.slice().sort((a, b) => {
+              const diff = Core.amountCentsOf(a) - Core.amountCentsOf(b);
               if (diff !== 0) return diff;
               return String(a.description || "").localeCompare(String(b.description || ""), "pt-BR");
             });
             const payableItems = [];
             const pendingItems = [];
-            sortedPayments.forEach((p) => {
-              const amt = Number(p.amount) || 0;
-              if (currentBalance >= amt) {
-                currentBalance -= amt;
-                payableItems.push(p);
-              } else {
-                pendingItems.push(p);
-              }
+            sortedPayments.forEach((payment) => {
+              const cents = Core.amountCentsOf(payment);
+              if (currentCents >= cents) {
+                currentCents -= cents;
+                payableItems.push(payment);
+              } else pendingItems.push(payment);
             });
-            const remainingToPay = pendingItems.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-            const deficit = remainingToPay - currentBalance;
-            currentBalance = -deficit;
-            lines.push(`🔴 *Saldo para a data:* *${formatCurrencyBR(currentBalance)}*`);
+            const remainingCents = pendingItems.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
+            const deficitCents = remainingCents - currentCents;
+            currentCents = -deficitCents;
+            lines.push(`🔴 *Saldo para a data:* *${formatCentsBR(currentCents)}*`);
             if (payableItems.length > 0) {
-              const paidTotal = payableItems.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-              lines.push(`⚠️ *OBS: Saldo parcial* — É possível quitar integralmente *${payableItems.length}* parcela(s) (Total: ${formatCurrencyBR(paidTotal)}), restando *${pendingItems.length}* parcela(s) pendente(s) (Faltam ${formatCurrencyBR(deficit)}).`);
+              const paidCents = payableItems.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
+              lines.push(`⚠️ *OBS: Saldo parcial* — É possível quitar integralmente *${payableItems.length}* parcela(s) (Total: ${formatCentsBR(paidCents)}), restando *${pendingItems.length}* parcela(s) pendente(s) (Faltam ${formatCentsBR(deficitCents)}).`);
             } else {
-              lines.push(`🔴 *OBS: Saldo insuficiente* — Nenhuma parcela pode ser quitada integralmente nesta data (Todas as *${pendingItems.length}* parcelas ficam pendentes; Faltam ${formatCurrencyBR(deficit)}).`);
+              lines.push(`🔴 *OBS: Saldo insuficiente* — Nenhuma parcela pode ser quitada integralmente nesta data (Todas as *${pendingItems.length}* parcelas ficam pendentes; Faltam ${formatCentsBR(deficitCents)}).`);
             }
           }
-
-          if (dateIndex < allDates.length - 1) {
-            lines.push(WHATSAPP_SEPARATOR);
-          }
+          if (dateIndex < allDates.length - 1) lines.push(WHATSAPP_SEPARATOR);
         });
-
+        lines.push(WHATSAPP_SEPARATOR);
+        lines.push(`💵 Saldo após pagamentos em aberto: *${formatCentsBR(summary.afterOpenCents)}*`);
+        lines.push(`📈 Saldo projetado com recebimentos: *${formatCentsBR(summary.projectedCents)}*`);
         return lines.join("\n");
       }
 
       function calculateCompanyObservation(company) {
-        const initialBalance = Number(company.balance) || 0;
-        const allDates = getRelevantPaymentDates(company);
-        const payments = company.payments || [];
-
-        if (!allDates.length || !payments.length) {
-          return "✅ *Sem lançamentos previstos no período.*";
-        }
-
-        const lines = [];
-        let currentBalance = initialBalance;
-
-        allDates.forEach((date, dateIndex) => {
-          const dayPayments = payments.filter((p) => p.dueDate === date);
-          // Considerar somente autorizados e a autorizar (exclui pagos já debitados)
-          const openPayments = dayPayments.filter((p) => statusCountAs(p.status) !== "paid" && (Number(p.amount) || 0) > 0);
-          const dayOpenTotal = openPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-
-          lines.push(`➡️ *PARA ${dateBR(date)}:*`);
-          lines.push(`💵 *Total em aberto:* *${formatCurrencyBR(dayOpenTotal)}*`);
-
-          if (openPayments.length === 0) {
-            const saldoIcon = currentBalance >= 0 ? "🟢" : "🔴";
-            lines.push(`${saldoIcon} *Saldo para a data:* *${formatCurrencyBR(currentBalance)}*`);
-            lines.push("📝 *OBS:* Sem pendências para esta data.");
-          } else if (currentBalance >= dayOpenTotal) {
-            currentBalance -= dayOpenTotal;
-            lines.push(`🟢 *Saldo para a data:* *${formatCurrencyBR(currentBalance)}*`);
-            lines.push("📝 *OBS:* Saldo suficiente.");
-          } else {
-            // Saldo insuficiente para pagar o total do dia
-            // Ordenar lançamentos por valor crescente para tentar quitar o máximo de parcelas inteiras
-            const sortedPayments = openPayments.slice().sort((a, b) => {
-              const diff = (Number(a.amount) || 0) - (Number(b.amount) || 0);
-              if (diff !== 0) return diff;
-              return String(a.description || "").localeCompare(String(b.description || ""), "pt-BR");
-            });
-
-            const payableItems = [];
-            const pendingItems = [];
-
-            sortedPayments.forEach((p) => {
-              const amt = Number(p.amount) || 0;
-              if (currentBalance >= amt) {
-                currentBalance -= amt;
-                payableItems.push(p);
-              } else {
-                pendingItems.push(p);
-              }
-            });
-
-            // O saldo final desta data após as deduções possíveis (ou negativo se nada foi coberto)
-            const remainingToPay = pendingItems.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-            const deficit = remainingToPay - currentBalance;
-            currentBalance = -deficit;
-
-            lines.push(`🔴 *Saldo para a data:* *${formatCurrencyBR(currentBalance)}*`);
-
-            if (payableItems.length > 0) {
-              const paidTotal = payableItems.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-              lines.push(`⚠️ *OBS: Saldo parcial* — É possível quitar integralmente *${payableItems.length}* parcela(s) (Total: ${formatCurrencyBR(paidTotal)}), restando *${pendingItems.length}* parcela(s) pendente(s) (Faltam ${formatCurrencyBR(deficit)}).`);
-            } else {
-              lines.push(`🔴 *OBS: Saldo insuficiente* — Nenhuma parcela pode ser quitada integralmente nesta data (Todas as *${pendingItems.length}* parcelas ficam pendentes; Faltam ${formatCurrencyBR(deficit)}).`);
-            }
-          }
-
-          if (dateIndex < allDates.length - 1) {
-            lines.push(WHATSAPP_SEPARATOR);
-          }
-        });
-
-        return lines.join("\n");
+        return calculateCompanyReceiptObservation(company);
       }
 
       function formatCompanyWhatsApp(company, index, includeHeading = true) {
         const lines = [];
-        const totals = paymentTotals(company);
+        const summary = companyFinance(company);
         const companyName = company.name.trim() || `Empresa ${index + 1}`;
-        const balanceFormatted = formatCurrencyBR(Number(company.balance) || 0);
-        const totalPayableNum = Number(totals.payable) || 0;
-        const totalPaidNum = Number(totals.paid) || 0;
-        const totalOpenNum = Math.max(0, totalPayableNum - totalPaidNum);
-        const totalPayable = formatCurrencyBR(totalPayableNum);
-        // Lançamentos pagos já foram debitados do saldo Bradesco, portanto não são subtraídos novamente.
-        // Considera apenas "A Autorizar" (pending/confirmation) e "Autorizado" (authorized).
-        const finalBalance = (Number(company.balance) || 0) - (totals.pending + totals.authorized);
-
-        const saldoFinal = (Number(company.balance) || 0) - totalOpenNum;
-        const saldoFinalIcon = saldoFinal >= 0 ? "🟢" : "🔴";
+        const updatedMs = Core.balanceUpdatedAtMs(company);
+        const countsAgainstBalance = (payment) => {
+          if (statusCountAs(payment.status) !== "paid") return true;
+          const paidMs = Core.paidAtMs(payment);
+          return paidMs !== null && updatedMs !== null && paidMs > updatedMs;
+        };
 
         lines.push(`${index + 1}️⃣ *${companyName}*`);
         lines.push(`🏦 Banco: ${getCompanyBankName(company) || "|"}`);
-        lines.push(`💵 Saldo Atual: *${balanceFormatted}*`);
-        lines.push(`${saldoFinalIcon} Saldo Final: *${formatCurrencyBR(saldoFinal)}*`);
+        lines.push(`💵 Saldo bancário atual (pagos já debitados): *${formatCentsBR(summary.balanceCents)}*`);
+        lines.push(`${summary.afterOpenCents >= 0 ? "🟢" : "🔴"} Saldo após pagamentos em aberto: *${formatCentsBR(summary.afterOpenCents)}*`);
+        lines.push(`${summary.projectedCents >= 0 ? "🟢" : "🔴"} Saldo projetado com recebimentos: *${formatCentsBR(summary.projectedCents)}*`);
         lines.push(WHATSAPP_SEPARATOR);
-        lines.push(`✴️ Total Geral: *${totalPayable}*`);
-        lines.push(`💰 Total Aberto: *${formatCurrencyBR(totalOpenNum)}*`);
-        lines.push(`✅ Total Pago: *${formatCurrencyBR(totalPaidNum)}*`);
+        lines.push(`✴️ Total Geral: *${formatCentsBR(summary.payableCents)}*`);
+        lines.push(`💰 Total em Aberto: *${formatCentsBR(summary.openForBalanceCents)}*`);
+        lines.push(`✅ Total Pago: *${formatCentsBR(summary.paidCents)}*`);
+        if (summary.paidAfterBalanceUpdateCents) {
+          lines.push(`ℹ️ Pago após a atualização do saldo (ainda considerado): *${formatCentsBR(summary.paidAfterBalanceUpdateCents)}*`);
+        }
+        lines.push(`📥 Recebimentos Previstos: *${formatCentsBR(summary.receiptsCents)}*`);
+        if (summary.outOfPeriodPayments || summary.outOfPeriodReceipts) {
+          lines.push(`⚠️ ${summary.outOfPeriodPayments + summary.outOfPeriodReceipts} lançamento(s) fora do período não entram nestes totais.`);
+        }
         lines.push(WHATSAPP_SEPARATOR);
         lines.push("");
 
         const allDates = getRelevantPaymentDates(company);
-        let runningBalance = Number(company.balance) || 0;
+        let runningCents = summary.balanceCents;
         if (allDates.length === 0) {
           const period = getCompanyPeriod(company);
           lines.push(formatNoMovementLine(period.startDate));
           lines.push(WHATSAPP_SEPARATOR);
         } else {
           allDates.forEach((date) => {
-            const paymentsForDate = (company.payments || []).filter((p) => p.dueDate === date);
-            if (paymentsForDate.length === 0) {
+            const paymentsForDate = (company.payments || []).filter((payment) => payment.dueDate === date);
+            const receiptsForDate = getCompanyReceipts(company).filter((receipt) => receipt.date === date);
+            if (paymentsForDate.length === 0 && receiptsForDate.length === 0) {
               lines.push(formatNoMovementLine(date));
               lines.push(WHATSAPP_SEPARATOR);
               return;
             }
-
-            const dayPayable = paymentsForDate.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-            const paymentsToDescribe = paymentsForDate.filter((p) => statusRequiresRemittance(p.status));
-            const statusDisplayOrder = { paid: 0, authorized: 1, open: 2 };
-            const statusLines = [...(state.config.statuses || [])]
-              .sort((a, b) => (statusDisplayOrder[a.countAs] ?? 9) - (statusDisplayOrder[b.countAs] ?? 9))
-              .map((s) => {
-                const val = paymentsForDate.filter((p) => getStatusConfig(p.status).id === s.id).reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-                return { s, val };
-              });
-            const allPaid = dayPayable > 0 && paymentsForDate.every((p) => statusCountAs(p.status) === "paid");
-            const dayOpenTotal = paymentsForDate
-              .filter((p) => statusCountAs(p.status) !== "paid")
-              .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-            const isSufficient = runningBalance >= dayOpenTotal;
-            runningBalance -= dayOpenTotal;
-            const balanceStatusBadge = isSufficient ? "🟢 Saldo Suficiente" : "🔴 Saldo Insuficiente";
+            const dayPayableCents = paymentsForDate.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
+            const dayReceiptCents = receiptsForDate.reduce((sum, receipt) => sum + Core.amountCentsOf(receipt), 0);
+            const dayOpenCents = paymentsForDate
+              .filter(countsAgainstBalance)
+              .reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
+            runningCents += dayReceiptCents;
+            const isSufficient = runningCents >= dayOpenCents;
+            runningCents -= dayOpenCents;
+            const allPaid = dayPayableCents > 0 && paymentsForDate.every((payment) => statusCountAs(payment.status) === "paid");
 
             lines.push(`➡️ *PARA ${dateBR(date)}:*${allPaid ? " ✅" : ""}`);
-            lines.push(`💵 *Total a pagar:* *${formatCurrencyBR(dayPayable)}*`);
-            lines.push(balanceStatusBadge);
-            statusLines.forEach(({ s, val }) => {
-              if (val > 0) lines.push(`${s.label}: *${formatCurrencyBR(val)}*`);
+            if (dayReceiptCents) lines.push(`📥 *Total a receber:* *${formatCentsBR(dayReceiptCents)}*`);
+            lines.push(`💵 *Total a pagar:* *${formatCentsBR(dayPayableCents)}*`);
+            lines.push(isSufficient ? "🟢 Saldo Suficiente" : "🔴 Saldo Insuficiente");
+            const statusDisplayOrder = { paid: 0, authorized: 1, open: 2 };
+            [...(state.config.statuses || [])]
+              .sort((a, b) => (statusDisplayOrder[a.countAs] ?? 9) - (statusDisplayOrder[b.countAs] ?? 9))
+              .forEach((status) => {
+                const cents = paymentsForDate
+                  .filter((payment) => getStatusConfig(payment.status).id === status.id)
+                  .reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
+                if (cents > 0) lines.push(`${status.label}: *${formatCentsBR(cents)}*`);
+              });
+            receiptsForDate.forEach((receipt) => {
+              lines.push(`📥 ${formatCentsBR(Core.amountCentsOf(receipt))} | ${(receipt.description || "Recebimento").trim()}`);
             });
 
             const groups = {};
-            paymentsToDescribe.forEach((payment) => {
-              const type = paymentRemittanceType(payment);
-              const remittanceDate = methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
-              const key = `${type}_${remittanceDate}`;
-              if (!groups[key]) groups[key] = { type, remittanceDate, items: [] };
+            paymentsForDate.forEach((payment) => {
+              const needsRemittance = statusRequiresRemittance(payment.status);
+              const type = needsRemittance ? paymentRemittanceType(payment) : "";
+              const remittanceDate = needsRemittance && methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
+              const key = `${payment.status}_${type}_${remittanceDate}`;
+              if (!groups[key]) groups[key] = { status: payment.status, type, remittanceDate, items: [] };
               groups[key].items.push(payment);
             });
-
-            const remOrder = (state.config.remittanceMethods || []).map((m) => m.id);
-            Object.values(groups)
-              .sort((a, b) => (remOrder.indexOf(a.type) === -1 ? 99 : remOrder.indexOf(a.type)) - (remOrder.indexOf(b.type) === -1 ? 99 : remOrder.indexOf(b.type)))
-              .forEach((group) => {
-              const groupTotal = group.items.reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0);
-              const mcfg = getRemittanceMethodConfig(group.type);
-              const typeLabel = mcfg ? mcfg.label : (group.type || "Método");
-              const needsDate = mcfg ? mcfg.requiresDate : ["standard","pix"].includes(group.type);
-              const dateLabel = needsDate && group.remittanceDate ? ` ${dateShort(group.remittanceDate)}` : "";
+            Object.values(groups).forEach((group) => {
+              const groupCents = group.items.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
+              const statusLabel = getStatusConfig(group.status).label;
+              const methodConfig = group.type ? getRemittanceMethodConfig(group.type) : null;
+              const methodLabel = methodConfig ? methodConfig.label : "";
+              const dateLabel = group.remittanceDate ? ` ${dateBR(group.remittanceDate)}` : "";
               lines.push("");
-              lines.push(`*${typeLabel}${dateLabel}* | *${formatCurrencyBR(groupTotal)}*`);
+              lines.push(`*${statusLabel}${methodLabel ? " · " + methodLabel : ""}${dateLabel}* | *${formatCentsBR(groupCents)}*`);
               group.items.forEach((payment) => {
-                lines.push(`✔️ ${formatCurrencyBR(Number(payment.amount) || 0)} | ${payment.description.trim() || "Sem descrição"}`);
-                });
+                lines.push(`✔️ ${formatCentsBR(Core.amountCentsOf(payment))} | ${(payment.description || "").trim() || "Sem descrição"}`);
+              });
             });
             lines.push(WHATSAPP_SEPARATOR);
           });
         }
-
         if (allDates.length) lines.push("");
         return includeHeading ? lines : lines.slice(2);
       }
@@ -3176,7 +3382,7 @@
         const now = new Date();
         const nowDay = String(now.getDate()).padStart(2, "0");
         const nowMonth = String(now.getMonth() + 1).padStart(2, "0");
-        const nowYear = String(now.getFullYear()).slice(-2);
+        const nowYear = String(now.getFullYear());
         const nowHours = String(now.getHours()).padStart(2, "0");
         const nowMinutes = String(now.getMinutes()).padStart(2, "0");
         const dateTimeStr = `${nowDay}/${nowMonth}/${nowYear} | ${nowHours}:${nowMinutes}`;
@@ -3197,10 +3403,8 @@
         readMetadata();
         const lines = [];
         state.draft.companies.forEach((company, index) => {
-          if (index === 0) {
-            lines.push(...formatWhatsAppPeriodHeader(company));
-            lines.push("");
-          }
+          lines.push(...formatWhatsAppPeriodHeader(company));
+          lines.push("");
           lines.push(...formatCompanyWhatsApp(company, index));
           lines.push("");
           lines.push(WHATSAPP_SEPARATOR);
@@ -3208,123 +3412,6 @@
         });
 
         return lines.join("\n").trim();
-      }
-
-      function formatWhatsAppLegacy() {
-        if (!state.draft) return "";
-        readMetadata();
-        const start = dateBR(state.draft.startDate);
-        const end = dateBR(state.draft.endDate);
-        const time = state.draft.referenceTime ? ` até as ${state.draft.referenceTime}h` : "";
-        const lines = [`*Segue Levantamento para ${start} a ${end}${time}*`, ""];
-
-        state.draft.companies.forEach((company, index) => {
-          const totals = paymentTotals(company);
-          const companyName = company.name.trim() || `Empresa ${index + 1}`;
-          const isSecondCompany = index === 1; // "Saldo inicial:" em BOA VISTA ou "Saldo:" nas demais
-          const balanceLabel = isSecondCompany ? "Saldo inicial" : "Saldo";
-          const balanceFormatted = formatCurrencyBR(Number(company.balance) || 0);
-
-          lines.push(`${index + 1}️⃣ *${companyName}*`);
-          lines.push(`💵 ${balanceLabel}: *${balanceFormatted}*`);
-          lines.push("------------------------------------------------");
-
-          // Determinar as datas relevantes a serem listadas
-          const paymentDates = (company.payments || []).map((p) => p.dueDate).filter(Boolean);
-          let allDates = [];
-
-          if (state.draft.startDate && state.draft.endDate) {
-            const minDate = [state.draft.startDate, ...paymentDates].sort()[0];
-            const maxDate = [state.draft.endDate, ...paymentDates].sort().reverse()[0];
-            allDates = getBusinessDaysInRange(minDate, maxDate);
-            // Incluir qualquer outra data que tenha pagamentos lançados
-            paymentDates.forEach((d) => {
-              if (!allDates.includes(d)) allDates.push(d);
-            });
-            allDates.sort();
-          } else {
-            allDates = [...new Set(paymentDates)].sort();
-          }
-
-          if (allDates.length === 0) {
-            lines.push(formatNoMovementLine(state.draft.startDate));
-            lines.push("------------------------------------------------");
-          } else {
-            allDates.forEach((date) => {
-              const paymentsForDate = (company.payments || []).filter((p) => p.dueDate === date);
-
-              if (paymentsForDate.length === 0) {
-                lines.push(formatNoMovementLine(date));
-                lines.push("------------------------------------------------");
-              } else {
-                const dayPayable = paymentsForDate.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-                const dayAuthorized = paymentsForDate
-                  .filter((p) => statusCountAs(p.status) === "authorized")
-                  .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-                const dayPaid = paymentsForDate
-                  .filter((p) => statusCountAs(p.status) === "paid")
-                  .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-                const dayPending = paymentsForDate
-                  .filter((p) => statusCountAs(p.status) === "open")
-                  .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-                const hasConfirmation = false;
-
-                const dateTag = hasConfirmation ? " (CONFIRMAÇÃO DE PAGAMENTO)" : "";
-                lines.push(`➡️ *PARA ${dateBR(date)}:*${dateTag}`);
-                lines.push(`💵 *Total A Pagar:* ${formatCurrencyBR(dayPayable)}`);
-                lines.push(`💚 *Total Pago:* ${formatCurrencyBR(dayPaid)}`);
-                lines.push(`✳️ *Total Autorizado:* ${formatCurrencyBR(dayAuthorized)}`);
-                lines.push(`✴️ *Total a Autorizar:* ${formatCurrencyBR(dayPending)}`);
-
-                // Agrupamento inteligente por Método / Remessa
-                const groups = {};
-                paymentsForDate.forEach((p) => {
-                  const type = paymentRemittanceType(p);
-                  const rDate = methodRequiresDate(type) ? paymentRemittanceDate(p) : "";
-                  const key = `${type}_${rDate}`;
-                  if (!groups[key]) {
-                    groups[key] = { type, rDate, items: [] };
-                  }
-                  groups[key].items.push(p);
-                });
-
-                Object.values(groups).forEach((group) => {
-                  lines.push("");
-                  const groupTotal = group.items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
-                  const totalStr = formatCurrencyBR(groupTotal);
-
-                  if (group.type === "standard") {
-                    const dStr = group.rDate ? ` ${dateShort(group.rDate)}` : "";
-                    lines.push(`✉️ *Remessa${dStr} | ${totalStr}:*`);
-                  } else if (group.type === "pix") {
-                    const dStr = group.rDate ? ` ${dateShort(group.rDate)}` : "";
-                    lines.push(`✉️ *Remessa_PIX${dStr} | ${totalStr}:*`);
-                  } else if (group.type === "gestao") {
-                    lines.push(`📝 *Lançamento Gestão | ${totalStr}*`);
-                  } else {
-                    lines.push(`📝 *Lançamento Manual | ${totalStr}*`);
-                  }
-
-                  group.items.forEach((it) => {
-                    const itemAmount = formatCurrencyBR(Number(it.amount) || 0);
-                    lines.push(`✔️ ${itemAmount} | ${it.description.trim()}`);
-                  });
-                });
-
-                lines.push("------------------------------------------------");
-              }
-            });
-          }
-
-          // Lançamentos pagos já foram debitados do saldo; considera apenas pendentes + autorizados
-          const forecast = (Number(company.balance) || 0) - (totals.pending + totals.authorized);
-          lines.push("____________________________________________");
-          lines.push(`💵 Previsão de Saldo Final: *${formatCurrencyBR(forecast)}*`);
-          lines.push("____________________________________________");
-          lines.push("");
-        });
-
-        return lines.join("\n");
       }
 
       function updateWhatsAppPreview() {
@@ -3413,31 +3500,64 @@
       /* Exportação para CSV (Excel Brasil com UTF-8 BOM e separador ;) */
       function exportToCSV() {
         readMetadata();
-        const rows = [
-          ["Empresa", "Vencimento", "Valor (R$)", "Situação", "Descrição", "Método", "Data Remessa"]
-        ];
-
+        const hasContent = state.draft.companies.some((company) =>
+          (company.payments || []).length || getCompanyReceipts(company).length);
+        if (!hasContent) {
+          notify("Nada para exportar: lance pagamentos ou recebimentos primeiro.", true);
+          return;
+        }
+        const money = (cents) => (cents / 100).toFixed(2).replace(".", ",");
+        const rows = [];
+        rows.push(["RESUMO POR EMPRESA"]);
+        rows.push(["Empresa", "Banco", "Período inicial", "Período final", "Horário de corte", "Saldo bancário atual (R$)", "Total Geral (R$)", "Total Pago (R$)", "Total em Aberto (R$)", "Recebimentos Previstos (R$)", "Saldo após pagamentos em aberto (R$)", "Saldo projetado com recebimentos (R$)"]);
+        const summaries = state.draft.companies.map((company) => companyFinance(company));
+        state.draft.companies.forEach((company, index) => {
+          const summary = summaries[index];
+          const period = getCompanyPeriod(company);
+          rows.push([
+            company.name, getCompanyBankName(company), dateBR(period.startDate), dateBR(period.endDate), period.referenceTime || "",
+            money(summary.balanceCents), money(summary.payableCents), money(summary.paidCents),
+            money(summary.openForBalanceCents), money(summary.receiptsCents),
+            money(summary.afterOpenCents), money(summary.projectedCents)
+          ]);
+        });
+        const consolidated = Core.sumSummaries(summaries);
+        rows.push(["CONSOLIDADO", "", "", "", "", money(consolidated.balanceCents), money(consolidated.payableCents),
+          money(consolidated.paidCents), money(consolidated.openForBalanceCents), money(consolidated.receiptsCents),
+          money(consolidated.afterOpenCents), money(consolidated.projectedCents)]);
+        rows.push([]);
+        rows.push(["PAGAMENTOS"]);
+        rows.push(["Empresa", "Vencimento", "Valor (R$)", "Situação", "Descrição", "Método", "Data Remessa"]);
         state.draft.companies.forEach((company) => {
-          (company.payments || []).forEach((p) => {
-            const statusText = (getStatusConfig(p.status).label || p.status || "");
-
-            const valFormatted = Number(p.amount || 0).toFixed(2).replace(".", ",");
+          (company.payments || []).forEach((payment) => {
             rows.push([
               company.name,
-              dateBR(p.dueDate),
-              valFormatted,
-              statusText,
-              p.description || "",
-              remittanceLabel(p),
-              dateBR(paymentRemittanceDate(p))
+              dateBR(payment.dueDate),
+              money(Core.amountCentsOf(payment)),
+              getStatusConfig(payment.status).label || payment.status || "",
+              payment.description || "",
+              statusRequiresRemittance(payment.status) ? remittanceLabel(payment) : "",
+              statusRequiresRemittance(payment.status) ? dateBR(paymentRemittanceDate(payment)) : ""
             ]);
           });
         });
-
+        rows.push([]);
+        rows.push(["RECEBIMENTOS PREVISTOS"]);
+        rows.push(["Empresa", "Data", "Valor (R$)", "Descrição / Origem", "Confirmado"]);
+        state.draft.companies.forEach((company) => {
+          getCompanyReceipts(company).forEach((receipt) => {
+            rows.push([
+              company.name,
+              dateBR(receipt.date),
+              money(Core.amountCentsOf(receipt)),
+              receipt.description || "",
+              receipt.confirmed === false ? "Não" : "Sim"
+            ]);
+          });
+        });
         const csvContent = "\uFEFF" + rows.map((row) =>
           row.map((cell) => `"${csvSafeCell(cell).replace(/"/g, '""')}"`).join(";")
         ).join("\r\n");
-
         const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
@@ -3445,7 +3565,7 @@
         link.download = `levantamento-financeiro-${state.draft.startDate}-a-${state.draft.endDate}.csv`;
         link.click();
         URL.revokeObjectURL(url);
-        notify("Planilha CSV exportada com sucesso para o Excel!");
+        notify("Planilha exportada com resumo, pagamentos e recebimentos.");
       }
 
       /* Adicionar e Manipular Lançamentos */
@@ -3455,25 +3575,27 @@
         const info = data && typeof data === "object" ? data : {};
         const chosenDueDate = info.dueDate || "";
         const createdAt = new Date().toISOString();
-        if (!company.referenceTime) company.referenceTime = createdAt.slice(11, 16);
+        if (!company.referenceTime) company.referenceTime = new Date().toTimeString().slice(0, 5);
         const defStatus = (state.config.statuses.find((s) => s.id === "pending") || state.config.statuses[0] || { id: "pending" }).id;
         const defMethod = firstRemittanceId();
         const statusId = info.status || defStatus;
         const needsRem = statusRequiresRemittance(statusId);
         const remType = needsRem ? (info.remittanceType || defMethod) : "";
+        const amountCents = info.amount === "" || info.amount === undefined ? "" : Core.centsFromValue(info.amount);
         const newPayment = {
           dueDate: chosenDueDate,
-          amount: info.amount || "",
+          amount: amountCents === "" ? "" : amountCents / 100,
+          amountCents,
           description: info.description || "",
           status: statusId,
           remittanceType: remType,
           remittanceDate: needsRem && methodRequiresDate(remType) ? (info.remittanceDate || chosenDueDate || "") : "",
           createdAt
         };
+        if (statusCountAs(statusId) === "paid") newPayment.paidAt = createdAt;
         if (remType === "manual" && info.manualType) newPayment.manualType = info.manualType;
         company.payments.push(newPayment);
         const newIndex = company.payments.length - 1;
-        autoAdjustCompanyPeriod(company);
         renderPayments();
         renderTabs();
         renderOverview();
@@ -3534,11 +3656,31 @@
         readActiveCompany();
         const company = state.draft.companies[state.activeCompany];
         if (!company.payments.length) return;
-        company.payments.forEach((p) => {
+        const visible = visiblePayments(company);
+        const targets = visible.filter((payment) => {
+          if (payment.status === newStatus) return false;
+          if (statusCountAs(newStatus) !== "paid" && statusCountAs(payment.status) === "paid") return false;
+          return true;
+        });
+        if (!targets.length) {
+          notify("Nenhum lançamento visível para alterar (pagos não voltam para autorizado).");
+          return;
+        }
+        const label = getStatusConfig(newStatus).label;
+        if (!window.confirm(`Marcar ${targets.length} lançamento(s) visível(is) de ${company.name} como ${label}?`)) return;
+        const snapshot = { draft: snapshotDraft() };
+        const nowISO = new Date().toISOString();
+        targets.forEach((p) => {
           p.status = newStatus;
+          if (statusCountAs(newStatus) === "paid") {
+            if (!p.paidAt) p.paidAt = nowISO;
+          } else {
+            delete p.paidAt;
+          }
           if (!statusRequiresRemittance(p.status)) {
             p.remittanceType = "";
             p.remittanceDate = "";
+            p.manualType = "";
           } else if (!p.remittanceType) {
             p.remittanceType = firstRemittanceId();
             p.remittanceDate = methodRequiresDate(p.remittanceType) ? (p.dueDate || "") : "";
@@ -3551,7 +3693,7 @@
         renderOverview();
         updateWhatsAppPreview();
         scheduleAutoSave();
-        notify(`Todos os lançamentos de ${company.name} foram marcados como ${getStatusConfig(newStatus).label}.`);
+        showUndo(`${targets.length} lançamento(s) de ${company.name} marcados como ${label}.`, snapshot);
       }
 
       function clearCompanyPayments() {
@@ -3559,19 +3701,19 @@
         if (!company.payments.length) return;
         if (!window.confirm(`Tem certeza que deseja apagar todos os lançamentos da empresa ${company.name}?`)) return;
         readActiveCompany();
+        const snapshot = { draft: snapshotDraft() };
         company.payments = [];
-        autoAdjustCompanyPeriod(company);
         renderPayments();
         renderTabs();
         renderOverview();
         updateWhatsAppPreview();
         scheduleAutoSave();
-        notify(`Lançamentos de ${company.name} foram removidos.`);
+        showUndo(`Lançamentos de ${company.name} foram removidos.`, snapshot);
       }
 
       function startNewReport() {
         if (window.confirm("Iniciar um novo levantamento? Os dados atuais não salvos serão descartados.")) {
-          localStorage.removeItem(AUTOSAVE_KEY);
+          storageRemove(AUTOSAVE_KEY);
           state.draft = newDraft();
           state.activeCompany = 0;
           $("saveReportButton").textContent = "💾 Salvar Levantamento";
@@ -3882,7 +4024,8 @@
         requireMasterAccess("empresas e bancos");
         readActiveCompany();
         state.companies.push({ name: "", bankName: "" });
-        state.draft.companies.push({ name: "", bankName: "", balance: 0, payments: [], receipts: [], startDate: "", endDate: "", referenceTime: "" });
+        state.draft.companies.push({ name: "", bankName: "", balance: 0,
+              balanceCents: 0, payments: [], receipts: [], startDate: "", endDate: "", referenceTime: "" });
         renderCompanySettings();
         renderTabs();
         scheduleAutoSave();
@@ -3908,7 +4051,7 @@
         const reports = readHistoryReports();
         const backupData = {
           app: "LevFin",
-          version: "2.3",
+          version: "3.0",
           exportedAt: new Date().toISOString(),
           warning: "Arquivo em texto claro, sem criptografia. Guarde em local privado.",
           companies: state.companies,
@@ -3956,6 +4099,11 @@
             return;
           }
 
+          const undo = {
+            history: JSON.parse(JSON.stringify(existing)),
+            companies: JSON.parse(JSON.stringify(state.companies)),
+            config: JSON.parse(JSON.stringify(state.config))
+          };
           const byId = new Map(existing.map((report) => [report.id, report]));
           normalized.reports.forEach((report) => byId.set(report.id, report));
           writeHistoryReports([...byId.values()]);
@@ -3968,9 +4116,9 @@
             setSetting(APP_CONFIG_KEY, state.config);
           }
           render();
-          notify(rejectedTotal
+          showUndo(rejectedTotal
             ? `Backup restaurado com ${rejectedTotal} item(ns) inválido(s) descartado(s).`
-            : "Backup restaurado com sucesso!");
+            : "Backup restaurado com sucesso!", undo);
         } catch (err) {
           showError(err);
         } finally {
@@ -4104,6 +4252,7 @@
         setupSystemLock();
         setupSettingsAccess();
         try {
+          await initDataStorage();
           let savedNames = [];
           const savedSettings = getSetting("companyNames");
           if (Array.isArray(savedSettings)) {
@@ -4140,6 +4289,16 @@
               if (comp.endDate === undefined) comp.endDate = "";
               if (comp.referenceTime === undefined) comp.referenceTime = "";
               if (!Array.isArray(comp.receipts)) comp.receipts = [];
+              if (!Number.isSafeInteger(comp.balanceCents)) comp.balanceCents = Core.centsFromValue(comp.balance);
+              comp.balance = comp.balanceCents / 100;
+              (comp.payments || []).forEach((payment) => {
+                if (!Number.isSafeInteger(payment.amountCents) && payment.amount !== "") payment.amountCents = Core.centsFromValue(payment.amount);
+                if (Number.isSafeInteger(payment.amountCents)) payment.amount = payment.amountCents / 100;
+              });
+              comp.receipts.forEach((receipt) => {
+                if (!Number.isSafeInteger(receipt.amountCents) && receipt.amount !== "") receipt.amountCents = Core.centsFromValue(receipt.amount);
+                if (Number.isSafeInteger(receipt.amountCents)) receipt.amount = receipt.amountCents / 100;
+              });
             });
             const indicator = $("autoSaveIndicator");
             if (indicator) indicator.textContent = "⚡ Rascunho restaurado";
@@ -4184,6 +4343,9 @@
           if ((id === "startDate" || id === "endDate") && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
           if (id === "referenceTime" && value && !/^\d{2}:\d{2}$/.test(value)) return;
           readMetadata();
+          renderPayments();
+          renderReceipts();
+          renderOverview();
           updateWhatsAppPreview();
           scheduleAutoSave();
         });
@@ -4430,6 +4592,14 @@
         }
       });
 
+      const historySearchInput = $("historySearchInput");
+      if (historySearchInput) {
+        historySearchInput.addEventListener("input", (event) => {
+          state.historySearch = event.target.value;
+          state.historyLimit = 20;
+          renderHistory().catch(showError);
+        });
+      }
       $("themeToggle").addEventListener("click", toggleTheme);
       const lockAppBtn = $("lockAppBtn");
       if (lockAppBtn) {

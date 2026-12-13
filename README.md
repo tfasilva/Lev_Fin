@@ -1,6 +1,6 @@
 # LevFin — Levantamento Financeiro
 
-O LevFin é um site estático, pensado para GitHub Pages, e funciona no navegador. Os dados do levantamento, o histórico e as configurações ficam no **localStorage deste navegador e desta origem** — não é IndexedDB e **não há sincronização automática entre computadores** nesta versão.
+O LevFin é um site estático, pensado para GitHub Pages, e funciona no navegador. Os dados do levantamento, o histórico e as configurações ficam no **IndexedDB deste navegador e desta origem** (com migração automática dos dados antigos do localStorage e espelho de reserva) — **não há sincronização automática entre computadores** nesta versão.
 
 Cada navegador/origem mantém seus próprios dados. GitHub Pages, Live Server e XAMPP são origens diferentes e, portanto, têm armazenamentos separados. Para transportar dados, use **Baixar Backup JSON** e **Restaurar Backup JSON** com o perfil Master. O backup é um arquivo JSON **em texto claro, sem criptografia**: guarde em local privado e só restaure arquivos de fonte confiável.
 
@@ -13,16 +13,24 @@ Na primeira abertura após a atualização de segurança, o LevFin pede para def
 - A troca posterior fica em **Configurações → Senhas de Acesso** e exige a senha Master atual.
 - A sessão local expira em 12 horas e a tela bloqueia após 30 minutos de inatividade. Tentativas incorretas repetidas geram espera progressiva.
 
-As senhas não são gravadas em texto claro: o navegador guarda verificadores PBKDF2-HMAC-SHA256 com salt aleatório por perfil. Mesmo assim, os dados financeiros locais continuam em texto claro no localStorage. A trava protege contra uso casual da interface; quem tem acesso técnico ao perfil do navegador pode ler os dados locais.
+As senhas não são gravadas em texto claro: o navegador guarda verificadores PBKDF2-HMAC-SHA256 com salt aleatório por perfil. Mesmo assim, os dados financeiros locais continuam em texto claro no navegador (IndexedDB/localStorage). A trava protege contra uso casual da interface; quem tem acesso técnico ao perfil do navegador pode ler os dados locais.
 
 > As senhas antigas que estavam no código público devem ser consideradas comprometidas para sempre. Não as reutilize no LevFin nem em outro sistema.
 
 ## Uso no GitHub Pages ou Live Server
 
-Publique/abre `index.html`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `icons/` e `por.traineddata`. O OCR carrega a biblioteca principal do Tesseract.js de uma CDN fixada por versão e SRI; por isso, importar print exige internet. O worker/core do OCR ainda vem da mesma CDN e não recebe SRI direto pela API atual da biblioteca.
+Publique/abre `index.html`, `finance-core.js`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `icons/` e `por.traineddata`. O OCR carrega a biblioteca principal do Tesseract.js de uma CDN fixada por versão e SRI; por isso, importar print exige internet. O worker/core do OCR ainda vem da mesma CDN e não recebe SRI direto pela API atual da biblioteca.
 
 Para a definição e verificação das senhas, abra por **HTTPS ou localhost**, onde o WebCrypto está disponível.
 
 ## Modelo de armazenamento
 
 O LevFin é um site estático, pensado para GitHub Pages. Não há servidor, banco de dados remoto nem sincronização: os dados ficam no aparelho e no navegador de cada pessoa, separados por origem. Para levar os dados para outro navegador ou aparelho, exporte o backup JSON como Master e restaure no destino. Esse é o modelo escolhido para o projeto; backup/exportação é o caminho de transporte dos dados.
+
+## Regra do saldo (Fase 2)
+
+O campo é **"Saldo bancário atual (pagos já debitados)"**: informe o saldo do banco no momento da atualização. Pagamento já pago até essa hora não é subtraído de novo; pagamento em aberto subtrai; pagamento que vira pago **depois** da atualização continua considerado contra aquele saldo até a próxima atualização. Em todo lugar (tela, WhatsApp, observação, PDF e Excel) aparecem os dois números, iguais: **Saldo após pagamentos em aberto** (sem recebimentos) e **Saldo projetado com recebimentos** (com os recebimentos previstos). Valores são calculados em centavos inteiros e o período filtra os totais e o detalhe, incluindo vencimento em sábado/domingo.
+
+## Histórico fechado e versões
+
+Salvar cria uma **nova versão** do levantamento, sem sobrescrever o original; o rascunho é salvo automaticamente à parte e só entra no histórico ao clicar em Salvar. Quando o dia passa **sem nenhuma pendência** (lançamento não pago ou recebimento não confirmado), ele sai do histórico ativo, continua registrado no backup e aparece no topo **fechado, só com o resumo** (totais congelados no fechamento); clicando, abre o detalhe, sem interferir nos dados do dia atual nem dos futuros. Reabrir um dia fechado para corrigir é ação explícita, só como Master, e gera uma nova versão.

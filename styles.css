@@ -2363,3 +2363,15 @@ select.manual-type-select.is-empty option {
   .password-change-grid .password-field { width: 100%; }
   .password-change-grid input { width: 100%; min-height: 40px; }
   [inert] { pointer-events: none !important; user-select: none !important; }
+
+/* Fase 2 — histórico fechado, avisos de totais e ajuda do saldo */
+.balance-help { display: block; font-size: 11px; color: var(--muted); max-width: 340px; }
+.totals-warning { margin-top: 8px; font-size: 12px; font-weight: 600; color: var(--warning, #b45309); }
+.history-closed-heading { font-weight: 700; margin: 14px 0 8px; }
+.history-closed > summary { cursor: pointer; list-style: none; }
+.history-closed > summary::-webkit-details-marker { display: none; }
+.history-summary { display: flex; flex-direction: column; gap: 2px; }
+.history-detail { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+.history-detail-company { display: flex; flex-direction: column; gap: 2px; }
+.history-detail-line { font-size: 12px; color: var(--muted); }
+#historySearchInput { width: 100%; max-width: 420px; margin-top: 10px; }

@@ -1,9 +1,10 @@
-const CACHE_NAME = "levfin-v2-20261212-fase1";
+const CACHE_NAME = "levfin-v3-20261212-fase2";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./app.js?v=20261212-fase1",
-  "./styles.css?v=20261212-fase1",
+  "./finance-core.js?v=20261212-fase2",
+  "./app.js?v=20261212-fase2",
+  "./styles.css?v=20261212-fase2",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
@@ -31,7 +32,7 @@ self.addEventListener("activate", (event) => {
 
 function isNetworkFirstRequest(request, url) {
   if (request.mode === "navigate") return true;
-  return /(?:^|\/)(?:index\.html|app\.js|styles\.css)$/.test(url.pathname);
+  return /(?:^|\/)(?:index\.html|app\.js|finance-core\.js|styles\.css)$/.test(url.pathname);
 }
 
 async function networkFirst(request) {
