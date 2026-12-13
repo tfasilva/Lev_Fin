@@ -2375,3 +2375,104 @@ select.manual-type-select.is-empty option {
 .history-detail-company { display: flex; flex-direction: column; gap: 2px; }
 .history-detail-line { font-size: 12px; color: var(--muted); }
 #historySearchInput { width: 100%; max-width: 420px; margin-top: 10px; }
+
+
+/* Histórico semanal + identidade LevvFinn */
+.brand-logo {
+  display: grid;
+  place-items: center;
+  width: 132px;
+  height: 72px;
+  padding: 6px 10px;
+  border: 1px solid rgba(125, 190, 255, .28);
+  border-radius: 14px;
+  background: linear-gradient(145deg, #0a2440, #07182b);
+  box-shadow: 0 6px 18px rgba(7, 24, 43, .28);
+  overflow: hidden;
+}
+.brand-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.app-lock-logo {
+  display: grid;
+  place-items: center;
+  width: min(280px, 100%);
+  margin: 0 auto 16px;
+  padding: 14px 18px;
+  border: 1px solid rgba(125, 190, 255, .28);
+  border-radius: 18px;
+  background: linear-gradient(145deg, #0a2440, #07182b);
+  box-shadow: 0 10px 28px rgba(7, 24, 43, .30);
+}
+.app-lock-logo img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 190px;
+  object-fit: contain;
+}
+.history-week {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--canvas-subtle);
+}
+.history-week-header,
+.history-day-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.history-week-header .history-summary,
+.history-day-main .history-summary { flex: 1; min-width: 0; }
+.history-week-days {
+  display: grid;
+  gap: 8px;
+  margin-left: 18px;
+}
+.history-toggle {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.history-toggle:hover,
+.history-toggle:focus-visible {
+  border-color: var(--green);
+  color: var(--green-dark);
+  outline: 2px solid color-mix(in srgb, var(--green) 28%, transparent);
+  outline-offset: 2px;
+}
+.history-item.history-closed,
+.history-item.history-past-pending,
+.history-item.history-active {
+  display: block;
+}
+.history-past-pending {
+  border-color: color-mix(in srgb, var(--warning, #b45309) 55%, var(--line));
+  background: color-mix(in srgb, var(--warning, #b45309) 8%, var(--canvas-subtle));
+}
+.history-pending-heading { color: var(--warning, #b45309); }
+.history-detail[hidden],
+.history-week-days[hidden] { display: none !important; }
+@media (max-width: 640px) {
+  .brand-logo { width: 104px; height: 60px; padding: 5px 7px; }
+  .history-week-days { margin-left: 0; }
+  .history-day-main { align-items: flex-start; flex-wrap: wrap; }
+  .history-day-main .history-actions { margin-left: 44px; }
+}

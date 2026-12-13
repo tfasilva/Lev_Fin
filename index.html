@@ -4,23 +4,23 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; child-src blob:; connect-src 'self' https://cdn.jsdelivr.net blob: data:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; manifest-src 'self'; media-src 'self' blob: data:">
-  <meta name="theme-color" content="#102a24">
+  <meta name="theme-color" content="#07182b">
   <title>LevFin — Levantamento Financeiro</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261212-historico-semanal">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.svg?v=20261212-historico-semanal">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="LevFin">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="styles.css?v=20261212-fase2">
+  <link rel="stylesheet" href="styles.css?v=20261212-historico-semanal">
 </head>
 <body>
   <main class="shell" id="appShell" inert aria-hidden="true">
     <!-- Topbar -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark">LF</div>
+        <div class="brand-logo"><img src="assets/logo-levvfinn.svg?v=20261212-historico-semanal" alt="LevFin — Sistema Financeiro"></div>
         <div>
           <div class="brand-name">LevFin <span class="badge-pro">Brasil</span></div>
           <div class="brand-caption">Controle de Levantamentos Financeiros Diários</div>
@@ -313,7 +313,7 @@
       <div class="panel-heading">
         <div>
           <h2 class="panel-title">🗂️ Histórico de Levantamentos Salvos</h2>
-          <p class="panel-description">Histórico armazenado localmente neste navegador (IndexedDB, em texto claro). Dia passado sem pendência fecha e aparece no topo, fechado, só com o resumo — clique para abrir. Salvar cria uma nova versão, sem sobrescrever o original. A trava protege contra uso casual, não contra acesso técnico ao perfil do navegador.</p>
+          <p class="panel-description">Histórico armazenado localmente neste navegador (IndexedDB, em texto claro). Ao virar o dia, o dia anterior é salvo aqui e a área de trabalho abre no dia atual. Dia sem pendência fica fechado por semana, só com o sintético; use + para detalhes e − para fechar. Dia com pendência continua ativo e visível no topo. Salvar cria uma nova versão, sem sobrescrever o original.</p>
           <input id="historySearchInput" type="search" placeholder="Buscar no histórico (data ou empresa)..." aria-label="Buscar no histórico">
         </div>
       </div>
@@ -451,7 +451,7 @@
   <!-- Overlay de Proteção e Acesso Global -->
   <div class="app-lock-overlay" id="appLockOverlay" role="dialog" aria-modal="true" aria-labelledby="appLockTitle">
     <div class="app-lock-modal">
-      <div class="app-lock-icon">🔒</div>
+      <div class="app-lock-logo"><img src="assets/logo-levvfinn.svg?v=20261212-historico-semanal" alt="LevFin — Sistema Financeiro"></div>
       <h2 class="app-lock-title" id="appLockTitle">Acesso Protegido — LevFin</h2>
       <p class="app-lock-subtitle" id="appLockSubtitle">Digite a senha Master ou Operacional para desbloquear o sistema.</p>
       <form class="app-lock-form" id="appLockForm">
@@ -496,8 +496,8 @@
   <!-- Notificação Toast -->
   <div class="notice hidden" id="notice" role="status" aria-live="polite"></div>
 
-  <script src="finance-core.js?v=20261212-fase2" defer></script>
-  <script src="app.js?v=20261212-fase2" defer></script>
+  <script src="finance-core.js?v=20261212-historico-semanal" defer></script>
+  <script src="app.js?v=20261212-historico-semanal" defer></script>
   <dialog class="pdf-dialog" id="pdfDialog" inert aria-hidden="true" aria-labelledby="pdfDialogTitle">
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">
