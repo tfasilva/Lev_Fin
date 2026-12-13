@@ -78,6 +78,34 @@
     return "R$ " + (negative ? "-" : "") + intPart + "," + decPart;
   }
 
+  /* Máscara de reais com digitação livre: formata o milhar enquanto
+     digita, sem travar — "1000" vira "1.000", "1000,5" vira
+     "1.000,5" e o fechamento (blur) completa "1.000,50" pelo
+     formatCentsBR. Ponto digitado como decimal ("1000.50") vira
+     vírgula; ponto de milhar é refeito pela máscara. */
+  function formatMoneyTyping(value) {
+    let text = String(value ?? "").replace(/R\$/gi, "").replace(/\s/g, "");
+    if (!text) return "";
+    const negative = text.startsWith("-");
+    text = text.replace(/[^\d.,]/g, "");
+    if (!text) return negative ? "-" : "";
+    if (!text.includes(",") && /^\d+\.\d{1,2}$/.test(text)) {
+      text = text.replace(".", ",");
+    }
+    const commaAt = text.indexOf(",");
+    let intDigits;
+    let decDigits = null;
+    if (commaAt >= 0) {
+      intDigits = text.slice(0, commaAt).replace(/\D/g, "");
+      decDigits = text.slice(commaAt + 1).replace(/\D/g, "").slice(0, 2);
+    } else {
+      intDigits = text.replace(/\D/g, "");
+    }
+    intDigits = intDigits.replace(/^0+(?=\d)/, "") || "0";
+    const intFormatted = intDigits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    return (negative ? "-" : "") + intFormatted + (decDigits === null ? "" : "," + decDigits);
+  }
+
   function formatMoneyBR(valueReais) {
     if (valueReais === null || valueReais === undefined || valueReais === "" || Number.isNaN(Number(valueReais))) {
       return "R$ 0,00";
@@ -728,6 +756,7 @@
     balanceCentsOf,
     formatCentsBR,
     formatMoneyBR,
+    formatMoneyTyping,
     balanceUpdatedAtMs,
     paidAtMs,
     isValidISODate,

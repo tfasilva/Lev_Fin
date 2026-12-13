@@ -1645,7 +1645,7 @@
               <td data-label="Valor (R$)">
                 <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(receipt.amount))}"${isExternalItem(receipt) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
               </td>
-              <td class="description-cell" data-label="Descrição / Origem">
+              <td class="description-cell" data-label="Cliente / Origem | Histórico">
                 <div class="detail-fields"><input aria-label="Cliente / Origem" type="text" maxlength="300" placeholder="Cliente / Origem" data-field="supplier" value="${escapeHTML(ensureDetailParts(receipt).supplier || "")}"${isExternalItem(receipt) ? " readonly" : ""}><input aria-label="Histórico do recebimento" type="text" maxlength="300" placeholder="Histórico" data-field="history" value="${escapeHTML(receipt.history || "")}"${isExternalItem(receipt) ? " readonly" : ""}></div>
                 ${externalBadge(receipt)}
               </td>
@@ -1912,7 +1912,7 @@
             <tr class="payment-column-titles-row">
               <th class="col-title">Vencimento</th>
               <th class="col-title">Valor</th>
-              <th class="col-title">Fornecedor / Histórico</th>
+              <th class="col-title">Fornecedor | Histórico</th>
               <th class="col-title">Situação</th>
               <th class="col-title">Método / Remessa</th>
               <th class="col-title">Ações</th>
@@ -1953,7 +1953,7 @@
               <td data-label="Valor (R$)">
                 <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(payment.amount))}"${isExternalItem(payment) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
               </td>
-              <td class="description-cell" data-label="Fornecedor / Histórico">
+              <td class="description-cell" data-label="Fornecedor | Histórico">
                 <div class="detail-fields">
                   <input aria-label="Fornecedor" type="text" maxlength="300" placeholder="Fornecedor" data-field="supplier" value="${escapeHTML(ensureDetailParts(payment).supplier || "")}"${isExternalItem(payment) ? " readonly" : ""}>
                   <input aria-label="Histórico" type="text" maxlength="300" placeholder="Histórico" data-field="history" value="${escapeHTML(payment.history || "")}"${isExternalItem(payment) ? " readonly" : ""}>
@@ -2121,7 +2121,10 @@
         const summary = companyFinance(company);
         const warnings = [];
         if (summary.outOfPeriodPayments || summary.outOfPeriodReceipts) {
-          warnings.push(`${summary.outOfPeriodPayments + summary.outOfPeriodReceipts} lançamento(s) fora do período não entram nos totais.`);
+          const outOfPeriod = summary.outOfPeriodPayments + summary.outOfPeriodReceipts;
+            warnings.push(outOfPeriod === 1
+              ? "1 lançamento fora do período não entra nos totais."
+              : `${outOfPeriod} lançamentos fora do período não entram nos totais.`);
         }
         if (summary.undatedPayments) warnings.push(`${summary.undatedPayments} lançamento(s) sem vencimento.`);
         if (summary.inconsistent) warnings.push("Há valores inválidos/negativos: confira os lançamentos.");
@@ -2780,7 +2783,7 @@
           };
           return `
             <table class="pdf-table">
-              <thead><tr><th class="pdf-col-amount">Valor</th><th>Descrição / Fornecedor</th><th class="pdf-col-status">Situação</th><th class="pdf-col-method">Método / Remessa</th></tr></thead>
+              <thead><tr><th class="pdf-col-amount">Valor</th><th>Fornecedor | Histórico</th><th class="pdf-col-status">Situação</th><th class="pdf-col-method">Método / Remessa</th></tr></thead>
               <tbody>${sorted.map(line).join("")}</tbody>
               <tfoot>
                 ${footer(settled, "Subtotal autorizados/pagos")}
@@ -4250,6 +4253,30 @@
       }
 
     function bindCoreEvents() {
+        /* Máscara de reais com digitação livre em todos os campos de
+           valor do mesmo modelo: Nova Parcela, saldo bancário, linhas
+           de lançamentos/recebimentos e prévia da leitura de print.
+           Digitar "1000" mostra "1.000" na hora e, ao sair do campo,
+           fecha "1.000,00" (com R$ onde a tela já mostra R$). */
+        const moneyMaskSelector = '#newPaymentAmountInput, #balanceInput, [data-field="amount"], [data-import-field="amount"]';
+        document.addEventListener("input", (e) => {
+          const input = e.target;
+          if (!input.matches || !input.matches(moneyMaskSelector) || input.readOnly) return;
+          const formatted = Core.formatMoneyTyping(input.value);
+          if (formatted === input.value) return;
+          const fromEnd = input.value.length - (input.selectionStart ?? input.value.length);
+          input.value = formatted;
+          const caret = Math.max(0, formatted.length - fromEnd);
+          try { input.setSelectionRange(caret, caret); } catch (_) {}
+        });
+        document.addEventListener("focusout", (e) => {
+          const input = e.target;
+          if (!input.matches || !input.matches(moneyMaskSelector) || input.readOnly) return;
+          const cents = Core.parseMoneyToCents(input.value);
+          if (cents === null) return;
+          const plain = input.id === "newPaymentAmountInput" || input.hasAttribute("data-import-field");
+          input.value = plain ? Core.formatCentsBR(cents).replace(/^R\$ /, "") : Core.formatCentsBR(cents);
+        });
         /* Event Listeners */
         $("balanceInput").addEventListener("input", () => {
           readActiveCompany(true);
