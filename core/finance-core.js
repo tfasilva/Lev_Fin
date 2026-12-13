@@ -78,6 +78,34 @@
     return "R$ " + (negative ? "-" : "") + intPart + "," + decPart;
   }
 
+  /* Máscara de reais com digitação livre: formata o milhar enquanto
+     digita, sem travar — "1000" vira "1.000", "1000,5" vira
+     "1.000,5" e o fechamento (blur) completa "1.000,50" pelo
+     formatCentsBR. Ponto digitado como decimal ("1000.50") vira
+     vírgula; ponto de milhar é refeito pela máscara. */
+  function formatMoneyTyping(value) {
+    let text = String(value ?? "").replace(/R\$/gi, "").replace(/\s/g, "");
+    if (!text) return "";
+    const negative = text.startsWith("-");
+    text = text.replace(/[^\d.,]/g, "");
+    if (!text) return negative ? "-" : "";
+    if (!text.includes(",") && /^\d+\.\d{1,2}$/.test(text)) {
+      text = text.replace(".", ",");
+    }
+    const commaAt = text.indexOf(",");
+    let intDigits;
+    let decDigits = null;
+    if (commaAt >= 0) {
+      intDigits = text.slice(0, commaAt).replace(/\D/g, "");
+      decDigits = text.slice(commaAt + 1).replace(/\D/g, "").slice(0, 2);
+    } else {
+      intDigits = text.replace(/\D/g, "");
+    }
+    intDigits = intDigits.replace(/^0+(?=\d)/, "") || "0";
+    const intFormatted = intDigits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    return (negative ? "-" : "") + intFormatted + (decDigits === null ? "" : "," + decDigits);
+  }
+
   function formatMoneyBR(valueReais) {
     if (valueReais === null || valueReais === undefined || valueReais === "" || Number.isNaN(Number(valueReais))) {
       return "R$ 0,00";
@@ -621,6 +649,106 @@
     return { company: next, stats };
   }
 
+  /* Relatório do WhatsApp por empresa (modelo do Thiago, 13/12/2026).
+     Formatador puro: o app prepara os dados (mesmos números da tela via
+     companySummary) e aqui só monta o texto que o analista manda para o
+     Master aprovar. Por isso o método/remessa aparece em cada grupo:
+     remessa tem processo no banco (aprova o lançamento e, após 1 hora,
+     o pagamento); manual o Master só entra e aprova.
+     Correspondência com a tela: "Saldo Atual" = saldo bancário atual;
+     "Saldo Final" = saldo após pagamentos em aberto; a linha de
+     recebimentos, quando existe, é o saldo projetado com recebimentos. */
+  const WHATSAPP_REPORT_SEPARATOR = "───────────────────────────";
+
+  function whatsappBalanceObservationLines(days) {
+    const list = Array.isArray(days) ? days : [];
+    if (!list.length) return ["✅ *Sem movimentações previstas no período.*"];
+    return list.map((day) => {
+      const date = dateBR(day.date);
+      if (!day.hasMovement) {
+        return `➡️ *${date}:* 🆗 Sem lançamento para o dia — saldo permanece *${formatCentsBR(day.balanceAfterCents)}*.`;
+      }
+      if (day.balanceAfterCents >= 0) {
+        return `➡️ *${date}:* 🟢 Saldo suficiente — sobram *${formatCentsBR(day.balanceAfterCents)}* após os vencimentos do dia.`;
+      }
+      return `➡️ *${date}:* 🔴 Vai faltar dinheiro — faltam *${formatCentsBR(-day.balanceAfterCents)}* para cobrir os vencimentos do dia.`;
+    });
+  }
+
+  function whatsappCompanyReportLines(input) {
+    const data = input || {};
+    const days = Array.isArray(data.days) ? data.days : [];
+    const lines = [];
+    lines.push(`${(data.index || 0) + 1}️⃣ *${data.name || "Empresa"}*`);
+    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    if (data.bank) lines.push(` · ${data.bank}`);
+    lines.push(`💵 Saldo Atual: *${formatCentsBR(data.balanceCents)}*`);
+    lines.push(`${data.finalCents >= 0 ? "🟢" : "🔴"} Saldo Final: *${formatCentsBR(data.finalCents)}*`);
+    var hasReceipts = data.hasReceipts === true ||
+      (data.hasReceipts === undefined &&
+        (Boolean(data.receiptsCents) || days.some(function (day) {
+          return Array.isArray(day.receipts) && day.receipts.length > 0;
+        })));
+    if (hasReceipts) {
+      lines.push(`📈 Saldo projetado com recebimentos: *${formatCentsBR(data.projectedCents)}*`);
+    }
+    days.filter((day) => day.hasMovement && day.balanceAfterCents < 0).forEach((day) => {
+      lines.push(`🔴 *Saldo insuficiente em ${dateBR(day.date)}:* faltam ${formatCentsBR(-day.balanceAfterCents)}`);
+    });
+    if (data.paidAfterBalanceUpdateCents) {
+      lines.push(`ℹ️ Pago após a atualização do saldo (ainda considerado): *${formatCentsBR(data.paidAfterBalanceUpdateCents)}*`);
+    }
+    if (data.outOfPeriodCount) {
+      lines.push(`⚠️ ${data.outOfPeriodCount} lançamento(s) fora do período não entram nestes totais.`);
+    }
+    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    lines.push("*Lançamentos Geral:*");
+    lines.push(`Total Geral: *${formatCentsBR(data.totalGeneralCents)}*`);
+    lines.push(`Total Autorizado: *${formatCentsBR(data.totalAuthorizedCents)}*`);
+    lines.push(`Total a Autorizar: *${formatCentsBR(data.totalPendingCents)}*`);
+    lines.push(`Total Pago: *${formatCentsBR(data.totalPaidCents)}*`);
+    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    lines.push("*Descrição por Data:*");
+    if (!days.length) {
+      lines.push("🆗 Sem movimentação no período.");
+    }
+    days.forEach((day) => {
+      lines.push(`➡️ *Vencimentos de ${dateBR(day.date)}*`);
+      if (!day.hasMovement) {
+        lines.push("🆗 Sem lançamento para o dia.");
+        return;
+      }
+      /* Detalhe por data só com o que ainda precisa de aprovação:
+         pago/autorizado já foram analisados e ficam só nos totais
+         gerais. Recebimento também não entra no detalhe; ele aparece
+         no saldo projetado (quando existe) e na observação. */
+      var pendingGroups = (day.groups || []).filter((group) => {
+        if (group.kind) return group.kind === "open";
+        return /a autorizar|confirma/i.test(group.label || "");
+      });
+      if (!pendingGroups.length) {
+        lines.push("🆗 Sem lançamento a autorizar para o dia.");
+      }
+      pendingGroups.forEach((group) => {
+        lines.push("");
+        lines.push(`*${group.label}* | *${formatCentsBR(group.cents)}*`);
+        (group.items || []).forEach((item) => {
+          lines.push(`✔️ ${formatCentsBR(item.cents)} | ${item.description || "Sem descrição"}`);
+        });
+      });
+      const sufficient = day.balanceAfterCents >= 0;
+      lines.push(`Total: *${formatCentsBR(day.totalCents)}* — ${sufficient
+        ? "🟢 saldo suficiente para a data"
+        : `🔴 saldo insuficiente para a data (faltam ${formatCentsBR(-day.balanceAfterCents)})`}`);
+      if (day.pendingCents) lines.push(`A Autorizar: *${formatCentsBR(day.pendingCents)}*`);
+    });
+    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    lines.push("*Observação do saldo:*");
+    lines.push(...whatsappBalanceObservationLines(days));
+    lines.push("");
+    return lines;
+  }
+
   const api = {
     parseMoneyToCents,
     centsFromValue,
@@ -628,6 +756,7 @@
     balanceCentsOf,
     formatCentsBR,
     formatMoneyBR,
+    formatMoneyTyping,
     balanceUpdatedAtMs,
     paidAtMs,
     isValidISODate,
@@ -653,7 +782,9 @@
     importKey,
     dedupeImportRows,
     externalOriginKey,
-    mergeExternalSeed
+    mergeExternalSeed,
+    whatsappBalanceObservationLines,
+    whatsappCompanyReportLines
   };
 
   global.LevFinCore = api;
