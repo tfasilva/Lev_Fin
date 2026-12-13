@@ -19,7 +19,7 @@ As senhas não são gravadas em texto claro: o navegador guarda verificadores PB
 
 ## Uso no GitHub Pages ou Live Server
 
-Publique/abre `index.html`, `finance-core.js`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `icons/` e `por.traineddata`. O OCR carrega a biblioteca principal do Tesseract.js de uma CDN fixada por versão e SRI; por isso, importar print exige internet. O worker/core do OCR ainda vem da mesma CDN e não recebe SRI direto pela API atual da biblioteca.
+Publique/abre `index.html`, `finance-core.js`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `assets/`, `icons/` e `por.traineddata`. A identidade visual é a mesma do LevvFinn (gestão): o LevFin de levantamento é uma extensão do gestão e, futuramente, um módulo vendido dentro dele. O OCR carrega a biblioteca principal do Tesseract.js de uma CDN fixada por versão e SRI; por isso, importar print exige internet. O worker/core do OCR ainda vem da mesma CDN e não recebe SRI direto pela API atual da biblioteca.
 
 Para a definição e verificação das senhas, abra por **HTTPS ou localhost**, onde o WebCrypto está disponível.
 
@@ -33,4 +33,4 @@ O campo é **"Saldo bancário atual (pagos já debitados)"**: informe o saldo do
 
 ## Histórico fechado e versões
 
-Salvar cria uma **nova versão** do levantamento, sem sobrescrever o original; o rascunho é salvo automaticamente à parte e só entra no histórico ao clicar em Salvar. Quando o dia passa **sem nenhuma pendência** (lançamento não pago ou recebimento não confirmado), ele sai do histórico ativo, continua registrado no backup e aparece no topo **fechado, só com o resumo** (totais congelados no fechamento); clicando, abre o detalhe, sem interferir nos dados do dia atual nem dos futuros. Reabrir um dia fechado para corrigir é ação explícita, só como Master, e gera uma nova versão.
+Salvar cria uma **nova versão** do levantamento, sem sobrescrever o original; o rascunho é salvo automaticamente à parte e só entra no histórico ao clicar em Salvar. Ao virar o dia, o dia anterior é salvo no histórico/backup e a área de trabalho abre no dia atual. Quando ele passa **sem nenhuma pendência** (lançamento não pago ou recebimento não confirmado), sai do histórico ativo e aparece no topo **organizado por semana (segunda a domingo), fechado, só com o sintético** (totais congelados no fechamento); o botão **+** abre os detalhes daquele dia e o **−** fecha, sem interferir nos dados do dia atual nem dos futuros. Se ainda houver pendência, o dia anterior também sai da área de trabalho, mas **não é marcado como fechado**: continua ativo e visível no topo, com a quantidade de pendências. Reabrir um dia fechado para corrigir é ação explícita, só como Master, e gera uma nova versão.

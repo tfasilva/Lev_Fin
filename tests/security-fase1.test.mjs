@@ -230,11 +230,11 @@ test("CSV neutraliza fórmulas mesmo após espaços e tabulações", () => {
 
 test("contratos estáticos de CSP, SRI, cache e modelo estático", () => {
   assert.match(indexSource, /Content-Security-Policy/);
-  assert.match(indexSource, /app\.js\?v=20261212-fase[12]/);
-  assert.match(indexSource, /styles\.css\?v=20261212-fase[12]/);
+  assert.match(indexSource, /app\.js\?v=20261212-(?:fase[12]|historico-semanal)/);
+  assert.match(indexSource, /styles\.css\?v=20261212-(?:fase[12]|historico-semanal)/);
   assert.match(appSource, /script\.integrity = "sha256-/);
   assert.match(appSource, /script\.crossOrigin = "anonymous"/);
-  assert.match(swSource, /levfin-v[23]-20261212-fase[12]/);
+  assert.match(swSource, /levfin-v[234]-20261212-(?:fase[12]|historico-semanal)/);
   assert.match(swSource, /networkFirst/);
   assert.match(readmeSource, /site estático/);
   assert.match(readmeSource, /localStorage/);

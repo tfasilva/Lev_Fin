@@ -1,4 +1,4 @@
-/* LevFin — núcleo financeiro puro (Fase 2).
+/* LevFin — núcleo financeiro puro (Fase 2 + histórico semanal).
    Regras de cálculo sem DOM e sem armazenamento, para a tela, o WhatsApp,
    a observação, o PDF e o Excel usarem exatamente o mesmo número, e para
    os testes em Node exercitarem a regra sem executar o app inteiro.
@@ -312,6 +312,98 @@
     };
   }
 
+  /* Semana do histórico fechado: segunda a domingo, agrupando pelo dia
+     final do levantamento (endDate). O rótulo usa DD/MM a DD/MM/AAAA. */
+  function weekRangeForISODate(isoDate) {
+    if (!isValidISODate(isoDate)) return null;
+    const [y, m, d] = isoDate.split("-").map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d));
+    const day = date.getUTCDay(); // 0 domingo ... 6 sábado
+    const daysSinceMonday = (day + 6) % 7;
+    const startDate = addDaysISO(isoDate, -daysSinceMonday);
+    const endDate = addDaysISO(startDate, 6);
+    return {
+      startDate,
+      endDate,
+      key: startDate,
+      label: "Semana de " + dateBR(startDate).slice(0, 5) + " a " + dateBR(endDate)
+    };
+  }
+
+  /* Agrupa dias fechados por semana e soma somente os totais sintéticos
+     congelados de cada dia. Saldos são somados como "soma dos dias" para
+     conferência da semana; o saldo de cada dia continua no seu sintético. */
+  function groupClosedReportsByWeek(reports, statusKind, periodOf) {
+    const groups = new Map();
+    (reports || []).forEach((report) => {
+      if (!report || !isValidISODate(report.endDate)) return;
+      const week = weekRangeForISODate(report.endDate);
+      if (!week) return;
+      if (!groups.has(week.key)) {
+        groups.set(week.key, {
+          ...week,
+          reports: [],
+          totals: {
+            balanceCents: 0, payableCents: 0, paidCents: 0,
+            openForBalanceCents: 0, receiptsCents: 0,
+            afterOpenCents: 0, projectedCents: 0
+          }
+        });
+      }
+      const group = groups.get(week.key);
+      group.reports.push(report);
+      const frozen = report.frozenTotals || frozenTotalsFor(
+        report, statusKind, typeof periodOf === "function" ? (company) => periodOf(company, report) : null);
+      Object.keys(group.totals).forEach((field) => {
+        group.totals[field] += Number(frozen && frozen[field]) || 0;
+      });
+    });
+    return [...groups.values()]
+      .map((group) => ({
+        ...group,
+        reports: [...group.reports].sort((a, b) =>
+          String(b.endDate).localeCompare(String(a.endDate)) ||
+          String(b.savedAt || "").localeCompare(String(a.savedAt || "")))
+      }))
+      .sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)));
+  }
+
+  function reportHasContent(report) {
+    return ((report && report.companies) || []).some((company) =>
+      ((company && company.payments) || []).length > 0 ||
+      ((company && company.receipts) || []).length > 0 ||
+      balanceCentsOf(company || {}) !== 0);
+  }
+
+  /* Virada do dia: rascunho de dia anterior é salvo no histórico/backup e a
+     área de trabalho abre no dia atual. Sem pendência, o dia anterior fica
+     fechado/sintético. Com pendência, ele também sai da área de trabalho,
+     mas NÃO é marcado como fechado: continua ativo e visível no histórico.
+     Um levantamento antigo aberto intencionalmente hoje (_workDateISO de
+     hoje) não é arquivado por esta regra. */
+  function previousDayRolloverPlan(draft, todayISODate, statusKind) {
+    const pendencies = reportPendencies(draft, statusKind);
+    if (!draft || !isValidISODate(draft.endDate) || !isValidISODate(todayISODate) || draft.endDate >= todayISODate) {
+      return { action: "keep", archive: false, startNew: false, closed: false, syntheticOnly: false, pendencies, reason: "current-or-future" };
+    }
+    if (isValidISODate(draft._workDateISO) && draft._workDateISO >= todayISODate) {
+      return { action: "keep", archive: false, startNew: false, closed: false, syntheticOnly: false, pendencies, reason: "opened-intentionally-today" };
+    }
+    if (!reportHasContent(draft)) {
+      return { action: "start-new", archive: false, startNew: true, closed: false, syntheticOnly: false, pendencies, reason: "empty-previous-day" };
+    }
+    const closed = pendencies.total === 0;
+    return {
+      action: "archive-and-start-new",
+      archive: true,
+      startNew: true,
+      closed,
+      syntheticOnly: closed,
+      pendencies,
+      reason: closed ? "previous-day-without-pendency" : "previous-day-with-pendency"
+    };
+  }
+
   function normalizeDescription(value) {
     return String(value || "")
       .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -364,6 +456,10 @@
     reportPendencies,
     isClosedReport,
     frozenTotalsFor,
+    weekRangeForISODate,
+    groupClosedReportsByWeek,
+    reportHasContent,
+    previousDayRolloverPlan,
     normalizeDescription,
     importKey,
     dedupeImportRows

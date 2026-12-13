@@ -261,6 +261,11 @@
         authSessionTimer: null,
         historySearch: "",
         historyLimit: 20,
+        expandedHistoryWeeks: new Set(),
+        expandedHistoryDays: new Set(),
+        dayRolloverInProgress: false,
+        dayRolloverWarnedFor: "",
+        pendingRolloverNotice: "",
         appInitialized: false,
         appRendered: false
       };
@@ -308,6 +313,7 @@
       function newDraft() {
         return {
           id: null,
+          _workDateISO: todayISO(),
           startDate: todayISO(),
           endDate: todayISO(),
           referenceTime: new Date().toTimeString().slice(0, 5),
@@ -801,7 +807,16 @@
           renderHistory().catch(showError);
         }
         updateSettingsAccessUI();
-        if (message) notify(message);
+        if (state.pendingRolloverNotice) {
+          const notice = state.pendingRolloverNotice;
+          state.pendingRolloverNotice = "";
+          notify(notice);
+        } else if (message) {
+          notify(message);
+        }
+        if (state.appInitialized) {
+          rolloverPreviousDayIfNeeded({ fromDom: state.appRendered }).catch(showError);
+        }
       }
 
       async function setupInitialPasswords() {
@@ -2651,11 +2666,15 @@
         $("finalByCompany").innerHTML = breakdown("afterOpenCents");
       }
 
-      /* Histórico de Levantamentos (Fase 2):
+      /* Histórico de Levantamentos (Fase 2 + organização semanal):
          - salvar cria uma NOVA VERSÃO, nunca sobrescreve o original;
-         - dia passado sem pendência fecha: sai do ativo, fica no backup,
-           aparece no topo fechado só com o sintético (totais congelados),
-           abre ao clicar e não interfere no dia atual/futuros;
+         - ao virar o dia, o dia anterior é salvo no histórico/backup e a
+           área de trabalho abre no dia atual;
+         - dia passado sem pendência fecha, fica no topo organizado por
+           semana (segunda a domingo), só com o sintético e totais
+           congelados; botão + abre o detalhe e − fecha;
+         - dia anterior com pendência também sai da área de trabalho, mas
+           NÃO é marcado como fechado: continua ativo e visível no topo;
          - pendência = lançamento não pago ou recebimento não confirmado. */
       function reportStatusKind(payment) { return statusCountAs(payment.status); }
       function latestReportsByRoot(reports) {
@@ -2688,6 +2707,25 @@
         const companies = report.companies.map((c) => c.name).filter(Boolean).join(", ");
         return `${dateBR(report.startDate)} a ${dateBR(report.endDate)}${companies ? " · " + companies : ""} · Pago ${formatCentsBR(frozen.paidCents)} · Em aberto ${formatCentsBR(frozen.openForBalanceCents)} · Recebimentos ${formatCentsBR(frozen.receiptsCents)} · Saldo após pagamentos ${formatCentsBR(frozen.afterOpenCents)} · Projetado ${formatCentsBR(frozen.projectedCents)}`;
       }
+      function historyToggleButton(kind, key, expanded, label) {
+        return `<button class="history-toggle" type="button" data-history-${kind}-toggle="${escapeHTML(key)}" aria-expanded="${expanded ? "true" : "false"}" aria-label="${expanded ? "Fechar" : "Abrir"} ${escapeHTML(label)}" title="${expanded ? "Fechar detalhes" : "Mais detalhes"}">${expanded ? "−" : "+"}</button>`;
+      }
+      function historyDetailHtml(report) {
+        const frozen = report.frozenTotals || Core.frozenTotalsFor(report, reportStatusKind, (company) => companyPeriodOf(company));
+        const detailCompanies = report.companies.map((company, index) => {
+          const fc = frozen && frozen.companies[index];
+          const payments = (company.payments || []).map((payment) =>
+            `<div class="history-detail-line">${escapeHTML(dateBR(payment.dueDate))} · ${escapeHTML(formatCentsBR(Core.amountCentsOf(payment)))} · ${escapeHTML(payment.description || "Sem descrição")} · ${escapeHTML(getStatusConfig(payment.status).label)}</div>`).join("");
+          const receipts = (company.receipts || []).map((receipt) =>
+            `<div class="history-detail-line">📥 ${escapeHTML(dateBR(receipt.date))} · ${escapeHTML(formatCentsBR(Core.amountCentsOf(receipt)))} · ${escapeHTML(receipt.description || "Recebimento")}${receipt.confirmed === false ? " · não confirmado" : ""}</div>`).join("");
+          return `<div class="history-detail-company">
+            <strong>${escapeHTML(company.name || `Empresa ${index + 1}`)}</strong>
+            ${fc ? `<span> Pago ${escapeHTML(formatCentsBR(fc.paidCents))} · Em aberto ${escapeHTML(formatCentsBR(fc.openForBalanceCents))} · Recebimentos ${escapeHTML(formatCentsBR(fc.receiptsCents))} · Projetado ${escapeHTML(formatCentsBR(fc.projectedCents))}</span>` : ""}
+            ${payments}${receipts}
+          </div>`;
+        }).join("");
+        return detailCompanies || '<div class="history-detail-line">Sem lançamentos.</div>';
+      }
       async function renderHistory() {
         if (!isSystemAuthenticated()) {
           $("historyList").innerHTML = `
@@ -2704,43 +2742,81 @@
           .sort((a, b) => String(b.endDate).localeCompare(String(a.endDate)) || String(b.savedAt).localeCompare(String(a.savedAt)));
         const today = todayISO();
         const term = normalizeText(state.historySearch || "");
-        const matches = (report) => !term || normalizeText(
-          `${dateBR(report.startDate)} ${dateBR(report.endDate)} ${report.companies.map((c) => c.name).join(" ")}`
-        ).includes(term);
+        const matches = (report) => {
+          if (!term) return true;
+          const week = Core.weekRangeForISODate(report.endDate);
+          return normalizeText(
+            `${dateBR(report.startDate)} ${dateBR(report.endDate)} ${week ? week.label : ""} ${report.companies.map((c) => c.name).join(" ")}`
+          ).includes(term);
+        };
         const closed = latest.filter((report) => Core.isClosedReport(report, today, reportStatusKind) && matches(report));
         const activeAll = latest.filter((report) => !Core.isClosedReport(report, today, reportStatusKind) && matches(report));
+        const pastPending = activeAll.filter((report) =>
+          report.endDate < today && Core.reportPendencies(report, reportStatusKind).total > 0);
+        const currentActiveAll = activeAll.filter((report) => !pastPending.includes(report));
         const limit = state.historyLimit || 20;
-        const active = activeAll.slice(0, limit);
+        const active = currentActiveAll.slice(0, limit);
         const versionCount = (report) => allReports.filter((r) => (r.rootId || r.id) === (report.rootId || report.id)).length;
+        const versionLabel = (report) => `versão ${report.version || 1}${versionCount(report) > 1 ? ` de ${versionCount(report)}` : ""}`;
 
-        const closedHtml = closed.length ? `
-          <div class="history-closed-heading">🔒 Dias fechados (sem pendência) — clique para abrir o detalhe</div>
-          ${closed.map((report) => {
-            const frozen = report.frozenTotals;
-            const detailCompanies = report.companies.map((company, index) => {
-              const fc = frozen && frozen.companies[index];
-              const payments = (company.payments || []).map((payment) =>
-                `<div class="history-detail-line">${escapeHTML(dateBR(payment.dueDate))} · ${escapeHTML(formatCentsBR(Core.amountCentsOf(payment)))} · ${escapeHTML(payment.description || "Sem descrição")} · ${escapeHTML(getStatusConfig(payment.status).label)}</div>`).join("");
-              const receipts = (company.receipts || []).map((receipt) =>
-                `<div class="history-detail-line">📥 ${escapeHTML(dateBR(receipt.date))} · ${escapeHTML(formatCentsBR(Core.amountCentsOf(receipt)))} · ${escapeHTML(receipt.description || "Recebimento")}</div>`).join("");
-              return `<div class="history-detail-company">
-                <strong>${escapeHTML(company.name || `Empresa ${index + 1}`)}</strong>
-                ${fc ? `<span> Pago ${escapeHTML(formatCentsBR(fc.paidCents))} · Projetado ${escapeHTML(formatCentsBR(fc.projectedCents))}</span>` : ""}
-                ${payments}${receipts}
-              </div>`;
-            }).join("");
-            return `<details class="history-item history-closed">
-              <summary class="history-summary">
+        const closedDayHtml = (report) => {
+          const expanded = state.expandedHistoryDays.has(String(report.id));
+          return `<div class="history-item history-closed">
+            <div class="history-day-main">
+              ${historyToggleButton("day", report.id, expanded, `detalhes de ${dateBR(report.endDate)}`)}
+              <div class="history-summary">
                 <span class="history-title">📅 ${escapeHTML(syntheticLine(report))}</span>
-                <span class="history-meta">Fechado · versão ${report.version || 1}${versionCount(report) > 1 ? ` de ${versionCount(report)}` : ""}</span>
-              </summary>
-              <div class="history-detail">${detailCompanies || '<div class="history-detail-line">Sem lançamentos.</div>'}
+                <span class="history-meta">Fechado · tudo pago/confirmado · ${versionLabel(report)}</span>
+              </div>
+            </div>
+            <div class="history-detail"${expanded ? "" : " hidden"}>${historyDetailHtml(report)}
+              <div class="history-actions">
+                ${isMasterAuthenticated() ? `<button class="button small" type="button" data-reopen="${escapeHTML(report.id)}">Reabrir para corrigir (Master)</button>` : ""}
+                <button class="button small danger" type="button" data-delete="${escapeHTML(report.id)}">Excluir</button>
+              </div>
+            </div>
+          </div>`;
+        };
+
+        const weekGroups = Core.groupClosedReportsByWeek(closed, reportStatusKind, (company) => companyPeriodOf(company));
+        const closedHtml = weekGroups.length ? `
+          <div class="history-closed-heading">🔒 Histórico fechado por semana — só o sintético; use + para detalhes</div>
+          ${weekGroups.map((group) => {
+            const expanded = Boolean(term) || state.expandedHistoryWeeks.has(group.key);
+            const totals = group.totals;
+            return `<section class="history-week" aria-label="${escapeHTML(group.label)}">
+              <div class="history-week-header">
+                ${historyToggleButton("week", group.key, expanded, group.label)}
+                <div class="history-summary">
+                  <span class="history-title">🗓️ ${escapeHTML(group.label)} · ${group.reports.length} dia(s) fechado(s)</span>
+                  <span class="history-meta">Pago ${escapeHTML(formatCentsBR(totals.paidCents))} · Em aberto ${escapeHTML(formatCentsBR(totals.openForBalanceCents))} · Recebimentos ${escapeHTML(formatCentsBR(totals.receiptsCents))} · Projetado (soma dos dias) ${escapeHTML(formatCentsBR(totals.projectedCents))}</span>
+                </div>
+              </div>
+              <div class="history-week-days"${expanded ? "" : " hidden"}>
+                ${group.reports.map(closedDayHtml).join("")}
+              </div>
+            </section>`;
+          }).join("")}` : "";
+
+        const pastPendingHtml = pastPending.length ? `
+          <div class="history-closed-heading history-pending-heading">⚠️ Dias anteriores com pendência — salvos no histórico, ainda ativos</div>
+          ${pastPending.map((report) => {
+            const pendencies = Core.reportPendencies(report, reportStatusKind);
+            const expanded = state.expandedHistoryDays.has(String(report.id));
+            return `<div class="history-item history-past-pending">
+              <div class="history-day-main">
+                ${historyToggleButton("day", report.id, expanded, `detalhes de ${dateBR(report.endDate)}`)}
+                <div class="history-summary">
+                  <span class="history-title">📅 ${escapeHTML(syntheticLine(report))}</span>
+                  <span class="history-meta">⚠️ ${pendencies.total} pendência(s): ${pendencies.payments} lançamento(s) não pago(s) e ${pendencies.receipts} recebimento(s) não confirmado(s) · ${versionLabel(report)}</span>
+                </div>
                 <div class="history-actions">
-                  ${isMasterAuthenticated() ? `<button class="button small" type="button" data-reopen="${escapeHTML(report.id)}">Reabrir para corrigir (Master)</button>` : ""}
+                  <button class="button small" type="button" data-load="${escapeHTML(report.id)}">Abrir</button>
                   <button class="button small danger" type="button" data-delete="${escapeHTML(report.id)}">Excluir</button>
                 </div>
               </div>
-            </details>`;
+              <div class="history-detail"${expanded ? "" : " hidden"}>${historyDetailHtml(report)}</div>
+            </div>`;
           }).join("")}` : "";
 
         const activeHtml = active.length ? `
@@ -2750,24 +2826,45 @@
             const dateSaved = new Date(report.savedAt).toLocaleString("pt-BR");
             const totalPayments = report.companies.reduce((sum, c) => sum + (c.payments ? c.payments.length : 0), 0);
             const pendencies = Core.reportPendencies(report, reportStatusKind).total;
+            const expanded = state.expandedHistoryDays.has(String(report.id));
             return `
-            <div class="history-item">
-              <div>
-                <div class="history-title">📅 Levantamento: ${escapeHTML(label)}</div>
-                <div class="history-meta">Salvo em ${escapeHTML(dateSaved)} · ${report.companies.length} empresas · ${totalPayments} lançamento(s) · versão ${report.version || 1}${versionCount(report) > 1 ? ` de ${versionCount(report)}` : ""}${pendencies ? ` · ${pendencies} pendência(s)` : ""}</div>
-                <div class="history-meta">${escapeHTML(syntheticLine(report))}</div>
+            <div class="history-item history-active">
+              <div class="history-day-main">
+                ${historyToggleButton("day", report.id, expanded, `detalhes de ${label}`)}
+                <div class="history-summary">
+                  <div class="history-title">📅 Levantamento: ${escapeHTML(label)}</div>
+                  <div class="history-meta">Salvo em ${escapeHTML(dateSaved)} · ${report.companies.length} empresas · ${totalPayments} lançamento(s) · ${versionLabel(report)}${pendencies ? ` · ${pendencies} pendência(s)` : ""}</div>
+                  <div class="history-meta">${escapeHTML(syntheticLine(report))}</div>
+                </div>
+                <div class="history-actions">
+                  <button class="button small" type="button" data-load="${escapeHTML(report.id)}">Abrir</button>
+                  <button class="button small danger" type="button" data-delete="${escapeHTML(report.id)}">Excluir</button>
+                </div>
               </div>
-              <div class="history-actions">
-                <button class="button small" type="button" data-load="${escapeHTML(report.id)}">Abrir</button>
-                <button class="button small danger" type="button" data-delete="${escapeHTML(report.id)}">Excluir</button>
-              </div>
+              <div class="history-detail"${expanded ? "" : " hidden"}>${historyDetailHtml(report)}</div>
             </div>`;
           }).join("")}
-          ${activeAll.length > active.length ? `<button class="button small" type="button" id="historyMoreButton">Mostrar mais (${activeAll.length - active.length} restante(s))</button>` : ""}` : "";
+          ${currentActiveAll.length > active.length ? `<button class="button small" type="button" id="historyMoreButton">Mostrar mais (${currentActiveAll.length - active.length} restante(s))</button>` : ""}` : "";
 
-        $("historyList").innerHTML = (closedHtml + activeHtml) ||
+        $("historyList").innerHTML = (pastPendingHtml + closedHtml + activeHtml) ||
           `<div class="empty-history">Nenhum levantamento salvo ainda. Crie o primeiro acima e clique em 'Salvar Levantamento'.</div>`;
 
+        $("historyList").querySelectorAll("[data-history-week-toggle]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const key = button.dataset.historyWeekToggle;
+            if (state.expandedHistoryWeeks.has(key)) state.expandedHistoryWeeks.delete(key);
+            else state.expandedHistoryWeeks.add(key);
+            renderHistory().catch(showError);
+          });
+        });
+        $("historyList").querySelectorAll("[data-history-day-toggle]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const key = button.dataset.historyDayToggle;
+            if (state.expandedHistoryDays.has(key)) state.expandedHistoryDays.delete(key);
+            else state.expandedHistoryDays.add(key);
+            renderHistory().catch(showError);
+          });
+        });
         $("historyList").querySelectorAll("[data-load]").forEach((button) => {
           button.addEventListener("click", () => loadReport(Number(button.dataset.load)).catch(showError));
         });
@@ -2813,50 +2910,169 @@
         }
       }
 
-      async function saveReport(silent = false) {
-        readMetadata();
-        try { validateDraft(); } catch (e) { if (!silent) showError(e); return; }
-        const record = JSON.parse(JSON.stringify(state.draft));
+      function comparableReport(item) {
+        return JSON.stringify({
+          startDate: item.startDate, endDate: item.endDate, referenceTime: item.referenceTime, companies: item.companies
+        });
+      }
+
+      /* Grava um rascunho no histórico/backup sem sobrescrever versões.
+         Com closeIfEligible, dia passado sem pendência recebe totais
+         congelados e closedAt; com pendência, fica ativo. */
+      async function archiveDraftToHistory(draft, options = {}) {
+        const record = JSON.parse(JSON.stringify(draft));
         record.savedAt = new Date().toISOString();
         record.schemaVersion = 2;
         delete record._storage;
         delete record._reopenedFrom;
+        delete record._workDateISO;
         const history = readHistoryReports();
-        const existing = state.draft.id !== null && state.draft.id !== undefined
-          ? history.find((r) => String(r.id) === String(state.draft.id))
+        const existing = draft.id !== null && draft.id !== undefined
+          ? history.find((r) => String(r.id) === String(draft.id))
           : null;
-        if (existing) {
-          const comparable = (item) => JSON.stringify({
-            startDate: item.startDate, endDate: item.endDate, referenceTime: item.referenceTime, companies: item.companies
-          });
-          if (comparable(existing) === comparable(record)) {
-            if (!silent) notify("Nenhuma alteração para salvar — o histórico continua como estava.");
-            return;
+        const pendencies = Core.reportPendencies(record, reportStatusKind);
+        const closed = Boolean(options.closeIfEligible && Core.isClosedReport(record, todayISO(), reportStatusKind));
+        let changed = false;
+        let savedRecord = record;
+
+        if (existing && comparableReport(existing) === comparableReport(record)) {
+          savedRecord = existing;
+          if (closed && !existing.frozenTotals) {
+            existing.frozenTotals = Core.frozenTotalsFor(existing, reportStatusKind, (company) => companyPeriodOf(company));
+            existing.closedAt = existing.closedAt || new Date().toISOString();
+            changed = true;
           }
+        } else if (existing) {
           record.rootId = existing.rootId || existing.id;
           record.parentId = existing.id;
           record.version = (existing.version || 1) + 1;
           record.id = Date.now() + Math.floor(Math.random() * 1000);
           delete record.closedAt;
           delete record.frozenTotals;
+          if (closed) {
+            record.frozenTotals = Core.frozenTotalsFor(record, reportStatusKind, (company) => companyPeriodOf(company));
+            record.closedAt = new Date().toISOString();
+          }
           history.unshift(record);
+          changed = true;
         } else {
           record.id = Date.now() + Math.floor(Math.random() * 1000);
           record.rootId = record.id;
           record.version = 1;
+          delete record.closedAt;
+          delete record.frozenTotals;
+          if (closed) {
+            record.frozenTotals = Core.frozenTotalsFor(record, reportStatusKind, (company) => companyPeriodOf(company));
+            record.closedAt = new Date().toISOString();
+          }
           history.unshift(record);
+          changed = true;
         }
-        state.draft.id = record.id;
-        state.draft.rootId = record.rootId;
-        state.draft.version = record.version;
-        const ok = await writeHistoryReports(history);
-        if (ok === false) {
+
+        if (changed) {
+          const ok = await writeHistoryReports(history);
+          if (ok === false) return { ok: false, record: savedRecord, changed, closed, pendencies };
+        }
+        return { ok: true, record: savedRecord, changed, closed, pendencies };
+      }
+
+      async function saveReport(silent = false) {
+        readMetadata();
+        try { validateDraft(); } catch (e) { if (!silent) showError(e); return; }
+        const result = await archiveDraftToHistory(state.draft);
+        if (!result.ok) {
           notify("Não foi possível gravar o histórico neste navegador. Exporte um backup agora.", true);
           return;
         }
+        if (!result.changed) {
+          if (!silent) notify("Nenhuma alteração para salvar — o histórico continua como estava.");
+          return;
+        }
+        state.draft.id = result.record.id;
+        state.draft.rootId = result.record.rootId;
+        state.draft.version = result.record.version;
+        state.draft._workDateISO = todayISO();
         $("saveReportButton").textContent = "💾 Atualizar Levantamento";
-        if (!silent) notify(`Levantamento salvo no histórico (versão ${record.version}).`);
+        if (!silent) notify(`Levantamento salvo no histórico (versão ${result.record.version}).`);
         renderHistory();
+      }
+
+      /* Virada do dia: salva o dia anterior no histórico/backup, fecha a
+         aba de trabalho dele e abre o dia atual. Sem pendência, o anterior
+         fica fechado/sintético por semana. Com pendência, continua ativo e
+         visível no topo do histórico — nunca é escondido como fechado. */
+      async function rolloverPreviousDayIfNeeded(options = {}) {
+        if (!state.draft || state.dayRolloverInProgress) return false;
+        if (options.fromDom && state.appRendered) readMetadata();
+        const today = todayISO();
+        const plan = Core.previousDayRolloverPlan(state.draft, today, reportStatusKind);
+        if (plan.action === "keep") {
+          if (state.draft.endDate >= today && state.draft._workDateISO !== today) {
+            state.draft._workDateISO = today;
+          }
+          return false;
+        }
+
+        state.dayRolloverInProgress = true;
+        try {
+          let notice = "";
+          if (plan.archive) {
+            try {
+              validateDraft();
+            } catch (error) {
+              const warningKey = `${state.draft.endDate}|${error.message}`;
+              if (state.dayRolloverWarnedFor !== warningKey) {
+                state.dayRolloverWarnedFor = warningKey;
+                const message = `O dia anterior não foi fechado porque falta completar: ${error.message}`;
+                if (isSystemAuthenticated()) notify(message, true);
+                else state.pendingRolloverNotice = message;
+              }
+              return false;
+            }
+            const result = await archiveDraftToHistory(state.draft, { closeIfEligible: true });
+            if (!result.ok) {
+              const message = "Não foi possível salvar o dia anterior no histórico. Ele continua aberto para não perder dados; exporte um backup agora.";
+              if (isSystemAuthenticated()) notify(message, true);
+              else state.pendingRolloverNotice = message;
+              return false;
+            }
+            notice = result.closed
+              ? `Dia ${dateBR(result.record.endDate)} salvo no histórico e fechado sem pendência. Novo dia iniciado.`
+              : `Dia ${dateBR(result.record.endDate)} salvo no histórico com ${result.pendencies.total} pendência(s) e continua ativo no topo. Novo dia iniciado.`;
+          }
+
+          state.draft = newDraft();
+          state.activeCompany = 0;
+          state.dayRolloverWarnedFor = "";
+          const saveButton = $("saveReportButton");
+          if (saveButton) saveButton.textContent = "💾 Salvar Levantamento";
+          await storageSet(AUTOSAVE_KEY, JSON.stringify(state.draft));
+          if (state.appRendered && isSystemAuthenticated()) {
+            render();
+          } else if (state.appInitialized) {
+            renderHistory().catch(showError);
+          }
+          if (notice) {
+            if (isSystemAuthenticated()) notify(notice);
+            else state.pendingRolloverNotice = notice;
+          }
+          return true;
+        } finally {
+          state.dayRolloverInProgress = false;
+        }
+      }
+
+      let dayRolloverWatcherStarted = false;
+      function startDayRolloverWatcher() {
+        if (dayRolloverWatcherStarted) return;
+        dayRolloverWatcherStarted = true;
+        const check = () => {
+          if (!state.appInitialized || !isSystemAuthenticated()) return;
+          rolloverPreviousDayIfNeeded({ fromDom: state.appRendered }).catch(showError);
+        };
+        window.setInterval(check, 60 * 1000);
+        document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+        window.addEventListener("focus", check);
       }
 
       function openPdfDialog() {
@@ -3087,6 +3303,7 @@
         if (!report) throw new Error("Levantamento não encontrado.");
         const draft = JSON.parse(JSON.stringify(report));
         draft._storage = "local";
+        draft._workDateISO = todayISO();
         if (reopenClosed) draft._reopenedFrom = report.id;
         delete draft.closedAt;
         delete draft.frozenTotals;
@@ -4308,6 +4525,8 @@
           const sd = $("settingsDetails");
           if (sd) sd.open = false;
           state.appInitialized = true;
+          await rolloverPreviousDayIfNeeded({ fromDom: false });
+          startDayRolloverWatcher();
           if (isSystemAuthenticated()) {
             render();
             updateSettingsAccessUI();

@@ -1,15 +1,17 @@
-const CACHE_NAME = "levfin-v3-20261212-fase2";
+const CACHE_NAME = "levfin-v4-20261212-historico-semanal";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./finance-core.js?v=20261212-fase2",
-  "./app.js?v=20261212-fase2",
-  "./styles.css?v=20261212-fase2",
+  "./finance-core.js?v=20261212-historico-semanal",
+  "./app.js?v=20261212-historico-semanal",
+  "./styles.css?v=20261212-historico-semanal",
   "./manifest.webmanifest",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png",
-  "./icons/icon-maskable-512.png",
-  "./icons/apple-touch-icon.png"
+  "./assets/logo-levvfinn.svg?v=20261212-historico-semanal",
+  "./icons/favicon.svg?v=20261212-historico-semanal",
+  "./icons/icon-192.svg?v=20261212-historico-semanal",
+  "./icons/icon-512.svg?v=20261212-historico-semanal",
+  "./icons/icon-maskable-512.svg?v=20261212-historico-semanal",
+  "./icons/apple-touch-icon.svg?v=20261212-historico-semanal"
 ];
 
 self.addEventListener("install", (event) => {
