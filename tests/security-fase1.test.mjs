@@ -8,6 +8,7 @@ const appSource = await readFile(new URL("app.js", root), "utf8");
 const indexSource = await readFile(new URL("index.html", root), "utf8");
 const readmeSource = await readFile(new URL("README.md", root), "utf8");
 const swSource = await readFile(new URL("sw.js", root), "utf8");
+const coreSource = await readFile(new URL("finance-core.js", root), "utf8");
 
 function extractFunction(source, name) {
   const pattern = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`);
@@ -99,6 +100,7 @@ const functionNames = [
   "normalizeImportedPayment",
   "normalizeImportedReceipt",
   "normalizeImportedCompany",
+  "sanitizeFrozenTotals",
   "normalizeImportedReport",
   "normalizeBackupData",
   "csvSafeCell"
@@ -111,9 +113,10 @@ const context = vm.createContext({
   btoa,
   atob,
   localStorage,
-  window: globalThis,
   crypto: globalThis.crypto
 });
+context.window = context;
+vm.runInContext(coreSource + "\nglobalThis.Core = globalThis.LevFinCore;", context);
 vm.runInContext(`
   const AUTH_CREDENTIALS_KEY = "levfin_auth_v1";
   const AUTH_ATTEMPTS_KEY = "levfin_auth_attempts_v1";
@@ -227,11 +230,11 @@ test("CSV neutraliza fórmulas mesmo após espaços e tabulações", () => {
 
 test("contratos estáticos de CSP, SRI, cache e modelo estático", () => {
   assert.match(indexSource, /Content-Security-Policy/);
-  assert.match(indexSource, /app\.js\?v=20261212-fase1/);
-  assert.match(indexSource, /styles\.css\?v=20261212-fase1/);
+  assert.match(indexSource, /app\.js\?v=20261212-fase[12]/);
+  assert.match(indexSource, /styles\.css\?v=20261212-fase[12]/);
   assert.match(appSource, /script\.integrity = "sha256-/);
   assert.match(appSource, /script\.crossOrigin = "anonymous"/);
-  assert.match(swSource, /levfin-v2-20261212-fase1/);
+  assert.match(swSource, /levfin-v[23]-20261212-fase[12]/);
   assert.match(swSource, /networkFirst/);
   assert.match(readmeSource, /site estático/);
   assert.match(readmeSource, /localStorage/);

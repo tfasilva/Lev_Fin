@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="LevFin">
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="styles.css?v=20261212-fase1">
+  <link rel="stylesheet" href="styles.css?v=20261212-fase2">
 </head>
 <body>
   <main class="shell" id="appShell" inert aria-hidden="true">
@@ -27,7 +27,7 @@
         </div>
       </div>
       <div class="topbar-right">
-        <div class="autosave-pill" id="autoSaveIndicator">⚡ Rascunho salvo</div>
+        <div class="autosave-pill" id="autoSaveIndicator">⚡ Rascunho local</div>
         <button class="button small icon-only" id="themeToggle" type="button" title="Alternar Modo Escuro / Claro">🌓</button>
         <button class="button small icon-only" id="lockAppBtn" type="button" title="Bloquear Sistema">🔒</button>
       </div>
@@ -50,7 +50,7 @@
     <!-- Stat Cards Overview -->
     <section class="overview" aria-label="Resumo do levantamento atual">
       <article class="stat-card tone-balance" id="overallBalanceCard">
-        <div class="stat-label">Saldo Atual</div>
+        <div class="stat-label">Saldo bancário atual</div>
         <div class="stat-value" id="overallBalance">R$ 0,00</div>
         <div class="stat-breakdown" id="balanceByCompany"></div>
       </article>
@@ -75,9 +75,14 @@
         <div class="stat-breakdown" id="paidByCompany"></div>
       </article>
       <article class="stat-card tone-final" id="overallFinalCard">
-        <div class="stat-label">Saldo Final</div>
+        <div class="stat-label">Saldo após pagamentos em aberto</div>
         <div class="stat-value" id="overallFinal">R$ 0,00</div>
         <div class="stat-breakdown" id="finalByCompany"></div>
+      </article>
+      <article class="stat-card tone-final" id="overallProjectedCard">
+        <div class="stat-label">Saldo projetado com recebimentos</div>
+        <div class="stat-value" id="overallProjected">R$ 0,00</div>
+        <div class="stat-breakdown" id="projectedByCompany"></div>
       </article>
     </section>
 
@@ -122,8 +127,9 @@
         <div class="balance-box">
           <!-- label + timestamp empilhados em coluna -->
           <div class="balance-label-group">
-            <label for="balanceInput">💰 Saldo Inicial / Atual (R$):</label>
+            <label for="balanceInput">💰 Saldo bancário atual (pagos já debitados) (R$):</label>
             <span class="balance-updated-at" id="balanceUpdatedAt" title="Data e hora da última atualização do saldo">--</span>
+            <span class="balance-help">Informe o saldo do banco agora: pagamentos já pagos até esta atualização não são subtraídos de novo.</span>
           </div>
           <!-- campo de entrada ao lado do grupo de label -->
           <div class="balance-input-wrap">
@@ -277,12 +283,14 @@
             <col class="payment-col-amount">
             <col class="payment-col-description">
             <col class="payment-col-actions">
+            <col class="payment-col-actions">
           </colgroup>
           <thead>
             <tr>
               <th>Recebimento</th>
               <th>Valor (R$)</th>
               <th>Descrição / Origem</th>
+              <th style="text-align: center;">Confirmado</th>
               <th style="text-align: center;">Ações</th>
             </tr>
           </thead>
@@ -305,7 +313,8 @@
       <div class="panel-heading">
         <div>
           <h2 class="panel-title">🗂️ Histórico de Levantamentos Salvos</h2>
-          <p class="panel-description">Histórico armazenado localmente neste navegador (localStorage, em texto claro). A trava protege contra uso casual, não contra acesso técnico ao perfil do navegador.</p>
+          <p class="panel-description">Histórico armazenado localmente neste navegador (IndexedDB, em texto claro). Dia passado sem pendência fecha e aparece no topo, fechado, só com o resumo — clique para abrir. Salvar cria uma nova versão, sem sobrescrever o original. A trava protege contra uso casual, não contra acesso técnico ao perfil do navegador.</p>
+          <input id="historySearchInput" type="search" placeholder="Buscar no histórico (data ou empresa)..." aria-label="Buscar no histórico">
         </div>
       </div>
       <div class="history-list" id="historyList">
@@ -487,7 +496,8 @@
   <!-- Notificação Toast -->
   <div class="notice hidden" id="notice" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=20261212-fase1" defer></script>
+  <script src="finance-core.js?v=20261212-fase2" defer></script>
+  <script src="app.js?v=20261212-fase2" defer></script>
   <dialog class="pdf-dialog" id="pdfDialog" inert aria-hidden="true" aria-labelledby="pdfDialogTitle">
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">
