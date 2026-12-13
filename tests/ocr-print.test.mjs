@@ -771,3 +771,72 @@ test("fusão das passadas fica com o melhor de cada campo, sem perder espaço ne
   assert.equal(merged[0].history, "2/6 NF 373878 COMPRA DE TINTAS DIVERSOS");
   assert.deepEqual(merged[0].issues, []);
 });
+
+test("print real largo: só situação/vencimento/fornecedor/histórico/valor, resto ignorado", () => {
+  /* Caso real do Thiago (13/12/2026): tela Pagamentos com botões e
+     filtro acima e colunas extras Correntista, Conta, Plano de Conta,
+     Centro de Custo, Anexo(s) e Documento depois do Valor. */
+  const word = (text, x, y, w) => ({
+    text, confidence: 90,
+    bbox: { x0: x, y0: y, x1: x + (w || Math.max(14, text.length * 5.5)), y1: y + 14 }
+  });
+  const cell = (text, x, y) => {
+    const out = [];
+    let cursor = x;
+    String(text).split(/\s+/).filter(Boolean).forEach((token) => {
+      const w = Math.max(14, token.length * 5.5);
+      out.push(word(token, cursor, y, w));
+      cursor += w + 6;
+    });
+    return out;
+  };
+  const cols = [15, 110, 190, 470, 790, 850, 950, 1020, 1130, 1210, 1250];
+  const headers = ["Situação ..", "Vencimento ..", "Fornecedor", "Histórico", "Valor",
+    "Correntista", "Conta", "Plano de Conta", "Centro de Custo ..", "Anexo(s) ..", "Documento"];
+  const words = [
+    ...cell("Pagamentos", 15, 10),
+    ...cell("Adicionar Editar Deletar Gerar Recibo Etiquetas", 15, 45),
+    ...cell("Limpar filtros", 15, 80),
+    ...cell("Data de vencimento: 14/12/2026 - 14/12/2026", 130, 80),
+    ...cell("Registros por página: 100", 470, 80)
+  ];
+  headers.forEach((header, index) => words.push(...cell(header, cols[index], 120)));
+  const data = [
+    ["A pagar", "14/12/2026", "CASA DAS CORES COMERCIO DE TINTAS LTDA", "6/6 NF 365865 MAT PINTURA - DEB. AUT.", "1.300,00", "KRISTIANE OBRA", "", "DESPESAS COM FA...", "REFORMA CASA 4...", "Sim", "365865"],
+    ["A pagar", "14/12/2026", "ASSOCIAÇÃO DOS AMIGOS DAS CRIANÇAS COM CÂN...", "12/12 DOAÇÃO AACC", "500,00", "ELEANOR CRISTI...", "BANCO BRA...", "DOAÇÕES", "DESPESAS COM F...", "Sim", ""],
+    ["A pagar", "14/12/2026", "CASA DAS CORES COMERCIO DE TINTAS LTDA", "2/6 NF 373878 COMPRA DE TINTAS DIVERSOS", "2.483,00", "KRISTIANE OBRA", "BANCO BRA...", "DESPESAS COM FA...", "REFORMA CASA 4...", "Sim", "373878"],
+    ["A pagar", "14/12/2026", "HIDROIMPER IMPERMEABILIZANTES", "NF 32936 BROXA/MC-PROOF 100", "250,00", "KRISTIANE OBRA", "BANCO BRA...", "DESPESAS COM FA...", "REFORMA CASA 4...", "Sim", "32867"],
+    ["A pagar", "14/12/2026", "SAKUMA E CARAMELAC LTDA", "FL 60872 BETONEIRA - PERÍODO 12/11/2026 A 12/12/2026", "350,00", "KRISTIANE OBRA", "BANCO BRA...", "DESPESAS COM FA...", "REFORMA CASA 4...", "Sim", "60672"]
+  ];
+  data.forEach((row, rowIndex) => {
+    const y = 155 + rowIndex * 34;
+    row.forEach((text, colIndex) => {
+      if (text) words.push(...cell(text, cols[colIndex], y));
+    });
+  });
+
+  const { rows, diagnostics } = OcrPrint.parsePrintWords(words, {
+    mode: "payments", imageWidth: 1400, imageHeight: 420,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents
+  });
+  assert.equal(diagnostics.found, true);
+  assert.deepEqual(diagnostics.usedColumns.map((c) => c.label).sort(),
+    ["Fornecedor", "Histórico", "Situação ..", "Valor", "Vencimento .."]);
+  const ignored = diagnostics.ignoredColumns.map((c) => c.label);
+  ["Correntista", "Conta", "Plano de Conta", "Centro de Custo", "Anexo(s) ..", "Documento .."]
+    .forEach((label) => assert.ok(ignored.includes(label), `ignorou ${label}`));
+  assert.equal(rows.length, 5);
+  assert.deepEqual(rows.map((r) => r.dueDate), Array(5).fill("2026-12-14"));
+  assert.deepEqual(rows.map((r) => r.status), Array(5).fill("pending"));
+  assert.deepEqual(rows.map((r) => r.amountCents), [130000, 50000, 248300, 25000, 35000]);
+  assert.equal(rows[0].supplier, "CASA DAS CORES COMERCIO DE TINTAS LTDA");
+  assert.equal(rows[0].history, "6/6 NF 365865 MAT PINTURA - DEB. AUT.");
+  assert.equal(rows[1].supplier, "ASSOCIAÇÃO DOS AMIGOS DAS CRIANÇAS COM CÂN...");
+  assert.equal(rows[1].history, "12/12 DOAÇÃO AACC");
+  assert.equal(rows[2].history, "2/6 NF 373878 COMPRA DE TINTAS DIVERSOS");
+  assert.equal(rows[4].history, "FL 60872 BETONEIRA - PERÍODO 12/11/2026 A 12/12/2026");
+  const extracted = rows.map((r) => r.description).join(" ");
+  ["KRISTIANE", "ELEANOR", "BANCO BRA", "DESPESAS", "REFORMA", "DOAÇÕES"]
+    .forEach((extra) => assert.ok(!extracted.includes(extra), `sem contaminar com ${extra}`));
+  assert.ok(rows.every((r) => !r.issues.some((i) => /não lido|não lida/.test(i))));
+});
