@@ -4,7 +4,7 @@
 (() => {
   "use strict";
 
-  const VERSION_QUERY = "20261213-periodo-automatico";
+  const VERSION_QUERY = "20261213-codigo-barras";
   const root = document.getElementById("levantamentoRoot");
   const shell = window.LevFinPagesHost.createShellAdapter({}, window, null);
 

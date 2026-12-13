@@ -791,6 +791,15 @@
     return lines;
   }
 
+  /* Limpeza de código de barras / linha digitável (ferramenta rápida
+     do Thiago, 13/12/2026): remove espaços (inclusive tab/quebra de
+     linha), pontos e hífens — os separadores comuns ao colar — sem
+     alterar dígitos nem a ordem. Qualquer outro caractere é mantido
+     como colado, para nada sumir em silêncio. */
+  function cleanBarcode(value) {
+    return String(value == null ? "" : value).replace(/[\s.\-]/g, "");
+  }
+
   const api = {
     parseMoneyToCents,
     centsFromValue,
@@ -828,7 +837,8 @@
     externalOriginKey,
     mergeExternalSeed,
     whatsappBalanceObservationLines,
-    whatsappCompanyReportLines
+    whatsappCompanyReportLines,
+    cleanBarcode
   };
 
   global.LevFinCore = api;

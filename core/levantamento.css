@@ -437,6 +437,26 @@
       font-size: 13px;
     }
 
+    /* Código de barras sem espaços: caixas ao conteúdo, mesma altura */
+    .barcode-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 14px;
+      align-items: end;
+    }
+    .barcode-grid input { font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+    .barcode-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: var(--control-height);
+    }
+    .barcode-count { color: var(--muted); font-size: 13px; white-space: nowrap; }
+    @media (max-width: 820px) {
+      .barcode-grid { grid-template-columns: 1fr; }
+      .barcode-actions { justify-content: flex-end; }
+    }
+
     /* Formulários e Inputs */
     .field-grid {
       display: grid;

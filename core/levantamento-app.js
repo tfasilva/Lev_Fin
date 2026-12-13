@@ -4569,6 +4569,46 @@
           $("ocrStatus").textContent = "Importação cancelada.";
         });
 
+        /* Código de barras sem espaços: ferramenta rápida, não grava
+           em histórico/backup. Atualiza ao colar/digitar. */
+        const barcodeInput = $("barcodeInput");
+        const barcodeOutput = $("barcodeOutput");
+        const barcodeCount = $("barcodeCount");
+        const barcodeCopyButton = $("barcodeCopyButton");
+        const barcodeClearButton = $("barcodeClearButton");
+        if (barcodeInput && barcodeOutput) {
+          const updateBarcode = () => {
+            const cleaned = Core.cleanBarcode(barcodeInput.value);
+            barcodeOutput.value = cleaned;
+            const digits = (cleaned.match(/\d/g) || []).length;
+            if (barcodeCount) barcodeCount.textContent = cleaned ? `${digits} dígito${digits === 1 ? "" : "s"}` : "";
+            if (barcodeCopyButton) barcodeCopyButton.disabled = !cleaned;
+          };
+          barcodeInput.addEventListener("input", updateBarcode);
+          if (barcodeClearButton) barcodeClearButton.addEventListener("click", () => {
+            barcodeInput.value = "";
+            updateBarcode();
+            barcodeInput.focus();
+          });
+          if (barcodeCopyButton) barcodeCopyButton.addEventListener("click", async () => {
+            const cleaned = barcodeOutput.value;
+            if (!cleaned) return;
+            try {
+              if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
+              await navigator.clipboard.writeText(cleaned);
+            } catch (error) {
+              barcodeOutput.focus();
+              barcodeOutput.select();
+              showError(error);
+              return;
+            }
+            const original = barcodeCopyButton.textContent;
+            barcodeCopyButton.textContent = "Copiado ✓";
+            setTimeout(() => { barcodeCopyButton.textContent = original; }, 1800);
+          });
+          updateBarcode();
+        }
+
         $("newReportButton").addEventListener("click", startNewReport);
         const refreshExternalButton = $("refreshExternalButton");
         if (refreshExternalButton) refreshExternalButton.addEventListener("click", () => refreshExternalDay());

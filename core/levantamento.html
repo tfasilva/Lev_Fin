@@ -313,6 +313,31 @@
       </div>
     </section>
 
+    <!-- Código de barras: retirar espaços (ferramenta rápida, não grava) -->
+    <section class="panel" id="barcodeSection">
+      <div class="panel-heading">
+        <div>
+          <h2 class="panel-title">🧾 Código de Barras sem Espaços</h2>
+          <p class="panel-description">Cole o código de barras ou a linha digitável com espaços, pontos ou hífens e copie o resultado limpo, só com os dígitos na mesma ordem. Não fica gravado no histórico nem no backup.</p>
+        </div>
+      </div>
+      <div class="barcode-grid">
+        <div class="field">
+          <label for="barcodeInput">Código colado</label>
+          <input id="barcodeInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Cole aqui o código com espaços...">
+        </div>
+        <div class="field">
+          <label for="barcodeOutput">Sem espaços</label>
+          <input id="barcodeOutput" type="text" readonly placeholder="O resultado aparece aqui">
+        </div>
+        <div class="barcode-actions">
+          <span class="barcode-count" id="barcodeCount" aria-live="polite"></span>
+          <button class="button small" id="barcodeClearButton" type="button">Limpar</button>
+          <button class="button small primary" id="barcodeCopyButton" type="button">Copiar</button>
+        </div>
+      </div>
+    </section>
+
     <!-- Configurações das Empresas e Backup / Restauração -->
     <details class="custom-section" id="settingsDetails">
       <summary id="settingsSummary">
