@@ -85,3 +85,181 @@ precisa voltar para cá na rodada seguinte — senão o próximo PR de
 ponteiro apaga a correção sem avisar. Os dados continuam separados por
 desenho: no Pages ficam no navegador; no gestão, no banco do gestão. O
 que propaga é o código.
+
+## Arquivo do workflow (conteúdo exato)
+
+Se o arquivo `.github/workflows/propagar-nucleo-gestao.yml` ainda não
+existir no repositório, crie-o com exatamente este conteúdo (pela
+interface do GitHub: **Add file → Create new file**, caminho
+`.github/workflows/propagar-nucleo-gestao.yml`, colar e commitar na
+branch da rodada) — ou conceda a permissão **Workflows: Read and write**
+ao aplicativo GitHub conectado e peça para reenviar. Depois que o
+arquivo existir, esta seção é só referência; o que vale é o arquivo.
+
+````yaml
+name: Propagar núcleo para o gestão
+
+# Etapa 4 da interligação Lev_Fin × LevvFinn.
+# Melhoria mergeada na main do Lev_Fin gera um PR DRAFT no LevvFinn
+# trocando só o ponteiro do submodule modules/levantamento/.
+# O merge continua sendo aprovação do Thiago; nada mergeia sozinho.
+# Ativação (uma única vez): docs/propagacao-gestao.md
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Este repositório só é lido. A escrita no LevvFinn usa o token
+# guardado como segredo LEVVFINN_PROPAGACAO_TOKEN (ver a documentação).
+permissions:
+  contents: read
+
+concurrency:
+  group: propagar-nucleo-gestao
+  cancel-in-progress: false
+
+jobs:
+  propagar:
+    name: Testes do núcleo e PR de ponteiro no gestão
+    runs-on: ubuntu-latest
+    env:
+      GESTAO_REPO: tfasilva/LevvFinn
+      SUBMODULE_PATH: modules/levantamento
+    steps:
+      - name: Conferir se a propagação está ativada
+        id: ativacao
+        env:
+          TOKEN: ${{ secrets.LEVVFINN_PROPAGACAO_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "ativo=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Propagação ainda não ativada::O segredo LEVVFINN_PROPAGACAO_TOKEN não existe neste repositório, então nenhum PR foi aberto no LevvFinn. Passo único de ativação: docs/propagacao-gestao.md"
+          else
+            echo "ativo=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Baixar o Lev_Fin (histórico completo)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Preparar o Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Rodar os testes do núcleo
+        run: node --test tests/*.test.mjs
+
+      - name: Baixar o LevvFinn (gestão)
+        if: steps.ativacao.outputs.ativo == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GESTAO_REPO }}
+          token: ${{ secrets.LEVVFINN_PROPAGACAO_TOKEN }}
+          path: gestao
+          fetch-depth: 1
+
+      - name: Abrir PR draft de ponteiro no gestão (sem duplicar)
+        if: steps.ativacao.outputs.ativo == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.LEVVFINN_PROPAGACAO_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          novo="$GITHUB_SHA"
+          curto="${novo:0:7}"
+
+          # Ponteiro atual do submodule na main do gestão (vazio se o
+          # gitlink ainda não foi registrado — a primeira execução
+          # desta automação registra o ponteiro).
+          atual="$(git -C gestao ls-tree HEAD "$SUBMODULE_PATH" | awk '{print $3}')"
+
+          if [ "$atual" = "$novo" ]; then
+            echo "O ponteiro do gestão já está em $curto. Nada a fazer." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          branch="atualizar-nucleo-levantamento-$curto"
+
+          # Não duplicar: se já existe PR aberto para este ponteiro, para aqui.
+          existente="$(gh pr list --repo "$GESTAO_REPO" --head "$branch" --state open --json url --jq '.[0].url // empty')"
+          if [ -n "$existente" ]; then
+            echo "Já existe PR aberto para o núcleo $curto: $existente" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Versões legíveis do núcleo (core/README.md), antiga e nova.
+          versao_nova="$(grep -m1 -oE 'Versão do núcleo: \*\*[0-9]+\.[0-9]+\.[0-9]+\*\*' core/README.md | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo '')"
+          versao_antiga=""
+          if [ -n "$atual" ]; then
+            versao_antiga="$(git show "$atual:core/README.md" 2>/dev/null | grep -m1 -oE 'Versão do núcleo: \*\*[0-9]+\.[0-9]+\.[0-9]+\*\*' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo '')"
+          fi
+          rotulo_novo="${versao_nova:-$curto}"
+          rotulo_antigo="${versao_antiga:-${atual:0:7}}"
+          [ -n "$atual" ] || rotulo_antigo="(sem ponteiro registrado)"
+
+          # Resumo do que entra: commits do Lev_Fin desde o ponteiro atual.
+          if [ -n "$atual" ] && git cat-file -e "$atual^{commit}" 2>/dev/null; then
+            commits="$(git log --oneline --no-decorate -30 "$atual..$novo")"
+          else
+            commits="$(git log --oneline --no-decorate -1 "$novo")"
+          fi
+
+          # Branch de destino: se uma branch com esse nome já existe sem PR
+          # aberto (ex.: PR fechado sem apagar a branch), usa um sufixo —
+          # nunca força push por cima de trabalho existente.
+          if git -C gestao ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+            branch="$branch-$GITHUB_RUN_NUMBER"
+          fi
+
+          git -C gestao config user.name "github-actions[bot]"
+          git -C gestao config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C gestao checkout -b "$branch"
+          # Registra/atualiza só o ponteiro gitlink (modo 160000), sem
+          # copiar nenhum arquivo do núcleo para dentro do gestão.
+          git -C gestao update-index --add --cacheinfo "160000,$novo,$SUBMODULE_PATH"
+          git -C gestao commit -m "Atualiza núcleo do levantamento para $rotulo_novo ($curto)"
+          git -C gestao push origin "$branch"
+
+          corpo="$(mktemp)"
+          {
+            echo "## Atualização automática do núcleo do levantamento"
+            echo
+            echo "- Núcleo: **$rotulo_antigo → $rotulo_novo**"
+            echo "- Ponteiro do submodule \`$SUBMODULE_PATH\`: \`${atual:-nenhum}\` → \`$novo\`"
+            echo "- Testes do núcleo no Lev_Fin: passaram antes da abertura deste PR (ver a execução da Action)."
+            echo
+            echo "### Commits do Lev_Fin que entram"
+            echo
+            echo '```'
+            echo "$commits"
+            echo '```'
+            echo
+            echo "### Conferência antes do merge (Thiago)"
+            echo
+            echo "1. No PC/XAMPP, na pasta do LevvFinn: \`git pull\`, depois \`git submodule update --init\`."
+            echo "2. Abrir o módulo Levantamento com **Ctrl+F5** e conferir a versão do núcleo no rodapé."
+            echo "3. Conferência rápida: dia montado das parcelas, dois saldos nomeados, histórico semanal +/−."
+            echo
+            echo "Rollback: reverter este PR devolve o módulo à versão anterior do núcleo, sem tocar em dado nenhum."
+            echo
+            echo "Gerado pela Action \`Propagar núcleo para o gestão\` do Lev_Fin. O merge é aprovação do Thiago; nada mergeia sozinho."
+          } > "$corpo"
+
+          url="$(gh pr create --repo "$GESTAO_REPO" --base main --head "$branch" --draft \
+            --title "Atualizar núcleo do levantamento para $rotulo_novo ($curto)" \
+            --body-file "$corpo")"
+          echo "PR draft aberto no gestão: $url" >> "$GITHUB_STEP_SUMMARY"
+
+          # Fecha PRs automáticos mais antigos ainda abertos: o ponteiro
+          # novo já inclui tudo o que eles traziam.
+          gh pr list --repo "$GESTAO_REPO" --state open --json number,headRefName \
+            --jq ".[] | select(.headRefName | startswith(\"atualizar-nucleo-levantamento-\")) | select(.headRefName != \"$branch\") | .number" \
+          | while read -r numero; do
+              [ -n "$numero" ] || continue
+              gh pr close "$numero" --repo "$GESTAO_REPO" \
+                --comment "Substituído por $url, que já traz o núcleo mais recente ($rotulo_novo). Nada foi mergeado automaticamente." || true
+            done
+````

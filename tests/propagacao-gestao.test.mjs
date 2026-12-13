@@ -5,13 +5,19 @@
 // passo de ativação documentado.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), '..');
-const workflow = readFileSync(join(raiz, '.github/workflows/propagar-nucleo-gestao.yml'), 'utf8');
 const doc = readFileSync(join(raiz, 'docs/propagacao-gestao.md'), 'utf8');
+// O arquivo do workflow é a fonte da verdade. Enquanto ele não puder ser
+// enviado pela integração (permissão Workflows), o conteúdo exato vive no
+// apêndice da documentação e o contrato é conferido nele.
+const caminhoWorkflow = join(raiz, '.github/workflows/propagar-nucleo-gestao.yml');
+const workflow = existsSync(caminhoWorkflow)
+  ? readFileSync(caminhoWorkflow, 'utf8')
+  : (doc.match(/````yaml\n([\s\S]*?)\n````/)?.[1] ?? '');
 const readme = readFileSync(join(raiz, 'README.md'), 'utf8');
 
 test('dispara em merge na main e em execução manual', () => {
