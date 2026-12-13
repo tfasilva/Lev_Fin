@@ -125,7 +125,7 @@ test("casca Pages monta o fragmento do núcleo e o service worker pré-cacheia a
 
   assert.match(index, /id="levantamentoRoot"/);
   assert.match(index, /core\/finance-core\.js\?v=20261212-layout-ocr/);
-  assert.match(index, /core\/levantamento-app\.js\?v=20261212-layout-ocr/);
+  assert.match(index, /core\/levantamento-app\.js\?v=20261212-modulo-premium/);
   assert.match(index, /host\/pages\/pages-adapters\.js\?v=20261212-layout-ocr/);
   assert.match(index, /host\/pages\/pages-bootstrap\.js\?v=20261212-layout-ocr/);
   assert.match(bootstrap, /core\/levantamento\.html\?v=/);
@@ -142,7 +142,7 @@ test("casca Pages monta o fragmento do núcleo e o service worker pré-cacheia a
   assert.match(index, /id="hostAuthSettingsTemplate"/);
   assert.match(index, /id="appLockOverlay"/);
 
-  assert.match(sw, /levfin-v6-20261212-layout-ocr/);
+  assert.match(sw, /levfin-v7-20261212-modulo-premium/);
   for (const path of [
     "core/finance-core.js",
     "core/levantamento-app.js",
@@ -152,6 +152,16 @@ test("casca Pages monta o fragmento do núcleo e o service worker pré-cacheia a
     "host/pages/pages-bootstrap.js",
     "host/pages/pages.css"
   ]) {
-    assert.ok(sw.includes(`./${path}?v=20261212-layout-ocr`), `sw sem ${path}`);
+    const versao = path === "core/levantamento-app.js" ? "20261212-modulo-premium" : "20261212-layout-ocr";
+    assert.ok(sw.includes(`./${path}?v=${versao}`), `sw sem ${path}`);
   }
+});
+
+test("OCR aceita ocrLangPath do hospedeiro e mantém a base da página no Pages", () => {
+  const coreApp = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  assert.match(coreApp, /dataSource\.capabilities\.ocrLangPath/);
+  assert.match(coreApp, /"\.\/"/);
+  const readme = readFileSync(new URL("../core/README.md", import.meta.url), "utf8");
+  assert.match(readme, /ocrLangPath/);
+  assert.match(readme, /#notice/);
 });
