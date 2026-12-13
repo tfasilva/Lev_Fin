@@ -3244,9 +3244,9 @@
           .filter((payment) => statusCountAs(payment.status) === kind)
           .reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0) : 0;
         const focusSubtotals = [
-          ["Pago", focusKindCents("paid")],
-          ["Autorizado", focusKindCents("authorized")],
-          ["A Autorizar", focusKindCents("open")]
+          ["✅ Pago", focusKindCents("paid")],
+          ["✳️ Autorizado", focusKindCents("authorized")],
+          ["✴️ A Autorizar", focusKindCents("open")]
         ].filter(([, cents]) => cents);
         const width = 1080;
         const height = (hasReceipts ? 1180 : 1006) + shown.length * 64 + (items.length > shown.length ? 56 : 0) + (focusSubtotals.length ? 54 : 0);

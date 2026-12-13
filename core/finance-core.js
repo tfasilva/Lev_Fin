@@ -658,9 +658,12 @@
      Correspondência com a tela: "Saldo Atual" = saldo bancário atual;
      "Saldo Final" = saldo após pagamentos em aberto; a linha de
      recebimentos, quando existe, é o saldo projetado com recebimentos.
-     Ícones só onde ajudam a ler de relance: número da empresa, saldo
-     atual/final/projetado, alerta de insuficiente e de fora do período,
-     vencimentos por data, método/remessa e suficiência por data.
+     Ícones intuitivos, os mesmos já usados na tela, um por linha/bloco
+     onde ajudam a ler de relance: número da empresa, saldo
+     atual/final/projetado, alertas, totais gerais e subtotais por data
+     com o ícone da situação (✴️ a autorizar, ✳️ autorizado, ✅ pago),
+     títulos dos blocos, datas de vencimento e da observação,
+     método/remessa e suficiência por data.
      Formatação nativa do WhatsApp: *negrito* nos destaques, _itálico_
      no secundário (banco/conta, dia sem lançamento), citação (>) nos
      alertas e lista com • nos lançamentos — tudo copia e cola igual. */
@@ -672,12 +675,12 @@
     return list.map((day) => {
       const date = dateBR(day.date);
       if (!day.hasMovement) {
-        return `*${date}:* _Sem lançamento para o dia — saldo permanece_ *${formatCentsBR(day.balanceAfterCents)}*.`;
+        return `📅 *${date}:* _Sem lançamento para o dia — saldo permanece_ *${formatCentsBR(day.balanceAfterCents)}*.`;
       }
       if (day.balanceAfterCents >= 0) {
-        return `*${date}:* 🟢 Saldo suficiente — sobram *${formatCentsBR(day.balanceAfterCents)}* após os vencimentos do dia.`;
+        return `📅 *${date}:* 🟢 Saldo suficiente — sobram *${formatCentsBR(day.balanceAfterCents)}* após os vencimentos do dia.`;
       }
-      return `*${date}:* 🔴 Vai faltar dinheiro — faltam *${formatCentsBR(-day.balanceAfterCents)}* para cobrir os vencimentos do dia.`;
+      return `📅 *${date}:* 🔴 Vai faltar dinheiro — faltam *${formatCentsBR(-day.balanceAfterCents)}* para cobrir os vencimentos do dia.`;
     });
   }
 
@@ -710,13 +713,13 @@
         : `> ⚠️ ${data.outOfPeriodCount} lançamentos fora do período não entram nestes totais.`);
     }
     lines.push(WHATSAPP_REPORT_SEPARATOR);
-    lines.push("*Lançamentos Geral:*");
-    lines.push(`Total Geral: *${formatCentsBR(data.totalGeneralCents)}*`);
-    lines.push(`Total Autorizado: *${formatCentsBR(data.totalAuthorizedCents)}*`);
-    lines.push(`Total a Autorizar: *${formatCentsBR(data.totalPendingCents)}*`);
-    lines.push(`Total Pago: *${formatCentsBR(data.totalPaidCents)}*`);
+    lines.push("🏢 *Lançamentos Geral:*");
+    lines.push(`🧾 Total Geral: *${formatCentsBR(data.totalGeneralCents)}*`);
+    lines.push(`✳️ Total Autorizado: *${formatCentsBR(data.totalAuthorizedCents)}*`);
+    lines.push(`✴️ Total a Autorizar: *${formatCentsBR(data.totalPendingCents)}*`);
+    lines.push(`✅ Total Pago: *${formatCentsBR(data.totalPaidCents)}*`);
     lines.push(WHATSAPP_REPORT_SEPARATOR);
-    lines.push("*Descrição por Data:*");
+    lines.push("📅 *Descrição por Data:*");
     if (!days.length) {
       lines.push("_Sem movimentação no período._");
     }
@@ -739,28 +742,28 @@
       }
       pendingGroups.forEach((group) => {
         lines.push("");
-        /* Ícone só onde distingue: o do método/remessa fica; o da
-           situação sai, porque o texto já diz "A Autorizar" e o
-           detalhe só traz esse status. */
-        const groupLabel = String(group.label || "").replace(/^[^\p{L}\p{N}*]+\s+/u, "");
+        /* Ícones da situação e do método/remessa, os mesmos da tela:
+           ✴️ a autorizar distingue de relance o que espera aprovação
+           e ✉️/📝 distingue o processo no banco da aprovação direta. */
+        const groupLabel = String(group.label || "").trim();
         lines.push(`*${groupLabel}* | *${formatCentsBR(group.cents)}*`);
         (group.items || []).forEach((item) => {
           lines.push(`• ${formatCentsBR(item.cents)} | ${item.description || "Sem descrição"}`);
         });
       });
       const sufficient = day.balanceAfterCents >= 0;
-      lines.push(`Total: *${formatCentsBR(day.totalCents)}* — ${sufficient
+      lines.push(`🧾 Total: *${formatCentsBR(day.totalCents)}* — ${sufficient
         ? "🟢 saldo suficiente para a data"
         : `🔴 saldo insuficiente para a data (faltam ${formatCentsBR(-day.balanceAfterCents)})`}`);
       /* Subtotais do dia por situação, cada um só quando existe
          lançamento daquela situação na data; o detalhe acima
          continua só com a autorizar. */
-      if (day.paidCents) lines.push(`Pago: *${formatCentsBR(day.paidCents)}*`);
-      if (day.authorizedCents) lines.push(`Autorizado: *${formatCentsBR(day.authorizedCents)}*`);
-      if (day.pendingCents) lines.push(`A Autorizar: *${formatCentsBR(day.pendingCents)}*`);
+      if (day.paidCents) lines.push(`✅ Pago: *${formatCentsBR(day.paidCents)}*`);
+      if (day.authorizedCents) lines.push(`✳️ Autorizado: *${formatCentsBR(day.authorizedCents)}*`);
+      if (day.pendingCents) lines.push(`✴️ A Autorizar: *${formatCentsBR(day.pendingCents)}*`);
     });
     lines.push(WHATSAPP_REPORT_SEPARATOR);
-    lines.push("*Observação do saldo:*");
+    lines.push("💰 *Observação do saldo:*");
     lines.push(...whatsappBalanceObservationLines(days));
     lines.push("");
     return lines;

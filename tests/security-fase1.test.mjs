@@ -241,7 +241,7 @@ test("contratos estáticos de CSP, SRI, cache e modelo estático", () => {
   assert.match(indexSource, /host\/pages\/pages-adapters\.js\?v=20261212-layout-ocr/);
   assert.match(appSource, /script\.integrity = "sha256-/);
   assert.match(appSource, /script\.crossOrigin = "anonymous"/);
-  assert.match(swSource, /levfin-v12-20261213-relatorio-icones/);
+  assert.match(swSource, /levfin-v13-20261213-relatorio-icones-totais/);
   assert.match(swSource, /networkFirst/);
   assert.match(readmeSource, /site estático/);
   assert.match(readmeSource, /localStorage/);
