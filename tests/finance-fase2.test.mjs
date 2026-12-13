@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const Core = require("../finance-core.js");
+const Core = require("../core/finance-core.js");
 
 const kind = (payment) =>
   payment.status === "paid" ? "paid" : payment.status === "authorized" ? "authorized" : "open";

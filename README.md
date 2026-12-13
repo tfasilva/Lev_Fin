@@ -19,7 +19,18 @@ As senhas não são gravadas em texto claro: o navegador guarda verificadores PB
 
 ## Uso no GitHub Pages ou Live Server
 
-Publique/abre `index.html`, `finance-core.js`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `assets/`, `icons/` e `por.traineddata`. A identidade visual é a mesma do LevvFinn (gestão): o LevFin de levantamento é uma extensão do gestão e, futuramente, um módulo vendido dentro dele. O OCR carrega a biblioteca principal do Tesseract.js de uma CDN fixada por versão e SRI; por isso, importar print exige internet. O worker/core do OCR ainda vem da mesma CDN e não recebe SRI direto pela API atual da biblioteca.
+Publique/abre `index.html`, `core/`, `host/pages/`, `sw.js`, `manifest.webmanifest`, `assets/`, `icons/` e `por.traineddata`.
+
+## Núcleo compartilhado e hospedeiro Pages
+
+Desde a etapa 1 da interligação com o LevvFinn (gestão), o levantamento é **um núcleo, dois hospedeiros**:
+
+- `core/finance-core.js` — regras puras de cálculo (centavos, saldo, período, histórico semanal).
+- `core/levantamento-app.js` — estado, telas, histórico, virada do dia, OCR, WhatsApp, PDF, Excel, backup e desfazer. Não acessa diretamente o armazenamento do navegador, senhas, tema ou PWA.
+- `core/levantamento.html` e `core/levantamento.css` — fragmento da tela e estilo do módulo.
+- `host/pages/` — adaptadores só do GitHub Pages: IndexedDB/localStorage, trava Master/Operacional, origem manual/OCR, tema próprio e service worker.
+
+O hospedeiro injeta adaptadores de **armazenamento**, **autenticação/papéis**, **origem dos dados** e **casca** (contrato em `core/README.md`). No Pages, os dados ficam no navegador. No futuro módulo Premium dentro do gestão, os mesmos arquivos de `core/` serão hospedados pelo gestão: parcelas, saldo e previsão virão do que está lançado no gestão e os dados irão para o banco de dados dele. **O que propaga entre os lados é o código/melhorias; os dados de cada lado continuam separados.** A identidade visual é a mesma do LevvFinn (gestão): o LevFin de levantamento é uma extensão do gestão e, futuramente, um módulo vendido dentro dele. O OCR carrega a biblioteca principal do Tesseract.js de uma CDN fixada por versão e SRI; por isso, importar print exige internet. O worker/core do OCR ainda vem da mesma CDN e não recebe SRI direto pela API atual da biblioteca.
 
 Para a definição e verificação das senhas, abra por **HTTPS ou localhost**, onde o WebCrypto está disponível.
 

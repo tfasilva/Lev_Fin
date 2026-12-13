@@ -1,0 +1,7 @@
+/* LevFin — casca do hospedeiro GitHub Pages.
+   O estilo da tela do levantamento mora em core/levantamento.css, com as
+   variáveis de cor do módulo. Aqui fica só o que é da casca do Pages:
+   o contêiner do fragmento não pode criar caixa nova no layout. */
+.levantamento-root {
+  display: contents;
+}
