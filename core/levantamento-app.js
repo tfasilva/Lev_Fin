@@ -2018,6 +2018,7 @@
         const dateTotals = new Map();
         const dateByStatus = new Map();
         const dateMethodTotals = new Map();
+        const dateSubtotalGroups = new Map();
 
         paymentsToRender.forEach((payment) => {
           const date = payment.dueDate || "";
@@ -2033,6 +2034,14 @@
           const isRemReq = statusRequiresRemittance(payment.status);
           const methodKey = `${date}__${payment.status}__${isRemReq ? remType + manualTypeSuffix(payment) : "none"}`;
           dateMethodTotals.set(methodKey, (dateMethodTotals.get(methodKey) || 0) + amount);
+          if (!dateSubtotalGroups.has(date)) dateSubtotalGroups.set(date, []);
+          const groups = dateSubtotalGroups.get(date);
+          if (!groups.some((g) => g.key === methodKey)) {
+            const label = isRemReq
+              ? `${getStatusConfig(payment.status).label} - ${remittanceLabel(payment)}`
+              : `${getStatusConfig(payment.status).label}`;
+            groups.push({ key: methodKey, label });
+          }
         });
 
         $("paymentRows").innerHTML = paymentsToRender.map((payment, index) => {
@@ -2053,21 +2062,18 @@
               <th class="col-title">Ações</th>
             </tr>` : "";
           const isLastOfDate = index === paymentsToRender.length - 1 || paymentsToRender[index + 1].dueDate !== payment.dueDate;
-          const currentMethodKey = `${payment.dueDate || ""}__${payment.status}__${needsRemittance ? remType + manualTypeSuffix(payment) : "none"}`;
-          const nextPayment = index < paymentsToRender.length - 1 ? paymentsToRender[index + 1] : null;
-          const nextNeedsRem = nextPayment ? statusRequiresRemittance(nextPayment.status) : false;
-          const nextRemType = nextPayment ? paymentRemittanceType(nextPayment) : "";
-          const nextMethodKey = nextPayment ? `${nextPayment.dueDate || ""}__${nextPayment.status}__${nextNeedsRem ? nextRemType + manualTypeSuffix(nextPayment) : "none"}` : null;
-          const isLastOfMethod = currentMethodKey !== nextMethodKey;
-
-          const methodSubtotal = dateMethodTotals.get(currentMethodKey) || 0;
-          const subtotalLabelText = needsRemittance ? `${statusCfg.label} - ${remittanceLabel(payment)}` : `${statusCfg.label}`;
-          const subtotalRowHtml = isLastOfMethod ? `
-            <tr class="payment-subtotal-method-row" data-subtotal-key="${escapeHTML(currentMethodKey)}">
+          /* Subtotais agrupados no fim do dia, numa faixa só: nada de
+             linha de subtotal quebrando entre lançamentos do mesmo
+             dia — as linhas ficam contínuas e alinhadas. */
+          const subtotalRowHtml = isLastOfDate ? `
+            <tr class="payment-subtotal-method-row">
               <td colspan="6">
                 <div class="payment-subtotal-method-content">
-                  <span>↳ Subtotal (${escapeHTML(subtotalLabelText)}):</span>
-                  <strong>${formatCurrencyBR(methodSubtotal)}</strong>
+                  ${(dateSubtotalGroups.get(payment.dueDate || "") || []).map((g) => `
+                  <span class="payment-subtotal-method-item" data-subtotal-key="${escapeHTML(g.key)}">
+                    <span>↳ Subtotal (${escapeHTML(g.label)}):</span>
+                    <strong>${formatCurrencyBR(dateMethodTotals.get(g.key) || 0)}</strong>
+                  </span>`).join("")}
                 </div>
               </td>
             </tr>` : "";
@@ -2243,10 +2249,10 @@
         payments.forEach((payment) => {
           const remType = paymentRemittanceType(payment) || "";
           const isRemReq = statusRequiresRemittance(payment.status);
-          const key = `${payment.dueDate || ""}__${payment.status}__${isRemReq ? remType : "none"}`;
+          const key = `${payment.dueDate || ""}__${payment.status}__${isRemReq ? remType + manualTypeSuffix(payment) : "none"}`;
           methodTotals.set(key, (methodTotals.get(key) || 0) + Core.amountCentsOf(payment));
         });
-        $("paymentRows").querySelectorAll(".payment-subtotal-method-row[data-subtotal-key]").forEach((subRow) => {
+        $("paymentRows").querySelectorAll(".payment-subtotal-method-item[data-subtotal-key]").forEach((subRow) => {
           const strong = subRow.querySelector("strong");
           if (strong) strong.textContent = formatCentsBR(methodTotals.get(subRow.dataset.subtotalKey) || 0);
         });
