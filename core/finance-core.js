@@ -784,6 +784,9 @@
          Observação do saldo, sem duplicar. */
       if ((day.groups || []).length > 1) {
         const sufficient = day.balanceAfterCents >= 0;
+        /* Linha em branco antes do total geral da data, separando-o
+           dos grupos de método acima (pedido do Thiago). */
+        lines.push("");
         lines.push(`🧾 Total: *${formatCentsBR(day.totalCents)}* — ${sufficient
           ? "🟢 Saldo Suficiente"
           : `🔴 Saldo Insuficiente (Faltam ${formatCentsBR(-day.balanceAfterCents)})`}`);

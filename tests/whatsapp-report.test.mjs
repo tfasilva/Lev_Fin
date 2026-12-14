@@ -312,7 +312,9 @@ test("mais de um grupo a autorizar: total do dia soma os métodos, sem subtotal 
   ];
   const text = Core.whatsappCompanyReportLines(data).join("\n");
   const detail = text.split("*Descrição por Data:*")[1];
-  assert.match(detail, /^🧾 Total: \*R\$ 3\.000,00\*/m);
+  /* linha em branco antes do total geral da data, separando-o dos
+     grupos de método acima (pedido do Thiago) */
+  assert.match(detail, /• R\$ 1\.000,00 \| Fornecedor D \| taxa\n\n🧾 Total: \*R\$ 3\.000,00\*/);
   assert.doesNotMatch(detail, /^✴️ A Autorizar: \*R\$/m);
 });
 
@@ -339,9 +341,11 @@ test("total do dia só com mais de um método, somando todos os métodos do dia"
     }]
   });
   const text = Core.whatsappCompanyReportLines(data).join("\n");
-  /* dois métodos: total soma remessa + manual, capitalização dele */
-  assert.match(text, /^🧾 Total: \*R\$ 3\.000,00\* — 🔴 Saldo Insuficiente \(Faltam R\$ 3\.000,00\)$/m);
+  /* dois métodos: total soma remessa + manual, capitalização dele,
+     com linha em branco antes separando-o dos grupos acima */
+  assert.match(text, /• R\$ 1\.000,00 \| Fornecedor D \| taxa\n\n🧾 Total: \*R\$ 3\.000,00\* — 🔴 Saldo Insuficiente \(Faltam R\$ 3\.000,00\)$/m);
   assert.match(text, /^📅 \*14\/12\/2026:\* 🔴 Saldo Insuficiente - Faltam \*R\$ 3\.000,00\* para cobrir os vencimentos do dia\.$/m);
-  /* PDF segue a mesma regra do total do dia */
+  /* PDF segue a mesma regra do total do dia, com respiro acima dele */
   assert.match(app, /methodGroupCount > 1/);
+  assert.match(app, /\.pdf-total-row td \{[^}]*padding-top: 12px;/);
 });

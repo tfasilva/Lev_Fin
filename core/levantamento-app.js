@@ -3044,7 +3044,7 @@
           .pdf-status-pill.is-pending { background: #fff4db; color: #92400e; border-color: #f2d7a2; }
           .pdf-status-pill.is-confirmation { background: #fce7f3; color: #9d174d; border-color: #f5bfdc; }
           .pdf-subtotal-row td, .pdf-total-row td { background: #f6faf8; font-weight: 700; border-top: 1px solid #d9e6df; }
-          .pdf-total-row td { background: #edf5f0; color: #12362b; }
+          .pdf-total-row td { background: #edf5f0; color: #12362b; padding-top: 12px; }
           .pdf-empty { padding: 10px; color: #61786d; font-style: italic; }
           .pdf-receipt-note { padding: 5px 10px; font-size: 10.5px; color: #1e40af; background: #eaf2ff; border-bottom: 1px solid #dfe9e3; }
           .pdf-page-footer { position: fixed; left: 0; right: 0; bottom: 0; text-align: center; font-size: 9px; color: #5b7268; border-top: 1px solid #dfe9e3; padding: 4px 10mm 0; background: #fff; }
