@@ -776,20 +776,30 @@
           lines.push(`• ${formatCentsBR(item.cents)} | ${item.description || "Sem descrição"}`);
         });
       });
-      const sufficient = day.balanceAfterCents >= 0;
-      lines.push(`🧾 Total: *${formatCentsBR(day.totalCents)}* — ${sufficient
-        ? "🟢 Saldo Suficiente"
-        : `🔴 Saldo Insuficiente (Faltam ${formatCentsBR(-day.balanceAfterCents)})`}`);
+      /* Total do dia soma todos os métodos no banco/remessa do dia,
+         mas só aparece quando há mais de um método/grupo para somar:
+         com um único grupo, o valor já está no cabeçalho do grupo e
+         repetir o total só confunde (regra do Thiago, 13/12/2026).
+         A suficiência do dia continua no alerta do topo e na
+         Observação do saldo, sem duplicar. */
+      if ((day.groups || []).length > 1) {
+        const sufficient = day.balanceAfterCents >= 0;
+        lines.push(`🧾 Total: *${formatCentsBR(day.totalCents)}* — ${sufficient
+          ? "🟢 Saldo Suficiente"
+          : `🔴 Saldo Insuficiente (Faltam ${formatCentsBR(-day.balanceAfterCents)})`}`);
+      }
       /* Subtotais do dia por situação só quando acrescentam
-         informação: dia com pago/autorizado além do a autorizar,
-         ou mais de um grupo a autorizar para somar. Dia só com um
-         grupo a autorizar não repete o subtotal no fim, porque ele
-         duplicaria o grupo/total já mostrados (pedido do Thiago).
+         informação, sem duplicar grupo nem total: pago/autorizado
+         aparecem porque não estão no detalhe; o subtotal a autorizar
+         só quando há pago/autorizado junto para diferenciar do
+         total — dia só a autorizar, com um ou vários métodos, já
+         mostra o valor no grupo ou no total (pedido do Thiago).
          O detalhe acima continua só com a autorizar. */
-      const showSubtotals = Boolean(day.paidCents || day.authorizedCents || pendingGroups.length > 1);
-      if (showSubtotals && day.paidCents) lines.push(`✅ Pago: *${formatCentsBR(day.paidCents)}*`);
-      if (showSubtotals && day.authorizedCents) lines.push(`✳️ Autorizado: *${formatCentsBR(day.authorizedCents)}*`);
-      if (showSubtotals && day.pendingCents) lines.push(`✴️ A Autorizar: *${formatCentsBR(day.pendingCents)}*`);
+      if (day.paidCents) lines.push(`✅ Pago: *${formatCentsBR(day.paidCents)}*`);
+      if (day.authorizedCents) lines.push(`✳️ Autorizado: *${formatCentsBR(day.authorizedCents)}*`);
+      if (day.pendingCents && (day.paidCents || day.authorizedCents)) {
+        lines.push(`✴️ A Autorizar: *${formatCentsBR(day.pendingCents)}*`);
+      }
     });
     lines.push(WHATSAPP_REPORT_SEPARATOR);
     lines.push("💰 *Observação do saldo:*");

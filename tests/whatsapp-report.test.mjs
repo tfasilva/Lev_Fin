@@ -283,9 +283,9 @@ test("clareza (13/12/2026): espaço entre dias, 🆗 sem lançamento, sem subtot
   assert.match(text, /📅 \*Descrição por Data:\*\n➡️ \*Vencimentos de 13\/12\/2026\*/);
   assert.match(text, /\n\n➡️ \*Vencimentos de 14\/12\/2026\*/);
   assert.match(text, /\n\n➡️ \*Vencimentos de 15\/12\/2026\*\n🆗 _Sem lançamento para o dia\._\n\n➡️ \*Vencimentos de 16\/12\/2026\*/);
-  /* total do dia curto, com a capitalização pedida */
-  assert.match(text, /^🧾 Total: \*R\$ 1\.000,00\* — 🔴 Saldo Insuficiente \(Faltam R\$ 1\.000,00\)$/m);
-  assert.match(text, /^🧾 Total: \*R\$ 1\.000,00\* — 🔴 Saldo Insuficiente \(Faltam R\$ 2\.000,00\)$/m);
+  /* um único método/grupo por dia: sem linha de total do dia, o
+     valor já está no grupo; suficiência fica no alerta/observação */
+  assert.doesNotMatch(text, /^🧾 Total:/m);
   assert.doesNotMatch(text, /saldo insuficiente para a data|Vai faltar dinheiro/);
   /* dia só com um grupo a autorizar não repete o subtotal no fim */
   const detail = text.split("*Descrição por Data:*")[1].split("*Observação do saldo:*")[0];
@@ -296,9 +296,10 @@ test("clareza (13/12/2026): espaço entre dias, 🆗 sem lançamento, sem subtot
   assert.match(text, /^> 🔴 \*Saldo Insuficiente em 13\/12\/2026:\* Faltam R\$ 1\.000,00$/m);
 });
 
-test("subtotal a autorizar volta quando há mais de um grupo no dia", () => {
+test("mais de um grupo a autorizar: total do dia soma os métodos, sem subtotal duplicado", () => {
   const data = reportData();
   data.days[0].authorizedCents = 0;
+  data.days[0].totalCents = 300000;
   data.days[0].groups = [
     {
       kind: "open", label: "✴️ A Autorizar · ✉️ Remessa 14/12/2026",
@@ -311,5 +312,36 @@ test("subtotal a autorizar volta quando há mais de um grupo no dia", () => {
   ];
   const text = Core.whatsappCompanyReportLines(data).join("\n");
   const detail = text.split("*Descrição por Data:*")[1];
-  assert.match(detail, /^✴️ A Autorizar: \*R\$ 3\.000,00\*$/m);
+  assert.match(detail, /^🧾 Total: \*R\$ 3\.000,00\*/m);
+  assert.doesNotMatch(detail, /^✴️ A Autorizar: \*R\$/m);
+});
+
+test("total do dia só com mais de um método, somando todos os métodos do dia", () => {
+  const data = reportData({
+    balanceCents: 0, finalCents: -300000, projectedCents: -300000,
+    receiptsCents: 0, hasReceipts: false,
+    totalGeneralCents: 300000, totalAuthorizedCents: 0,
+    totalPendingCents: 300000, totalPaidCents: 0,
+    days: [{
+      date: "2026-12-14", hasMovement: true, receipts: [],
+      groups: [
+        {
+          kind: "open", label: "✴️ A Autorizar · ✉️ Remessa 14/12/2026",
+          cents: 200000, items: [{ cents: 200000, description: "Fornecedor A | boleto" }]
+        },
+        {
+          kind: "open", label: "✴️ A Autorizar · 📝 Lançamento Manual - Por Pix",
+          cents: 100000, items: [{ cents: 100000, description: "Fornecedor D | taxa" }]
+        }
+      ],
+      totalCents: 300000, paidCents: 0, authorizedCents: 0,
+      pendingCents: 300000, balanceAfterCents: -300000
+    }]
+  });
+  const text = Core.whatsappCompanyReportLines(data).join("\n");
+  /* dois métodos: total soma remessa + manual, capitalização dele */
+  assert.match(text, /^🧾 Total: \*R\$ 3\.000,00\* — 🔴 Saldo Insuficiente \(Faltam R\$ 3\.000,00\)$/m);
+  assert.match(text, /^📅 \*14\/12\/2026:\* 🔴 Saldo Insuficiente - Faltam \*R\$ 3\.000,00\* para cobrir os vencimentos do dia\.$/m);
+  /* PDF segue a mesma regra do total do dia */
+  assert.match(app, /methodGroupCount > 1/);
 });

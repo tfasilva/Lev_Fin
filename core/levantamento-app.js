@@ -2840,6 +2840,14 @@
           };
           const totalsBy = (list) => list.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0) / 100;
           const byKind = (kind) => payments.filter((p) => statusCountAs(p.status) === kind);
+          /* Total do dia só com mais de um método/grupo, como no
+             WhatsApp: com um único grupo ele só repetiria o subtotal. */
+          const methodGroupCount = new Set(payments.map((payment) => {
+            const needsRemittance = statusRequiresRemittance(payment.status);
+            const type = needsRemittance ? paymentRemittanceType(payment) : "";
+            const remittanceDate = needsRemittance && methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
+            return `${payment.status}_${type}${manualTypeSuffix(payment)}_${remittanceDate}`;
+          })).size;
           const footer = (list, label) => {
             if (!list.length) return "";
             return `<tr class="pdf-subtotal-row"><td colspan="3">${escapeHTML(label)}</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(list))}</td></tr>`;
@@ -2852,7 +2860,7 @@
                 ${footer(byKind("paid"), "✅ Pago")}
                 ${footer(byKind("authorized"), "✳️ Autorizado")}
                 ${footer(byKind("open"), "✴️ A Autorizar")}
-                <tr class="pdf-total-row"><td colspan="3">Total do dia</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(payments))}</td></tr>
+                ${methodGroupCount > 1 ? `<tr class="pdf-total-row"><td colspan="3">Total do dia</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(payments))}</td></tr>` : ""}
               </tfoot>
             </table>`;
         };

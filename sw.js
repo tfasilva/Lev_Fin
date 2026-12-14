@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v18-20261213-relatorio-clareza";
+const CACHE_NAME = "levfin-v19-20261213-total-metodos";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261213-relatorio-clareza",
-  "./core/ocr-print.js?v=20261213-relatorio-clareza",
-  "./core/levantamento-app.js?v=20261213-relatorio-clareza",
-  "./core/levantamento.css?v=20261213-relatorio-clareza",
-  "./core/levantamento.html?v=20261213-relatorio-clareza",
+  "./core/finance-core.js?v=20261213-total-metodos",
+  "./core/ocr-print.js?v=20261213-total-metodos",
+  "./core/levantamento-app.js?v=20261213-total-metodos",
+  "./core/levantamento.css?v=20261213-total-metodos",
+  "./core/levantamento.html?v=20261213-total-metodos",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261213-relatorio-clareza",
+  "./host/pages/pages-bootstrap.js?v=20261213-total-metodos",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",
