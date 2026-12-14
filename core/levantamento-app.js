@@ -1035,7 +1035,12 @@
          normalizado (sem duplicar "|" digitado na mão). */
       function bindDetailSeparator(input, onCommit) {
         if (!input) return;
+        /* texto completo no título: a caixa corta a exibição pela
+           largura, mas o dado inteiro fica visível ao passar o
+           mouse e ao editar — nada é truncado */
+        input.title = input.value || "";
         input.addEventListener("input", () => {
+          input.title = input.value || "";
           const value = input.value;
           if (/[^\s|] {2}$/.test(value)) {
             input.value = value.replace(/ {2}$/, " | ");
@@ -1044,6 +1049,7 @@
         input.addEventListener("blur", () => {
           const normalized = Core.normalizeDetailSeparators(input.value);
           if (normalized !== input.value) input.value = normalized;
+          input.title = input.value || "";
           if (onCommit) onCommit();
         });
       }
@@ -1440,11 +1446,11 @@
               </div>
               <div class="import-field import-field-supplier">
                 <label>${isReceiptImport ? "Cliente / Origem" : "Fornecedor"}</label>
-                <input type="text" maxlength="300" class="${ensureDetailParts(row).supplier ? "" : "ocr-field-missing"}" data-import-field="supplier" value="${escapeHTML(row.supplier || "")}">
+                <input type="text" maxlength="300" class="${ensureDetailParts(row).supplier ? "" : "ocr-field-missing"}" data-import-field="supplier" title="${escapeHTML(row.supplier || "")}" value="${escapeHTML(row.supplier || "")}">
               </div>
               <div class="import-field import-field-history">
                 <label>Histórico</label>
-                <input type="text" maxlength="300" data-import-field="history" value="${escapeHTML(row.history || "")}">
+                <input type="text" maxlength="300" data-import-field="history" title="${escapeHTML(row.history || "")}" value="${escapeHTML(row.history || "")}">
               </div>
               ${isReceiptImport ? `<div class="import-field import-field-status">
                 <label>Confirmado</label>
@@ -1705,7 +1711,7 @@
                 <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(receipt.amount))}"${isExternalItem(receipt) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
               </td>
               <td class="description-cell" data-label="Cliente / Origem | Histórico">
-                <div class="detail-fields"><input aria-label="Cliente / Origem" type="text" maxlength="300" placeholder="Cliente / Origem" data-field="supplier" value="${escapeHTML(ensureDetailParts(receipt).supplier || "")}"${isExternalItem(receipt) ? " readonly" : ""}><input aria-label="Histórico do recebimento" type="text" maxlength="300" placeholder="Histórico" data-field="history" value="${escapeHTML(receipt.history || "")}"${isExternalItem(receipt) ? " readonly" : ""}></div>
+                <div class="detail-fields"><input aria-label="Cliente / Origem" type="text" maxlength="300" placeholder="Cliente / Origem" data-field="supplier" title="${escapeHTML(ensureDetailParts(receipt).supplier || "")}" value="${escapeHTML(ensureDetailParts(receipt).supplier || "")}"${isExternalItem(receipt) ? " readonly" : ""}><input aria-label="Histórico do recebimento" type="text" maxlength="300" placeholder="Histórico" data-field="history" title="${escapeHTML(receipt.history || "")}" value="${escapeHTML(receipt.history || "")}"${isExternalItem(receipt) ? " readonly" : ""}></div>
                 ${externalBadge(receipt)}
               </td>
               <td class="col-center" data-label="Confirmado">
@@ -2016,8 +2022,8 @@
               </td>
               <td class="description-cell" data-label="Fornecedor | Histórico">
                 <div class="detail-fields">
-                  <input aria-label="Fornecedor" type="text" maxlength="300" placeholder="Fornecedor" data-field="supplier" value="${escapeHTML(ensureDetailParts(payment).supplier || "")}"${isExternalItem(payment) ? " readonly" : ""}>
-                  <input aria-label="Histórico" type="text" maxlength="300" placeholder="Histórico" data-field="history" value="${escapeHTML(payment.history || "")}"${isExternalItem(payment) ? " readonly" : ""}>
+                  <input aria-label="Fornecedor" type="text" maxlength="300" placeholder="Fornecedor" data-field="supplier" title="${escapeHTML(ensureDetailParts(payment).supplier || "")}" value="${escapeHTML(ensureDetailParts(payment).supplier || "")}"${isExternalItem(payment) ? " readonly" : ""}>
+                  <input aria-label="Histórico" type="text" maxlength="300" placeholder="Histórico" data-field="history" title="${escapeHTML(payment.history || "")}" value="${escapeHTML(payment.history || "")}"${isExternalItem(payment) ? " readonly" : ""}>
                 </div>
                 ${externalBadge(payment)}
               </td>
