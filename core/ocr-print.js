@@ -197,10 +197,11 @@
     ]);
     ignore(null, 0, "other", knownReason, [
       "codigo", "cod", "numero", "documento", "doc", "parcela",
-      "plano de contas", "plano", "centro de custo", "centro",
+      "plano de contas", "plano de conta", "plano",
+      "centro de custo", "centro de custos", "centro", "correntista",
       "ccusto", "categoria", "banco", "conta", "conta bancaria",
       "metodo", "forma de pagamento", "forma", "criado por",
-      "criador", "anexo", "acoes", "acao", "id", "referencia",
+      "criador", "anexo", "anexos", "anexo s", "acoes", "acao", "id", "referencia",
       "nosso numero", "agencia", "carteira", "tipo", "empresa",
       "filial", "unidade", "responsavel", "vendedor", "saldo",
       "metodo de pagamento", "remessa"

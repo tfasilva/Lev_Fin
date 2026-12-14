@@ -373,7 +373,9 @@
               receipts: [],
               startDate: "",
               endDate: "",
-              referenceTime: ""
+              referenceTime: "",
+              periodManual: false,
+              copiedAtISO: ""
             };
           })
         };
@@ -577,6 +579,10 @@
 
         const balanceCents = Number.isSafeInteger(company.balanceCents) ? company.balanceCents : Core.centsFromValue(balance);
         const normalized = { name, bankName, balance: balanceCents / 100, balanceCents, payments, receipts, startDate, endDate, referenceTime };
+        if (typeof company.periodManual === "boolean") normalized.periodManual = company.periodManual;
+        if (typeof company.copiedAtISO === "string" && !Number.isNaN(Date.parse(company.copiedAtISO))) {
+          normalized.copiedAtISO = new Date(company.copiedAtISO).toISOString();
+        }
         if (typeof company.balanceUpdatedAt === "string" && company.balanceUpdatedAt.length <= 64) {
           normalized.balanceUpdatedAt = company.balanceUpdatedAt;
         }
@@ -965,12 +971,24 @@
         return isoDate ? isoDate[0] : "";
       }
 
+      /* Lançamento manual indica como o Master paga, no formato exato
+         do Thiago (13/12/2026): "📝 Lançamento Manual - Por Pix" ou
+         "📝 Lançamento Manual - Por Boleto". Sem tipo escolhido
+         (Fila Lanç.), não inventa sufixo. */
+      function manualTypeSuffix(payment) {
+        if (paymentRemittanceType(payment) !== "manual") return "";
+        const manualType = String((payment && payment.manualType) || "").trim();
+        if (/^pix$/i.test(manualType)) return " - Por Pix";
+        if (/^boleto$/i.test(manualType)) return " - Por Boleto";
+        return "";
+      }
+
       function remittanceLabel(payment) {
         const type = paymentRemittanceType(payment);
         const cfg = getRemittanceMethodConfig(type);
         if (!cfg) return type || "|";
         const base = cfg.label.replace(/^[^\p{L}\p{N}]+/u, "").trim() || cfg.label;
-        if (!cfg.requiresDate) return base;
+        if (!cfg.requiresDate) return base + manualTypeSuffix(payment);
         const date = paymentRemittanceDate(payment);
         return `${base}${date ? ` - ${dateShort(date)}` : ""}`;
       }
@@ -1050,20 +1068,37 @@
         return cents === null ? null : cents / 100;
       }
 
+      function companyMovementDates(company) {
+        return [
+          ...((company && company.payments) || []).map((payment) => payment.dueDate),
+          ...getCompanyReceipts(company || {}).map((receipt) => receipt.date)
+        ].filter((date) => Core.isValidISODate(date));
+      }
+
+      /* Período automático (regra do Thiago, 13/12/2026): data inicial
+         na primeira data lançada e data final na última data lançada ou
+         até a sexta-feira da semana, o que for maior. Só sincroniza a
+         empresa do rascunho atual — histórico/backup não é reescrito.
+         Ajuste manual nas datas marca periodManual e a regra para de
+         mexer até ele tocar em "Período automático". Sem lançamento,
+         mantém o período atual. */
       function autoAdjustCompanyPeriod(company) {
-        if (!company) return;
-        if (company.startDate && company.endDate) return;
-        const validDates = [
-          ...(company.payments || []).map((p) => p.dueDate),
-          ...getCompanyReceipts(company).map((r) => r.date)
-        ].filter((d) => Core.isValidISODate(d)).sort();
-        if (!validDates.length) return;
-        if (!company.startDate) company.startDate = validDates[0];
-        if (!company.endDate) company.endDate = validDates[validDates.length - 1];
-        if (state.draft && state.draft.companies[state.activeCompany] === company) {
-          $("startDate").value = company.startDate;
-          $("endDate").value = company.endDate;
+        if (!company || company.periodManual === true) return false;
+        if (!state.draft || !state.draft.companies.includes(company)) return false;
+        const auto = Core.autoPeriodForDates(companyMovementDates(company));
+        if (!auto) return false;
+        const changed = company.startDate !== auto.startDate || company.endDate !== auto.endDate;
+        company.startDate = auto.startDate;
+        company.endDate = auto.endDate;
+        if (state.draft.companies[state.activeCompany] === company) {
+          state.draft.startDate = auto.startDate;
+          state.draft.endDate = auto.endDate;
+          const startInput = $("startDate");
+          const endInput = $("endDate");
+          if (startInput) startInput.value = auto.startDate;
+          if (endInput) endInput.value = auto.endDate;
         }
+        return changed;
       }
 
       function updatePeriodFromOcrRows(rows) {
@@ -1877,6 +1912,8 @@
           if (statusOrder !== 0) return statusOrder;
           const remOrder = remittanceSortOrder(a) - remittanceSortOrder(b);
           if (remOrder !== 0) return remOrder;
+          const manualOrder = manualTypeSuffix(a).localeCompare(manualTypeSuffix(b));
+          if (manualOrder !== 0) return manualOrder;
           return sortRows(a, b, state.paymentSort);
         });
 
@@ -1896,7 +1933,7 @@
           // Chave de subtotal por dia + situação + método no banco
           const remType = paymentRemittanceType(payment) || "";
           const isRemReq = statusRequiresRemittance(payment.status);
-          const methodKey = `${date}__${payment.status}__${isRemReq ? remType : "none"}`;
+          const methodKey = `${date}__${payment.status}__${isRemReq ? remType + manualTypeSuffix(payment) : "none"}`;
           dateMethodTotals.set(methodKey, (dateMethodTotals.get(methodKey) || 0) + amount);
         });
 
@@ -1918,11 +1955,11 @@
               <th class="col-title">Ações</th>
             </tr>` : "";
           const isLastOfDate = index === paymentsToRender.length - 1 || paymentsToRender[index + 1].dueDate !== payment.dueDate;
-          const currentMethodKey = `${payment.dueDate || ""}__${payment.status}__${needsRemittance ? remType : "none"}`;
+          const currentMethodKey = `${payment.dueDate || ""}__${payment.status}__${needsRemittance ? remType + manualTypeSuffix(payment) : "none"}`;
           const nextPayment = index < paymentsToRender.length - 1 ? paymentsToRender[index + 1] : null;
           const nextNeedsRem = nextPayment ? statusRequiresRemittance(nextPayment.status) : false;
           const nextRemType = nextPayment ? (paymentRemittanceType(nextPayment) || firstRemittanceId()) : "";
-          const nextMethodKey = nextPayment ? `${nextPayment.dueDate || ""}__${nextPayment.status}__${nextNeedsRem ? nextRemType : "none"}` : null;
+          const nextMethodKey = nextPayment ? `${nextPayment.dueDate || ""}__${nextPayment.status}__${nextNeedsRem ? nextRemType + manualTypeSuffix(nextPayment) : "none"}` : null;
           const isLastOfMethod = currentMethodKey !== nextMethodKey;
 
           const methodSubtotal = dateMethodTotals.get(currentMethodKey) || 0;
@@ -2247,24 +2284,29 @@
             const balUpdatedEl = $("balanceUpdatedAt");
             if (balUpdatedEl) balUpdatedEl.textContent = `Atualizado em ${company.balanceUpdatedAt}`;
           }
-          company.startDate = $("startDate").value;
-          company.endDate = $("endDate").value;
+          if (company.periodManual === true) {
+            company.startDate = $("startDate").value;
+            company.endDate = $("endDate").value;
+          } else {
+            autoAdjustCompanyPeriod(company);
+          }
           company.referenceTime = $("referenceTime").value;
         }
       }
 
       function readMetadata() {
         if (!state.draft) return;
-        state.draft.startDate = $("startDate").value;
-        state.draft.endDate = $("endDate").value;
-        state.draft.referenceTime = $("referenceTime").value;
-        // Período individual por empresa (lançamento individual)
         const activeCompany = state.draft.companies[state.activeCompany];
-        if (activeCompany) {
+        if (activeCompany && activeCompany.periodManual === true) {
           activeCompany.startDate = $("startDate").value;
           activeCompany.endDate = $("endDate").value;
-          activeCompany.referenceTime = $("referenceTime").value;
+        } else if (activeCompany) {
+          autoAdjustCompanyPeriod(activeCompany);
         }
+        if (activeCompany) activeCompany.referenceTime = $("referenceTime").value;
+        state.draft.startDate = activeCompany ? activeCompany.startDate || $("startDate").value : $("startDate").value;
+        state.draft.endDate = activeCompany ? activeCompany.endDate || $("endDate").value : $("endDate").value;
+        state.draft.referenceTime = $("referenceTime").value;
         readActiveCompany();
       }
 
@@ -2763,8 +2805,15 @@
             return (rank[a.status] ?? 9) - (rank[b.status] ?? 9);
           });
           const line = (payment) => {
-            const methodText = statusRequiresRemittance(payment.status)
-              ? remittanceLabel(payment)
+            /* Método com ícone e formato exato do manual
+               ("📝 Lançamento Manual - Por Pix/Boleto"), como no
+               relatório do WhatsApp. */
+            const methodConfig = statusRequiresRemittance(payment.status)
+              ? getRemittanceMethodConfig(paymentRemittanceType(payment)) : null;
+            const remittanceDate = methodConfig && methodConfig.requiresDate
+              ? paymentRemittanceDate(payment) : "";
+            const methodText = methodConfig
+              ? `${methodConfig.label}${manualTypeSuffix(payment)}${remittanceDate ? ` - ${dateBR(remittanceDate)}` : ""}`
               : `${getStatusConfig(payment.status).label || statusLabel(payment)} (não se aplica)`;
             return `
             <tr class="${statusClass(payment)}">
@@ -2775,8 +2824,7 @@
             </tr>`;
           };
           const totalsBy = (list) => list.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0) / 100;
-          const pending = payments.filter((p) => statusCountAs(p.status) === "open");
-          const settled = payments.filter((p) => statusCountAs(p.status) !== "open");
+          const byKind = (kind) => payments.filter((p) => statusCountAs(p.status) === kind);
           const footer = (list, label) => {
             if (!list.length) return "";
             return `<tr class="pdf-subtotal-row"><td colspan="3">${escapeHTML(label)}</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(list))}</td></tr>`;
@@ -2786,8 +2834,9 @@
               <thead><tr><th class="pdf-col-amount">Valor</th><th>Fornecedor | Histórico</th><th class="pdf-col-status">Situação</th><th class="pdf-col-method">Método / Remessa</th></tr></thead>
               <tbody>${sorted.map(line).join("")}</tbody>
               <tfoot>
-                ${footer(settled, "Subtotal autorizados/pagos")}
-                ${footer(pending, "Subtotal a autorizar/confirmação")}
+                ${footer(byKind("paid"), "✅ Pago")}
+                ${footer(byKind("authorized"), "✳️ Autorizado")}
+                ${footer(byKind("open"), "✴️ A Autorizar")}
                 <tr class="pdf-total-row"><td colspan="3">Total do dia</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(payments))}</td></tr>
               </tfoot>
             </table>`;
@@ -2807,6 +2856,34 @@
           </div>`;
         }).join("");
 
+        /* Cards de totais do PDF: Recebimentos/Projetado só quando
+           houver recebimentos, como no relatório aprovado. A grade
+           flexível estica a última linha, sem card órfão nem espaço
+           sobrando à direita. */
+        const kpiCards = (summary, hasReceipts) => `
+              <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">Saldo bancário atual</span><strong class="pdf-kpi-value">${formatCentsBR(summary.balanceCents)}</strong></div>
+              <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCentsBR(summary.payableCents)}</strong></div>
+              <div class="pdf-kpi-card tone-open"><span class="pdf-kpi-label">Total em Aberto</span><strong class="pdf-kpi-value">${formatCentsBR(summary.openForBalanceCents)}</strong></div>
+              <div class="pdf-kpi-card tone-paid"><span class="pdf-kpi-label">Total Pago</span><strong class="pdf-kpi-value">${formatCentsBR(summary.paidCents)}</strong></div>
+              ${hasReceipts ? `<div class="pdf-kpi-card tone-receipt-pdf"><span class="pdf-kpi-label">Recebimentos Previstos</span><strong class="pdf-kpi-value">${formatCentsBR(summary.receiptsCents)}</strong></div>` : ""}
+              <div class="pdf-kpi-card tone-final ${moneyClass(summary.afterOpenCents)}"><span class="pdf-kpi-label">Saldo após pagamentos em aberto</span><strong class="pdf-kpi-value">${formatCentsBR(summary.afterOpenCents)}</strong></div>
+              ${hasReceipts ? `<div class="pdf-kpi-card tone-final ${moneyClass(summary.projectedCents)}"><span class="pdf-kpi-label">Saldo projetado com recebimentos</span><strong class="pdf-kpi-value">${formatCentsBR(summary.projectedCents)}</strong></div>` : ""}`;
+        const companyHasReceipts = (company) => companyDayData(company).byDate.some((day) => day.receipts.length);
+        const companyHasMovement = (company) => companyDayData(company).byDate.some((day) => day.payments.length || day.receipts.length);
+        /* Observação do saldo por data, mesma do WhatsApp, sem a
+           formatação de texto (negrito/itálico viram HTML simples). */
+        const observationForCompany = (company) => {
+          const days = companyDayData(company).byDate.map((day) => ({
+            date: day.date,
+            hasMovement: Boolean(day.payments.length || day.receipts.length),
+            balanceAfterCents: day.balanceAfterCents
+          }));
+          if (!days.some((day) => day.hasMovement)) return "";
+          const items = Core.whatsappBalanceObservationLines(days)
+            .map((line) => `<li>${escapeHTML(line.replace(/[*_]/g, ""))}</li>`).join("");
+          return `<div class="pdf-observation"><h4>💰 Observação do saldo</h4><ul>${items}</ul></div>`;
+        };
+
         const generatedAt = new Date().toLocaleString("pt-BR");
         const companyPeriods = companies.map((company) => getCompanyPeriod(company)).filter((period) => period.startDate && period.endDate);
         const generalStart = companyPeriods.map((period) => period.startDate).sort()[0] || state.draft.startDate;
@@ -2825,14 +2902,7 @@
 
           <section class="pdf-section-block">
             <h3 class="pdf-section-title">Consolidado</h3>
-            <div class="pdf-kpi-row">
-              <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">Saldo bancário atual</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.balanceCents)}</strong></div>
-              <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.payableCents)}</strong></div>
-              <div class="pdf-kpi-card tone-open"><span class="pdf-kpi-label">Total em Aberto</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.openForBalanceCents)}</strong></div>
-              <div class="pdf-kpi-card tone-paid"><span class="pdf-kpi-label">Total Pago</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.paidCents)}</strong></div>
-              <div class="pdf-kpi-card tone-receipt-pdf"><span class="pdf-kpi-label">Recebimentos Previstos</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.receiptsCents)}</strong></div>
-              <div class="pdf-kpi-card tone-final ${moneyClass(consolidated.afterOpenCents)}"><span class="pdf-kpi-label">Saldo após pagamentos em aberto</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.afterOpenCents)}</strong></div>
-              <div class="pdf-kpi-card tone-final ${moneyClass(consolidated.projectedCents)}"><span class="pdf-kpi-label">Saldo projetado com recebimentos</span><strong class="pdf-kpi-value">${formatCentsBR(consolidated.projectedCents)}</strong></div>
+            <div class="pdf-kpi-row">${kpiCards(consolidated, companies.some(companyHasReceipts))}
             </div>
           </section>
 
@@ -2840,23 +2910,33 @@
             ${companies.map((company, index) => {
               const summary = companyFinance(company);
               const companyPeriod = getCompanyPeriod(company);
-              return `<article class="pdf-company-section">
-                <div class="pdf-company-header">
+              const header = `<div class="pdf-company-header">
                   <div>
                     <h2>${index + 1}. ${escapeHTML(company.name || `Empresa ${index + 1}`)}</h2>
-                    <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · ${escapeHTML(companyPeriod.referenceTime)}` : ""}</p>
+                    <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · Corte ${escapeHTML(companyPeriod.referenceTime)}` : ""}</p>
                   </div>
+                </div>`;
+              /* Empresa sem lançamento continua no relatório, mas
+                 compacta: cabeçalho e uma linha de resumo, sem grade
+                 de cards alongando o PDF. */
+              const outOfPeriod = summary.outOfPeriodPayments + summary.outOfPeriodReceipts;
+              const outNote = outOfPeriod ? `<p class="pdf-out-note">⚠️ ${outOfPeriod} lançamento${outOfPeriod === 1 ? "" : "s"} fora do período não entra${outOfPeriod === 1 ? "" : "m"} nestes totais.</p>` : "";
+              if (!companyHasMovement(company)) {
+                return `<article class="pdf-company-section pdf-company-compact">
+                ${header}
+                ${outNote}
+                <p class="pdf-compact-summary">Sem lançamentos no período. · Saldo bancário atual: <strong>${formatCentsBR(summary.balanceCents)}</strong> · Total Geral: <strong>${formatCentsBR(summary.payableCents)}</strong></p>
+              </article>`;
+              }
+              return `<article class="pdf-company-section">
+                <div class="pdf-company-head">
+                ${header}
+                <div class="pdf-kpi-row pdf-kpi-row-company">${kpiCards(summary, companyHasReceipts(company))}
                 </div>
-                <div class="pdf-kpi-row pdf-kpi-row-company">
-                  <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">Saldo bancário atual</span><strong class="pdf-kpi-value">${formatCentsBR(summary.balanceCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCentsBR(summary.payableCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-open"><span class="pdf-kpi-label">Total em Aberto</span><strong class="pdf-kpi-value">${formatCentsBR(summary.openForBalanceCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-paid"><span class="pdf-kpi-label">Total Pago</span><strong class="pdf-kpi-value">${formatCentsBR(summary.paidCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-receipt-pdf"><span class="pdf-kpi-label">Recebimentos Previstos</span><strong class="pdf-kpi-value">${formatCentsBR(summary.receiptsCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-final ${moneyClass(summary.afterOpenCents)}"><span class="pdf-kpi-label">Saldo após pagamentos em aberto</span><strong class="pdf-kpi-value">${formatCentsBR(summary.afterOpenCents)}</strong></div>
-                  <div class="pdf-kpi-card tone-final ${moneyClass(summary.projectedCents)}"><span class="pdf-kpi-label">Saldo projetado com recebimentos</span><strong class="pdf-kpi-value">${formatCentsBR(summary.projectedCents)}</strong></div>
                 </div>
+                ${outNote}
                 <div class="pdf-dates">${datesForCompany(company) || '<div class="pdf-empty">Sem lançamentos no período.</div>'}</div>
+                ${observationForCompany(company)}
               </article>`;
             }).join("")}
           </section>`;
@@ -2866,15 +2946,19 @@
       function printSelectedCompanies() {
         const selectedIndexes = [...$("pdfCompanyOptions").querySelectorAll("input:checked")].map((input) => Number(input.value));
         if (!selectedIndexes.length) throw new Error("Selecione pelo menos uma empresa para gerar o PDF.");
+        /* Gerar o PDF é enviar: carimba o horário de cópia das
+           empresas selecionadas, como copiar/WhatsApp. */
+        const stampWhen = new Date();
+        selectedIndexes.forEach((index) => stampCompanyCopyTime(state.draft.companies[index], stampWhen));
         renderPdfArea(selectedIndexes);
         $("pdfDialog").close();
         const printWindow = window.open("", "_blank");
         if (!printWindow) throw new Error("O navegador bloqueou a janela de impressão. Permita pop-ups para gerar o PDF.");
         const footerText = "Site Criado por Thiago de Freitas (contato: tfasilva92@gmail.com)";
         const printStyles = `
-          @page { size: A4; margin: 10mm 10mm 16mm 10mm; }
+          @page { size: A4; margin: 12mm 12mm 16mm 12mm; }
           * { box-sizing: border-box; }
-          body { margin: 0; color: #10231d; background: #fff; font-family: "Segoe UI", Arial, sans-serif; font-size: 11px; line-height: 1.4; }
+          body { margin: 0; padding: 0 2mm; color: #10231d; background: #fff; font-family: "Segoe UI", Arial, sans-serif; font-size: 11px; line-height: 1.4; }
           h1 { margin: 0; font-size: 24px; color: #0f2a22; letter-spacing: -.02em; }
           h2 { margin: 0; font-size: 17px; color: #12362b; }
           h3 { margin: 0; }
@@ -2884,11 +2968,11 @@
           .pdf-report-meta { text-align: right; color: #5b7268; font-size: 10.5px; display: flex; flex-direction: column; gap: 2px; }
           .pdf-section-block { margin-bottom: 14px; }
           .pdf-section-title { font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: #35584a; margin: 0 0 8px; }
-          .pdf-kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+          .pdf-kpi-row { display: flex; flex-wrap: wrap; gap: 8px; }
           .pdf-kpi-card.tone-receipt-pdf { background: #eaf2ff; border-color: #bfd4ff; border-left-color: #2563eb; }
           .pdf-kpi-card.tone-receipt-pdf .pdf-kpi-label, .pdf-kpi-card.tone-receipt-pdf .pdf-kpi-value { color: #1e40af; }
           .pdf-kpi-row-company { margin-bottom: 10px; }
-          .pdf-kpi-card { border: 1px solid #d6e2dc; border-radius: 10px; padding: 10px 12px; background: #f7faf8; border-left: 5px solid #9bb8ab; break-inside: avoid; }
+          .pdf-kpi-card { flex: 1 1 150px; display: flex; flex-direction: column; justify-content: center; text-align: center; border: 1px solid #d6e2dc; border-radius: 10px; padding: 10px 12px; background: #f7faf8; border-left: 5px solid #9bb8ab; break-inside: avoid; page-break-inside: avoid; }
           .pdf-kpi-label { display: block; font-size: 10px; color: #4f685d; text-transform: uppercase; letter-spacing: .3px; margin-bottom: 4px; font-weight: 700; }
           .pdf-kpi-value { font-size: 15px; color: #10231d; font-weight: 800; }
           .pdf-kpi-card.tone-balance { background: #eaf3ff; border-color: #bfd4ff; border-left-color: #2563eb; }
@@ -2907,12 +2991,21 @@
           .pdf-negative { color: #991b1b; }
           .pdf-company-list { display: block; }
           .pdf-company-section { margin: 0 0 14px; break-inside: auto; page-break-inside: auto; }
+          .pdf-company-head { break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; }
+          .pdf-company-compact { break-inside: avoid; page-break-inside: avoid; }
+          .pdf-company-compact .pdf-company-header { border-radius: 8px 8px 0 0; margin-bottom: 0; }
+          .pdf-compact-summary { padding: 7px 10px; border: 1px solid #dfe9e3; border-top: none; border-radius: 0 0 8px 8px; color: #415a51; }
+          .pdf-observation { margin-top: 8px; padding: 8px 10px; border: 1px solid #dfe9e3; border-radius: 6px; background: #f8fbfa; break-inside: avoid; page-break-inside: avoid; }
+          .pdf-observation h4 { margin: 0 0 4px; font-size: 11px; color: #153d31; }
+          .pdf-observation ul { margin: 0; padding-left: 16px; }
+          .pdf-observation li { margin: 2px 0; }
+          .pdf-out-note { margin: 6px 0; padding: 6px 10px; border: 1px solid #f2d7a2; border-radius: 6px; background: #fff7e6; color: #92400e; font-weight: 600; }
           .pdf-company-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 8px; padding: 8px 10px; background: #12362b; color: #fff; border-radius: 8px 8px 0 0; break-inside: avoid; page-break-inside: avoid; }
           .pdf-company-header h2 { color: #fff; }
           .pdf-company-period { margin-top: 2px; font-size: 11px; color: #d8ebe3; }
           .pdf-dates { display: block; }
           .pdf-date-group { margin: 8px 0; border: 1px solid #dfe9e3; border-radius: 6px; overflow: hidden; break-inside: auto; page-break-inside: auto; }
-          .pdf-date-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 10px; background: #edf5f0; color: #153d31; font-weight: 700; border-bottom: 1px solid #dfe9e3; break-inside: avoid; page-break-inside: avoid; }
+           .pdf-date-heading { break-after: avoid; page-break-after: avoid; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 10px; background: #edf5f0; color: #153d31; font-weight: 700; border-bottom: 1px solid #dfe9e3; break-inside: avoid; page-break-inside: avoid; }
           .pdf-date-meta { font-weight: 600; font-size: 10.5px; color: #35584a; }
           .pdf-table { width: 100%; border-collapse: collapse; font-size: 10.5px; table-layout: fixed; }
           .pdf-table th, .pdf-table td { border-bottom: 1px solid #e6ece8; padding: 6px 8px; text-align: left; vertical-align: top; }
@@ -3038,25 +3131,17 @@
       const WHATSAPP_SEPARATOR = "────────────────────";
 
       function formatNoMovementLine(date) {
-        return `➡️ *PARA ${dateBR(date)}:* 🆗 Sem movimentação.`;
+        return `➡️ *PARA ${dateBR(date)}:* Sem movimentação.`;
       }
 
       function getCompanyPeriod(company) {
-        const paymentDates = [
-          ...(company.payments || []).map((p) => p.dueDate),
-          ...getCompanyReceipts(company).map((r) => r.date)
-        ].filter(Boolean).sort();
-        const firstCreatedPayment = (company.payments || [])
-          .filter((payment) => payment.createdAt)
-          .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))[0];
-        const firstCreatedTime = firstCreatedPayment?.createdAt
-          ? new Date(firstCreatedPayment.createdAt).toTimeString().slice(0, 5)
-          : "";
-        // Período individual da empresa tem prioridade; cai para o geral se vazio
+        autoAdjustCompanyPeriod(company);
+        const paymentDates = companyMovementDates(company).sort();
+        // Automático segue os lançamentos; manual preserva o ajuste dele.
         return {
           startDate: company.startDate || paymentDates[0] || state.draft.startDate,
           endDate: company.endDate || paymentDates[paymentDates.length - 1] || state.draft.endDate,
-          referenceTime: company.referenceTime || firstCreatedTime || state.draft.referenceTime
+          referenceTime: company.referenceTime || state.draft.referenceTime || ""
         };
       }
 
@@ -3154,10 +3239,10 @@
             const needsRemittance = statusRequiresRemittance(payment.status);
             const type = needsRemittance ? paymentRemittanceType(payment) : "";
             const remittanceDate = needsRemittance && methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
-            const key = `${payment.status}_${type}_${remittanceDate}`;
+            const key = `${payment.status}_${type}${manualTypeSuffix(payment)}_${remittanceDate}`;
             if (!groupsByKey.has(key)) {
               const methodConfig = type ? getRemittanceMethodConfig(type) : null;
-              const label = `${getStatusConfig(payment.status).label}${methodConfig ? " · " + methodConfig.label : ""}${remittanceDate ? " " + dateBR(remittanceDate) : ""}`;
+              const label = `${getStatusConfig(payment.status).label}${methodConfig ? " · " + methodConfig.label + manualTypeSuffix(payment) : ""}${remittanceDate ? " " + dateBR(remittanceDate) : ""}`;
               groupsByKey.set(key, {
                 kind: statusCountAs(payment.status),
                 label,
@@ -3226,7 +3311,7 @@
           ...focus.payments.map((payment) => {
             const methodConfig = statusRequiresRemittance(payment.status)
               ? getRemittanceMethodConfig(paymentRemittanceType(payment)) : null;
-            const methodLabel = methodConfig ? methodConfig.label.replace(/^\S+\s+/, "") : "";
+            const methodLabel = methodConfig ? methodConfig.label.replace(/^\S+\s+/, "") + manualTypeSuffix(payment) : "";
             const statusLabel = getStatusConfig(payment.status).label.replace(/^\S+\s+/, "");
             return {
               cents: Core.amountCentsOf(payment),
@@ -3238,8 +3323,18 @@
         ] : [];
         const shown = items.slice(0, 8);
         const hasReceipts = byDate.some((day) => day.receipts.length);
+        /* Subtotais do dia em foco por situação, só os que existem,
+           como no relatório de texto. */
+        const focusKindCents = (kind) => focus ? focus.payments
+          .filter((payment) => statusCountAs(payment.status) === kind)
+          .reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0) : 0;
+        const focusSubtotals = [
+          ["✅ Pago", focusKindCents("paid")],
+          ["✳️ Autorizado", focusKindCents("authorized")],
+          ["✴️ A Autorizar", focusKindCents("open")]
+        ].filter(([, cents]) => cents);
         const width = 1080;
-        const height = (hasReceipts ? 1180 : 1006) + shown.length * 64 + (items.length > shown.length ? 56 : 0);
+        const height = (hasReceipts ? 1226 : 1052) + shown.length * 64 + (items.length > shown.length ? 56 : 0) + (focusSubtotals.length ? 54 : 0);
         const canvas = document.createElement("canvas");
         canvas.width = width; canvas.height = height;
         const ctx = canvas.getContext("2d");
@@ -3263,6 +3358,9 @@
         ctx.fillText(companyName.slice(0, 34), 56, y); y += 52;
         const bank = getCompanyBankName(company);
         if (bank) { ctx.fillStyle = muted; ctx.font = "500 34px system-ui, sans-serif"; ctx.fillText(bank.slice(0, 44), 56, y); y += 30; }
+        const cardPeriod = getCompanyPeriod(company);
+        ctx.fillStyle = muted; ctx.font = "500 32px system-ui, sans-serif";
+        ctx.fillText(`Período: ${dateBR(cardPeriod.startDate)} a ${dateBR(cardPeriod.endDate)}${cardPeriod.referenceTime ? " · Corte " + cardPeriod.referenceTime : ""}`, 56, y + 16); y += 46;
         y += 26;
         const balanceBox = (label, cents, color) => {
           ctx.fillStyle = "#f2f6fc"; ctx.strokeStyle = line; ctx.lineWidth = 2;
@@ -3307,6 +3405,10 @@
           y += 56; ctx.fillStyle = muted; ctx.font = "500 32px system-ui, sans-serif";
           ctx.fillText(`+ ${items.length - shown.length} lançamento(s) no relatório completo`, 56, y);
         }
+        if (focusSubtotals.length) {
+          y += 54; ctx.fillStyle = ink; ctx.font = "600 32px system-ui, sans-serif";
+          ctx.fillText(focusSubtotals.map(([label, cents]) => `${label}: ${formatCentsBR(cents)}`).join("  ·  "), 56, y);
+        }
         y = height - 64;
         ctx.fillStyle = muted; ctx.font = "500 30px system-ui, sans-serif";
         ctx.fillText("LevFin · Levantamento Financeiro", 56, y);
@@ -3321,6 +3423,8 @@
       async function shareCompanyCard() {
         const company = state.draft && state.draft.companies[state.activeCompany];
         if (!company) return;
+        stampCompanyCopyTime(company);
+        updateWhatsAppPreview(); scheduleAutoSave();
         const blob = await buildCompanyCardBlob(company, state.activeCompany);
         const fileName = `levantamento-${(company.name || "empresa").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`;
         const preview = $("companyCardPreview");
@@ -3343,17 +3447,39 @@
         notify("Cartão baixado em imagem. Anexe no WhatsApp para enviar.");
       }
 
+      /* Horário de referência = hora em que ele copiou os dados da
+         empresa para enviar (regra do Thiago, 13/12/2026). Copiar,
+         enviar pelo WhatsApp, baixar o .txt ou compartilhar o cartão
+         carimba copiedAtISO/referenceTime naquele momento; a prévia
+         mostra o último carimbo (antes da primeira cópia, a hora
+         atual como provisória) e a próxima cópia atualiza. */
+      function stampCompanyCopyTime(company, when = new Date()) {
+        if (!company) return when;
+        company.copiedAtISO = when.toISOString();
+        company.referenceTime = when.toTimeString().slice(0, 5);
+        if (state.draft && state.draft.companies[state.activeCompany] === company) {
+          state.draft.referenceTime = company.referenceTime;
+          const input = $("referenceTime");
+          if (input) input.value = company.referenceTime;
+        }
+        return when;
+      }
+
+      function stampAllCompaniesCopyTime(when = new Date()) {
+        (state.draft ? state.draft.companies : []).forEach((company) => stampCompanyCopyTime(company, when));
+        if (state.draft) state.draft.referenceTime = when.toTimeString().slice(0, 5);
+        return when;
+      }
+
       function formatWhatsAppPeriodHeader(company = null) {
         const period = company ? getCompanyPeriod(company) : state.draft;
         const start = dateBR(period.startDate);
         const end = dateBR(period.endDate);
-        const now = new Date();
-        const nowDay = String(now.getDate()).padStart(2, "0");
-        const nowMonth = String(now.getMonth() + 1).padStart(2, "0");
-        const nowYear = String(now.getFullYear());
-        const nowHours = String(now.getHours()).padStart(2, "0");
-        const nowMinutes = String(now.getMinutes()).padStart(2, "0");
-        const dateTimeStr = `${nowDay}/${nowMonth}/${nowYear} | ${nowHours}:${nowMinutes}`;
+        const copiedAt = company && typeof company.copiedAtISO === "string"
+          ? new Date(company.copiedAtISO) : null;
+        const when = copiedAt && !Number.isNaN(copiedAt.getTime()) ? copiedAt : new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        const dateTimeStr = `${pad(when.getDate())}/${pad(when.getMonth() + 1)}/${when.getFullYear()} | ${pad(when.getHours())}:${pad(when.getMinutes())}`;
 
         const periodDatesStr = (start && end && start !== "|" && end !== "|")
           ? (start === end ? start : `${start} a ${end}`)
@@ -3390,7 +3516,9 @@
       }
 
       async function copyWhatsApp() {
+        stampAllCompaniesCopyTime();
         const text = formatWhatsApp();
+        updateWhatsAppPreview(); scheduleAutoSave();
         if (!navigator.clipboard || !navigator.clipboard.writeText) {
           throw new Error("A cópia automática não está disponível neste navegador. Use a opção 'Baixar .txt'.");
         }
@@ -3401,8 +3529,10 @@
       async function copyCompanyWhatsApp() {
         const company = state.draft && state.draft.companies[state.activeCompany];
         if (!company) return;
+        stampCompanyCopyTime(company);
         const header = state.activeCompany === 0 ? [...formatWhatsAppPeriodHeader(company), ""] : [];
         const text = [...header, ...formatCompanyWhatsApp(company, state.activeCompany)].join("\n");
+        updateWhatsAppPreview(); scheduleAutoSave();
         if (!navigator.clipboard || !navigator.clipboard.writeText) {
           throw new Error("A cópia automática não está disponível neste navegador.");
         }
@@ -3450,12 +3580,16 @@
       }
 
       function openWhatsApp() {
+        stampAllCompaniesCopyTime();
         const text = formatWhatsApp();
+        updateWhatsAppPreview(); scheduleAutoSave();
         window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
       }
 
       function downloadWhatsApp() {
+        stampAllCompaniesCopyTime();
         const text = formatWhatsApp();
+        updateWhatsAppPreview(); scheduleAutoSave();
         const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
@@ -3961,7 +4095,7 @@
         readActiveCompany();
         state.companies.push({ name: "", bankName: "" });
         state.draft.companies.push({ name: "", bankName: "", balance: 0,
-              balanceCents: 0, payments: [], receipts: [], startDate: "", endDate: "", referenceTime: "" });
+              balanceCents: 0, payments: [], receipts: [], startDate: "", endDate: "", referenceTime: "", periodManual: false, copiedAtISO: "" });
         renderCompanySettings();
         renderTabs();
         scheduleAutoSave();
@@ -4296,6 +4430,12 @@
             const value = event.target.value;
             if ((id === "startDate" || id === "endDate") && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
             if (id === "referenceTime" && value && !/^\d{2}:\d{2}$/.test(value)) return;
+            // Ajuste manual nas datas: a regra automática para de mexer
+            // nesta empresa até ele tocar em "Período automático".
+            if (id === "startDate" || id === "endDate") {
+              const active = state.draft && state.draft.companies[state.activeCompany];
+              if (active) active.periodManual = true;
+            }
             readMetadata();
             renderPayments();
             renderReceipts();
@@ -4303,6 +4443,18 @@
             updateWhatsAppPreview();
             scheduleAutoSave();
           });
+        });
+
+        const autoPeriodButton = $("autoPeriodButton");
+        if (autoPeriodButton) autoPeriodButton.addEventListener("click", () => {
+          const active = state.draft && state.draft.companies[state.activeCompany];
+          if (!active) return;
+          active.periodManual = false;
+          const changed = autoAdjustCompanyPeriod(active);
+          renderPayments(); renderReceipts(); renderOverview(); updateWhatsAppPreview(); scheduleAutoSave();
+          notify(changed || companyMovementDates(active).length
+            ? "Período automático: primeira data lançada até a última ou a sexta-feira."
+            : "Sem lançamento ainda: o período segue os lançamentos quando eles entrarem.");
         });
 
         $("searchPaymentsInput").addEventListener("input", (e) => {
@@ -4469,6 +4621,46 @@
           $("ocrStatus").textContent = "Importação cancelada.";
         });
 
+        /* Código de barras sem espaços: ferramenta rápida, não grava
+           em histórico/backup. Atualiza ao colar/digitar. */
+        const barcodeInput = $("barcodeInput");
+        const barcodeOutput = $("barcodeOutput");
+        const barcodeCount = $("barcodeCount");
+        const barcodeCopyButton = $("barcodeCopyButton");
+        const barcodeClearButton = $("barcodeClearButton");
+        if (barcodeInput && barcodeOutput) {
+          const updateBarcode = () => {
+            const cleaned = Core.cleanBarcode(barcodeInput.value);
+            barcodeOutput.value = cleaned;
+            const digits = (cleaned.match(/\d/g) || []).length;
+            if (barcodeCount) barcodeCount.textContent = cleaned ? `${digits} dígito${digits === 1 ? "" : "s"}` : "";
+            if (barcodeCopyButton) barcodeCopyButton.disabled = !cleaned;
+          };
+          barcodeInput.addEventListener("input", updateBarcode);
+          if (barcodeClearButton) barcodeClearButton.addEventListener("click", () => {
+            barcodeInput.value = "";
+            updateBarcode();
+            barcodeInput.focus();
+          });
+          if (barcodeCopyButton) barcodeCopyButton.addEventListener("click", async () => {
+            const cleaned = barcodeOutput.value;
+            if (!cleaned) return;
+            try {
+              if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
+              await navigator.clipboard.writeText(cleaned);
+            } catch (error) {
+              barcodeOutput.focus();
+              barcodeOutput.select();
+              showError(error);
+              return;
+            }
+            const original = barcodeCopyButton.textContent;
+            barcodeCopyButton.textContent = "Copiado ✓";
+            setTimeout(() => { barcodeCopyButton.textContent = original; }, 1800);
+          });
+          updateBarcode();
+        }
+
         $("newReportButton").addEventListener("click", startNewReport);
         const refreshExternalButton = $("refreshExternalButton");
         if (refreshExternalButton) refreshExternalButton.addEventListener("click", () => refreshExternalDay());
@@ -4480,7 +4672,9 @@
         $("copyPreviewHeaderButton").addEventListener("click", async () => {
           const company = state.draft && state.draft.companies[state.activeCompany];
           if (!company) return;
+          stampCompanyCopyTime(company);
           const text = formatWhatsAppPeriodHeader(company).join("\n");
+          updateWhatsAppPreview(); scheduleAutoSave();
           if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
           await navigator.clipboard.writeText(text);
           notify("Cabeçalho do levantamento copiado!");
@@ -4489,7 +4683,9 @@
           const company = state.draft && state.draft.companies[state.activeCompany];
           if (!company) return;
           // Copia apenas os dados da empresa (corpo), sem o cabeçalho do período
+          stampCompanyCopyTime(company);
           const text = formatCompanyWhatsApp(company, state.activeCompany).join("\n");
+          updateWhatsAppPreview(); scheduleAutoSave();
           if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
           await navigator.clipboard.writeText(text);
           notify(`Dados da empresa ${company.name} copiados!`);
@@ -4497,7 +4693,9 @@
         $("copyPreviewObservationButton").addEventListener("click", async () => {
           const company = state.draft && state.draft.companies[state.activeCompany];
           if (!company) return;
+          stampCompanyCopyTime(company);
           const text = calculateCompanyObservation(company);
+          updateWhatsAppPreview(); scheduleAutoSave();
           if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("A cópia automática não está disponível neste navegador.");
           await navigator.clipboard.writeText(text);
           notify(`Observação do saldo da empresa ${company.name} copiada!`);

@@ -62,7 +62,7 @@
       <div class="panel-heading">
         <div>
           <h2 class="panel-title">📅 Período do Levantamento</h2>
-          <p class="panel-description">Informe a data inicial, final e o horário de corte do levantamento <strong>da empresa selecionada</strong> (cada aba tem seu próprio período).</p>
+          <p class="panel-description">O período <strong>da empresa selecionada</strong> segue os lançamentos: data inicial na primeira data lançada e data final na última data lançada ou até a sexta-feira da semana. O horário de corte é a hora em que você copiar os dados da empresa para enviar. Ajustar as datas na mão pausa o automático nesta empresa.</p>
         </div>
       </div>
       <div class="field-grid period-grid">
@@ -77,6 +77,10 @@
         <div class="field">
           <label for="referenceTime">Horário de Referência (Corte)</label>
           <input id="referenceTime" type="time">
+        </div>
+        <div class="field period-auto-field">
+          <label aria-hidden="true">&nbsp;</label>
+          <button type="button" class="button secondary" id="autoPeriodButton">Período automático</button>
         </div>
       </div>
     </section>
@@ -306,6 +310,31 @@
       </div>
       <div class="history-list" id="historyList">
         <div class="empty-history">Carregando histórico...</div>
+      </div>
+    </section>
+
+    <!-- Código de barras: retirar espaços (ferramenta rápida, não grava) -->
+    <section class="panel" id="barcodeSection">
+      <div class="panel-heading">
+        <div>
+          <h2 class="panel-title">🧾 Código de Barras sem Espaços</h2>
+          <p class="panel-description">Cole o código de barras ou a linha digitável com espaços, pontos ou hífens e copie o resultado limpo, só com os dígitos na mesma ordem. Não fica gravado no histórico nem no backup.</p>
+        </div>
+      </div>
+      <div class="barcode-grid">
+        <div class="field">
+          <label for="barcodeInput">Código colado</label>
+          <input id="barcodeInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Cole aqui o código com espaços...">
+        </div>
+        <div class="field">
+          <label for="barcodeOutput">Sem espaços</label>
+          <input id="barcodeOutput" type="text" readonly placeholder="O resultado aparece aqui">
+        </div>
+        <div class="barcode-actions">
+          <span class="barcode-count" id="barcodeCount" aria-live="polite"></span>
+          <button class="button small" id="barcodeClearButton" type="button">Limpar</button>
+          <button class="button small primary" id="barcodeCopyButton" type="button">Copiar</button>
+        </div>
       </div>
     </section>
 
