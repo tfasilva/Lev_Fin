@@ -1091,13 +1091,17 @@
     if (/\b(autorizado|autorizada|aprovado|aprovada|liberado|liberada)\b/.test(norm)) {
       mark("authorized");
     }
-    if (/\b(a autorizar|autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|pagar|a vencer|vencido|vencida|previsto|prevista)\b/.test(norm)) {
+    /* "Agrupado" é o mesmo que "A pagar" (Thiago, 13/12/2026):
+       entra A Autorizar, sem pedir confirmação. Aceita também
+       "Agrupada" e o selo cortado "Agrupa" da tela de origem. */
+    if (/\b(a autorizar|autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|pagar|a vencer|vencido|vencida|previsto|prevista|agrupado|agrupada|agrupados|agrupadas|agrupa)\b/.test(norm)) {
       mark("pending");
     }
     if (!found.length && !confirmed) {
       /* erro leve de OCR numa palavra de situação */
       var keywords = {
-        autorizado: "authorized", pendente: "pending", quitado: "paid",
+        autorizado: "authorized", pendente: "pending", agrupado: "pending",
+        quitado: "paid",
         confirmacao: "confirmation"
       };
       tokensOf(norm).forEach(function (token) {

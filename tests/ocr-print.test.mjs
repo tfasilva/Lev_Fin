@@ -1166,3 +1166,75 @@ test("DEB. AUT. no histórico entra Autorizado, prevalecendo sobre A pagar", () 
    "AUT. DEB.", ""].forEach((text) =>
     assert.equal(deb(text), false, text));
 });
+
+test("situação Agrupado é o mesmo que A pagar: entra A Autorizar", () => {
+  /* Caso real do Thiago (13/12/2026, noite): print com selo
+     "Agrupa" nas parcelas 1/7 a 7/7 da MINERAÇÃO CAMPO GRANDE
+     LTDA e "A pagar" nas demais, vencendo 15/12/2026. Regra
+     dele: "quando aparecer situação agrupado, é o mesmo que
+     a pagar" — tudo entra A Autorizar, sem confirmar. */
+  const word = (text, x, y, w) => ({
+    text, confidence: 90,
+    bbox: { x0: x, y0: y, x1: x + (w || Math.max(14, text.length * 5.5)), y1: y + 14 }
+  });
+  const cell = (text, x, y) => {
+    const out = [];
+    let cursor = x;
+    String(text).split(/\s+/).filter(Boolean).forEach((token) => {
+      const w = Math.max(14, token.length * 5.5);
+      out.push(word(token, cursor, y, w));
+      cursor += w + 6;
+    });
+    return out;
+  };
+  const cols = [15, 110, 190, 470, 790, 850, 950, 1020];
+  const headers = ["Situação ..", "Vencimento ..", "Fornecedor", "Histórico",
+    "Valor", "Correntista", "Conta", "Plano de Conta"];
+  const words = [...cell("Limpar filtros", 15, 80),
+    ...cell("Data de vencimento: 15/12/2026 - 15/12/2026", 130, 80),
+    ...cell("Registros por página: 100", 470, 80)];
+  headers.forEach((header, index) => words.push(...cell(header, cols[index], 120)));
+  const data = [
+    ["A pagar", "15/12/2026", "METTA HIDRAULICA E ELETRICA LTDA", "NF 369196 JOELHO/LUVA/LAMINA SERRA/ADESIVO", "185.00", "KRISTIANE OBRA", "BANCO BRA...", "DESPESAS COM FA..."],
+    ["A pagar", "15/12/2026", "JOAQUIM DIAS BISPO", "NF 58 SUPRESSÃO ARBÓREA, 157 ARVORES", "91.500,00", "KRISTIANE OBRA", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["A pagar", "15/12/2026", "VIVO", "INTERNET CASA 128 - PERÍODO 27/10/2026 A 26/11/2026", "99.95", "KENNETH COELH...", "BANCO BRA...", "DESPESAS COM FA..."],
+    ["Agrupa", "15/12/2026", "MINERAÇÃO CAMPO GRANDE LTDA", "7/7 NF 208008 BICA CORRIDA (DE 1/11 A 15/11)", "1.636,40", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupado", "15/12/2026", "MINERAÇÃO CAMPO GRANDE LTDA", "6/7 NF 208001 BICA CORRIDA (DE 1/11 A 15/11)", "1.580,00", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupada", "15/12/2026", "MINERAÇÃO CAMPO GRANDE LTDA", "5/7 NF 208007 BICA CORRIDA (DE 1/11 A 15/11)", "1.854,40", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupa", "15/12/2026", "MINERAÇÃO CAMPO GRANDE LTDA", "4/7 NF 208006 BICA CORRIDA (DE 1/11 A 15/11)", "1.554,00", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupa", "15/12/2026", "MINERAÇÃO CAMPO GRANDE LTDA", "3/7 NF 208005 BICA CORRIDA (DE 1/11 A 15/11)", "1.519,60", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupa", "15/12/2026", "MINERAÇÃO CAMPO GRANDE LTDA", "2/7 NF 208004 BICA CORRIDA (DE 1/11 A 15/11)", "1.462,40", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupa", "15/12/2026", "MINERAÇÃO CAMPO GRANDE LTDA", "1/7 NF 208003 BICA CORRIDA (DE 1/11 A 15/11)", "1.551,20", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["A pagar", "15/12/2026", "VASCON MATERIAIS PARA CONSTRUCAO", "NF 89080 ARGAMASSA COLANTE ACIII CINZA", "1.393,50", "KRISTIANE OBRA", "BANCO BRA...", "DESPESAS COM FA..."],
+    ["A pagar", "15/12/2026", "VIVO", "INTERNET CASA 211 - PERÍODO 27/10/2026 A 26/11/2026", "99.76", "ELEANOR CRISTI...", "BANCO BRA...", "DESPESAS COM FA..."],
+    ["A pagar", "15/12/2026", "PREFEITURA MUNICIPAL DE CAMPO GRANDE", "DARF 2511416 ISSQN", "250.00", "KRISTIANE OBRA", "BANCO BRA...", "ISS RETIDO"]
+  ];
+  data.forEach((row, rowIndex) => {
+    const y = 155 + rowIndex * 34;
+    row.forEach((text, colIndex) => words.push(...cell(text, cols[colIndex], y)));
+  });
+
+  const { rows, diagnostics } = OcrPrint.parsePrintWords(words, {
+    mode: "payments", imageWidth: 1200, imageHeight: 700,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents
+  });
+  assert.equal(rows.length, 13);
+  /* Agrupado/Agrupada/Agrupa e A pagar: tudo A Autorizar */
+  assert.deepEqual(rows.map((r) => r.status), Array(13).fill("pending"));
+  assert.ok(rows.every((r) => !r.statusAssumed));
+  assert.ok(rows.every((r) => !r.issues.some((i) =>
+    /Confirme|não reconhecida|não lida/.test(i))));
+  assert.deepEqual(rows.map((r) => r.dueDate), Array(13).fill("2026-12-15"));
+  assert.deepEqual(rows.map((r) => r.amountCents),
+    [18500, 9150000, 9995, 163640, 158000, 185440, 155400, 151960,
+     146240, 155120, 139350, 9976, 25000]);
+  assert.equal(rows[3].supplier, "MINERAÇÃO CAMPO GRANDE LTDA");
+  assert.equal(rows[3].history, "7/7 NF 208008 BICA CORRIDA (DE 1/11 A 15/11)");
+  /* colunas extras ignoradas, sem contaminar */
+  const ignored = diagnostics.ignoredColumns.map((c) => c.label);
+  ["Correntista", "Conta", "Plano de Conta"]
+    .forEach((label) => assert.ok(ignored.includes(label), `ignorou ${label}`));
+  const extracted = rows.map((r) => r.description).join(" ");
+  ["KRISTIANE", "KENNETH", "MARKA", "ELEANOR", "BANCO BRA", "DESPESAS", "LOTEAMENTOS"]
+    .forEach((extra) => assert.ok(!extracted.includes(extra), `sem contaminar com ${extra}`));
+});
