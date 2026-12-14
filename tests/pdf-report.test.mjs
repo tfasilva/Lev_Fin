@@ -27,3 +27,12 @@ test("PDF: subtotais por situação, manual - Por Pix/Boleto e observação do s
   assert.match(app, /💰 Observação do saldo/);
   assert.match(app, /stampCompanyCopyTime\(state\.draft\.companies\[index\], stampWhen\)/);
 });
+
+test("temas claro/escuro: tokens reforçados e foco visível", () => {
+  assert.match(css, /--muted: #40564b;/);
+  assert.match(css, /--line: #9db8a9;/);
+  assert.match(css, /--focus-ring: #0b5a3c;/);
+  assert.match(css, /\[data-theme="dark"\][\s\S]*--muted: #a9bcb1;/);
+  assert.match(css, /--focus-ring: #8fe3b8;/);
+  assert.match(css, /var\(--tone, var\(--ink-secondary\)\) 16%, var\(--paper\)/);
+});
