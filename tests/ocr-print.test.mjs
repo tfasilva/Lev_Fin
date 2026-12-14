@@ -1444,3 +1444,93 @@ test("reteste 15/12: fusão não desfaz a correção nem sobra aviso", () => {
     OcrPrint._internals.parseAmountCell("1.85440",
       { parseMoneyToCents: FinanceCore.parseMoneyToCents }).cents, 185440);
 });
+
+test("centavos da direita para a esquerda: 198,70 certo e Previsto/Previsão A Autorizar", () => {
+  /* Teste real do Thiago (13/12/2026, noite): 5 linhas vencendo
+     18/12/2026, valores 2.037,50; 198,70; 39.667,49; 7.700,00;
+     38.731,81 e situações A pagar/Previsto. Retorno anterior:
+     198,70 virou R$ 19.870,00 e Previsto com nota "Assumido".
+     Regra dele: "o centavos sempre vai vir inteiro (2 valores),
+     então conta o valor da direita para a esquerda" — os dois
+     últimos dígitos são os centavos. Aqui a vírgula do 198,70
+     some ("19870") e a coluna vizinha cortada deixa resíduo
+     depois do valor ("2.037,50 K"), que escondia os centavos
+     explícitos das outras linhas. */
+  const word = (text, x, y, w) => ({
+    text, confidence: 90,
+    bbox: { x0: x, y0: y, x1: x + (w || Math.max(14, text.length * 5.5)), y1: y + 14 }
+  });
+  const cell = (text, x, y) => {
+    const out = [];
+    let cursor = x;
+    String(text).split(/\s+/).filter(Boolean).forEach((token) => {
+      const w = Math.max(14, token.length * 5.5);
+      out.push(word(token, cursor, y, w));
+      cursor += w + 6;
+    });
+    return out;
+  };
+  const cols = [15, 110, 190, 470, 790, 850];
+  const headers = ["Situação ..", "Vencimento ..", "Fornecedor",
+    "Histórico", "Valor", "Correntista"];
+  const data = [
+    ["A pagar", "PROTEGE PISOS CAMPO GRANE", "FL PENDENTE LOCACAO DA PROTECAO DE PISOS", "2.037,50 K"],
+    ["Previsto", "ELOS COMERCIO DE MATERIAIS DE CONSTRUÇÃO LTDA", "NF 550719 RALO/DISCO DIAM/BLOCO ESPUMA", "19870 K"],
+    ["Previsão", "SECRETARIA DA RECEITA FEDERAL", "RETENÇÕES CRF/IR S/ NF - 11/2026", "39.667,49 K"],
+    ["A pagar", "AUTOMATIQUE MS TECNOLOGIA LTDA", "7/10 AUTOMAÇÃO CASA 403 - DEB. AUT.", "7.700,00 K"],
+    ["Previsto", "FINANCIAL IMOBILIÁRIA", "2/3 NF ESTUDO APROVAÇÃO E ADMINISTRAÇÃO", "38.731,81 K"]
+  ];
+  const words = [];
+  headers.forEach((header, index) =>
+    words.push(...cell(header, cols[index], 120)));
+  data.forEach((row, index) => {
+    const y = 155 + index * 34;
+    words.push(...cell(row[0], cols[0], y));
+    words.push(...cell("18/12/2026", cols[1], y));
+    words.push(...cell(row[1], cols[2], y));
+    words.push(...cell(row[2], cols[3], y));
+    words.push(...cell(row[3], cols[4], y));
+  });
+  const parsed = OcrPrint.parsePrintWords(words, {
+    mode: "payments", imageWidth: 1000, imageHeight: 500,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents
+  });
+  assert.equal(parsed.rows.length, 5);
+  assert.deepEqual(parsed.rows.map((r) => r.amountCents),
+    [203750, 19870, 3966749, 770000, 3873181]);
+  /* Previsto/Previsão = A pagar = A Autorizar, sem nota de
+     assumido; DEB. AUT. continua Autorizado */
+  assert.deepEqual(parsed.rows.map((r) => r.status),
+    ["pending", "pending", "pending", "authorized", "pending"]);
+  assert.ok(parsed.rows.every((r) => !r.statusAssumed),
+    "situação reconhecida: sem nota de assumido");
+  assert.equal(parsed.rows[3].statusFromDebAut, true);
+  assert.ok(parsed.rows.every((r) =>
+    !r.issues.some((i) => /sem separador de centavos/.test(i))));
+
+  /* fusão com a passada cem vezes maior não desfaz a regra */
+  const multiplied = parsed.rows.map((row, index) => ({
+    ...row, confidence: 97,
+    amount: index === 1 ? row.amount * 100 : row.amount,
+    amountCents: index === 1 ? row.amountCents * 100 : row.amountCents,
+    amountSeparatorCorrected: false,
+    ocrAmountText: index === 1 ? "19.870" : row.ocrAmountText,
+    issues: []
+  }));
+  const merged = OcrPrint.mergeOcrRows(parsed.rows, multiplied);
+  assert.deepEqual(merged.map((r) => r.amountCents),
+    [203750, 19870, 3966749, 770000, 3873181]);
+  assert.ok(merged.every((r) => !r.statusAssumed));
+
+  /* sem padrão de centavos na coluna, inteiro não é dividido:
+     a regra não se aplica fora do contexto da coluna */
+  assert.equal(
+    OcrPrint._internals.parseAmountCell("1234",
+      { parseMoneyToCents: FinanceCore.parseMoneyToCents }).cents, 123400);
+  assert.equal(
+    OcrPrint._internals.parseStatusText("Previsão", "payments").status,
+    "pending");
+  assert.equal(
+    OcrPrint._internals.parseStatusText("Pago", "payments").status,
+    "paid");
+});

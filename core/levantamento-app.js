@@ -1259,6 +1259,24 @@
             if (candidate === null || !Number.isFinite(candidate)) continue;
             const confidence = amountWords.length ? Math.round(amountWords.reduce((sum, word) => sum + (Number(word.confidence) || 0), 0) / amountWords.length) : 0;
             if (confidence < 40) continue;
+            /* Regra do Thiago: centavos sempre com 2 dígitos,
+               contando da direita para a esquerda. Releitura sem
+               separador decimal ("19870"/"19.870") numa coluna em
+               que a maioria traz centavos explícitos já é o valor
+               em centavos — não é cem vezes maior. */
+            const amountToken = (amountText.match(/-?\d[\d.,]*/) || [""])[0].replace(/[.,]+$/, "");
+            const columnExplicitRows = rows.filter((item) =>
+              /[.,]\d{2}$/.test(((String(item.ocrAmountText || "").match(/-?\d[\d.,]*/) || [""])[0]).replace(/[.,]+$/, "")) ||
+              item.amountSeparatorCorrected).length;
+            const valuedRows = rows.filter((item) => item.amount !== "" && item.amount !== null && item.amount !== undefined).length;
+            let candidateValue = candidate;
+            if (!/[.,]\d{1,2}$/.test(amountToken) &&
+                (/^-?\d{3,}$/.test(amountToken) || /^-?\d{1,3}(?:\.\d{3})+$/.test(amountToken)) &&
+                columnExplicitRows >= 2 &&
+                columnExplicitRows >= Math.ceil(Math.max(valuedRows, 1) / 2)) {
+              const digits = amountToken.replace(/[-.]/g, "");
+              candidateValue = (amountToken.startsWith("-") ? -1 : 1) * Number(digits) / 100;
+            }
             const previous = Number(row.amount);
             /* Releitura cem vezes maior/menor que a tabela é
                separador de centavos perdido numa das leituras.
@@ -1266,15 +1284,17 @@
                ou "1.854.40") vence quem veio agrupado sem decimal
                ("185.440"); sem essa diferença, fica a tabela. */
             if (row.amount !== "" && Number.isFinite(previous) && previous > 0 &&
-                (Math.abs(candidate - previous * 100) <= 0.01 ||
-                 Math.abs(candidate * 100 - previous) <= 0.01)) {
-              const candidateExplicit = /[.,]\d{2}$/.test(amountText.trim()) ||
-                /^-?\d{1,3}(?:\.\d{3})+\d{2}$/.test(amountText.trim());
-              const tableExplicit = /[.,]\d{2}$/.test(String(row.ocrAmountText || "").trim()) ||
+                (Math.abs(candidateValue - previous * 100) <= 0.01 ||
+                 Math.abs(candidateValue * 100 - previous) <= 0.01)) {
+              const candidateToken = (amountText.match(/-?\d[\d.,]*/) || [""])[0].replace(/[.,]+$/, "");
+              const tableToken = (String(row.ocrAmountText || "").match(/-?\d[\d.,]*/) || [""])[0].replace(/[.,]+$/, "");
+              const candidateExplicit = /[.,]\d{2}$/.test(candidateToken) ||
+                /^-?\d{1,3}(?:\.\d{3})+\d{2}$/.test(candidateToken);
+              const tableExplicit = /[.,]\d{2}$/.test(tableToken) ||
                 Boolean(row.amountSeparatorCorrected);
               if (candidateExplicit && !tableExplicit) {
-                row.amount = Math.round(candidate * 100) / 100;
-                row.amountCents = Math.round(candidate * 100);
+                row.amount = Math.round(candidateValue * 100) / 100;
+                row.amountCents = Math.round(candidateValue * 100);
                 row.ocrAmountMissing = false;
                 row.issues = (row.issues || []).filter((issue) =>
                   !/sem separador de centavos/.test(issue));
@@ -1289,25 +1309,23 @@
               const groupedCandidate = /^\d{4,}$/.test(amountText.trim()) ||
                 /^\d{1,3}(?:\.\d{3})+$/.test(amountText.trim());
               const explicitRows = rows.filter((item) =>
-                /[.,]\d{2}$/.test(String(item.ocrAmountText || "").trim()) ||
+                /[.,]\d{2}$/.test(((String(item.ocrAmountText || "").match(/-?\d[\d.,]*/) || [""])[0]).replace(/[.,]+$/, "")) ||
                 item.amountSeparatorCorrected).length;
-              const filled = groupedCandidate &&
-                explicitRows >= Math.max(2, Math.ceil(rows.length / 2))
-                ? candidate / 100 : candidate;
+              const filled = candidateValue;
               row.amount = Math.round(filled * 100) / 100;
               row.amountCents = Math.round(filled * 100);
               row.confidence = Math.min(100, row.confidence + (row.ocrAmountMissing ? 25 : 0));
               row.ocrAmountMissing = false;
-            } else if (Math.abs(previous - candidate) <= 0.01) {
-              row.amount = Math.round(candidate * 100) / 100;
+            } else if (Math.abs(previous - candidateValue) <= 0.01) {
+              row.amount = Math.round(candidateValue * 100) / 100;
             } else if (confidence >= row.amountConfidence + 6) {
-              row.amount = Math.round(candidate * 100) / 100;
+              row.amount = Math.round(candidateValue * 100) / 100;
               row.amountConfidence = confidence;
             } else if (row.amountConfidence >= confidence + 6) {
               // Keep the full-table value when its amount cell was read more clearly.
             } else {
               row.ocrAmountOriginal = previous;
-              row.ocrAmountSuggestion = candidate;
+              row.ocrAmountSuggestion = candidateValue;
               row.amount = "";
               row.confidence = Math.min(row.confidence, 60);
               row.amountConflict = true;

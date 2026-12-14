@@ -1121,10 +1121,11 @@
     if (/\b(autorizado|autorizada|aprovado|aprovada|liberado|liberada)\b/.test(norm)) {
       mark("authorized");
     }
-    /* "Agrupado" é o mesmo que "A pagar" (Thiago, 13/12/2026):
-       entra A Autorizar, sem pedir confirmação. Aceita também
+    /* "Agrupado" e "Previsão/Previsto" são o mesmo que "A pagar"
+       (Thiago, 13/12/2026): entram A Autorizar, sem pedir
+       confirmação e sem nota de assumido. Aceita também
        "Agrupada" e o selo cortado "Agrupa" da tela de origem. */
-    if (/\b(a autorizar|autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|apagar|a paga|pagar|a vencer|vencido|vencida|previsto|prevista|agrupado|agrupada|agrupados|agrupadas|agrupa)\b/.test(norm)) {
+    if (/\b(a autorizar|autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|apagar|a paga|pagar|a vencer|vencido|vencida|previsto|prevista|previstos|previstas|previsao|previsoes|agrupado|agrupada|agrupados|agrupadas|agrupa)\b/.test(norm)) {
       mark("pending");
     }
     if (!found.length && !confirmed) {
@@ -1132,6 +1133,7 @@
       var keywords = {
         autorizado: "authorized", pendente: "pending", agrupado: "pending",
         agrupa: "pending", pagar: "pending",
+        previsao: "pending", previsto: "pending",
         quitado: "paid",
         confirmacao: "confirmation"
       };
@@ -1593,7 +1595,7 @@
      vezes o valor: "99,76" lido como "9.976", "1.462,40" como
      "146240"/"146.240". A tela de origem mostra centavos em
      todas as linhas, então o padrão da coluna inteira decide:
-     quando pelo menos metade das linhas traz separador decimal
+     quando pelo menos duas linhas e metade das linhas com valor trazem separador decimal
      com 2 casas (vírgula, a vírgula lida como ponto "350.00" ou
      a forma recuperada "1.63640"), linha sem separador decimal
      cujos dígitos são os centavos (4+ dígitos, puros ou
@@ -1607,29 +1609,61 @@
      confiança o valor cem vezes maior mantendo o aviso. Valor
      corrigido pelo padrão da coluna não leva aviso — o aviso
      só polui a prévia quando o valor já está certo. */
+  /* Token monetário dentro do texto da célula: a coluna vizinha
+     cortada no print pode deixar resíduo depois do valor
+     ("2.037,50 K"), e regex ancorada no fim do texto não
+     reconhecia os centavos explícitos — a correção da coluna
+     nem disparava e "198,70" sem vírgula virava 19.870,00. */
+  function amountTokenFromText(text) {
+    var match = String(text || "").match(/-?\d[\d.,]*/);
+    return match ? match[0].replace(/[.,]+$/, "") : "";
+  }
+
   function hasExplicitCents(text) {
-    var raw = String(text || "").trim();
+    var raw = amountTokenFromText(text);
     return /[.,]\d{2}$/.test(raw) ||
       /^-?\d{1,3}(?:\.\d{3})+\d{2}$/.test(raw);
   }
 
+  /* Regra do Thiago (13/12/2026): "o centavos sempre vai vir
+     inteiro (2 valores), então conta o valor da direita para a
+     esquerda, assim consegue saber o valor exato e onde vai a
+     virgula e o ponto". Ou seja: na coluna de valores da tela de
+     origem, os dois últimos dígitos são sempre os centavos —
+     a sequência de dígitos lida JÁ é o valor em centavos
+     ("19870" = 198,70; "146240" = 1.462,40; "976" = 9,76),
+     independente de o separador ter sido lido, perdido ou
+     trocado. A regra só vale com o padrão da coluna confirmado:
+     pelo menos duas linhas e metade das linhas com valor
+     trazendo separador decimal de 2 casas. Sem esse padrão
+     (coluna de inteiros, valor digitado, parser isolado sem
+     contexto de coluna), nada é dividido — "1234" continua
+     1.234,00 e "91.500,00" continua 91.500,00. Quem já traz
+     separador decimal explícito não é mexido. */
   function applyLostCentSeparatorCorrection(rows) {
-    var decimalRows = rows.filter(function (row) {
+    var valuedRows = rows.filter(function (row) {
+      return row.amountCents !== null && row.amountCents !== undefined;
+    });
+    var decimalRows = valuedRows.filter(function (row) {
       return hasExplicitCents(row.ocrAmountText);
     });
-    if (decimalRows.length < Math.max(2, Math.ceil(rows.length / 2))) {
+    if (decimalRows.length < 2 ||
+        decimalRows.length < Math.ceil(valuedRows.length / 2)) {
       return rows;
     }
     rows.forEach(function (row) {
       if (row.amountSeparatorCorrected) return;
-      var rawAmount = String(row.ocrAmountText || "").trim();
+      var rawAmount = amountTokenFromText(row.ocrAmountText);
       if (row.amountCents === null || row.amountCents === undefined ||
           /[.,]\d{1,2}$/.test(rawAmount)) return;
-      var digitsOnly = rawAmount.replace(/\./g, "");
-      if (!/^\d{4,}$/.test(digitsOnly)) return;
-      if (!/^\d+$/.test(rawAmount) &&
-          !/^\d{1,3}(?:\.\d{3})+$/.test(rawAmount)) return;
-      row.amountCents = Math.round(row.amountCents / 100);
+      if (!/^-?\d+$/.test(rawAmount) &&
+          !/^-?\d{1,3}(?:\.\d{3})+$/.test(rawAmount)) return;
+      var digitsOnly = rawAmount.replace(/[-.]/g, "");
+      if (!/^\d{3,}$/.test(digitsOnly)) return;
+      /* da direita para a esquerda: os dígitos são os centavos */
+      var cents = Number(digitsOnly);
+      if (!Number.isSafeInteger(cents)) return;
+      row.amountCents = rawAmount.charAt(0) === "-" ? -cents : cents;
       row.amount = row.amountCents / 100;
       row.amountSeparatorCorrected = true;
       row.issues = (row.issues || []).filter(function (issue) {
