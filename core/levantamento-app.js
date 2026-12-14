@@ -2907,7 +2907,8 @@
             return `
             <tr class="${statusClass(payment)}">
               <td class="pdf-col-amount">${escapeHTML(formatCentsBR(Core.amountCentsOf(payment)))}</td>
-              <td class="pdf-col-desc">${escapeHTML(payment.description || "Sem descrição")}</td>
+              <td class="pdf-col-supplier">${escapeHTML(ensureDetailParts(payment).supplier || "Sem fornecedor")}</td>
+              <td class="pdf-col-history">${escapeHTML(payment.history || "")}</td>
               <td class="pdf-col-status"><span class="pdf-status-pill ${statusClass(payment)}">${escapeHTML(statusLabel(payment))}</span></td>
               <td class="pdf-col-method">${escapeHTML(methodText)}</td>
             </tr>`;
@@ -2924,17 +2925,17 @@
           })).size;
           const footer = (list, label) => {
             if (!list.length) return "";
-            return `<tr class="pdf-subtotal-row"><td colspan="3">${escapeHTML(label)}</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(list))}</td></tr>`;
+            return `<tr class="pdf-subtotal-row"><td colspan="4">${escapeHTML(label)}</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(list))}</td></tr>`;
           };
           return `
             <table class="pdf-table">
-              <thead><tr><th class="pdf-col-amount">Valor</th><th>Fornecedor | Histórico</th><th class="pdf-col-status">Situação</th><th class="pdf-col-method">Método / Remessa</th></tr></thead>
+              <thead><tr><th class="pdf-col-amount">Valor</th><th class="pdf-col-supplier">Fornecedor</th><th class="pdf-col-history">Histórico</th><th class="pdf-col-status">Situação</th><th class="pdf-col-method">Método / Remessa</th></tr></thead>
               <tbody>${sorted.map(line).join("")}</tbody>
               <tfoot>
                 ${footer(byKind("paid"), "✅ Pago")}
                 ${footer(byKind("authorized"), "✳️ Autorizado")}
                 ${footer(byKind("open"), "✴️ A Autorizar")}
-                ${methodGroupCount > 1 ? `<tr class="pdf-total-row"><td colspan="3">Total do dia</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(payments))}</td></tr>` : ""}
+                ${methodGroupCount > 1 ? `<tr class="pdf-total-row"><td colspan="4">Total do dia</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(payments))}</td></tr>` : ""}
               </tfoot>
             </table>`;
         };
@@ -2985,11 +2986,19 @@
         const companyPeriods = companies.map((company) => getCompanyPeriod(company)).filter((period) => period.startDate && period.endDate);
         const generalStart = companyPeriods.map((period) => period.startDate).sort()[0] || state.draft.startDate;
         const generalEnd = companyPeriods.map((period) => period.endDate).sort().reverse()[0] || state.draft.endDate;
+        /* Logo oficial já carregada na página (mesma placa do
+           cabeçalho), sem inventar caminho: reaproveita o src
+           absoluto dela; sem ela, resolve o asset ao lado da página. */
+        const logoImg = document.querySelector(".brand-logo img, .app-lock-logo img");
+        const logoSrc = (logoImg && logoImg.src) || new URL("assets/logo-levvfinn.svg", window.location.href).href;
         $("pdfPrintArea").innerHTML = `
           <header class="pdf-report-header">
-            <div>
+            <div class="pdf-report-brand">
+              <span class="pdf-logo-plate"><img src="${escapeHTML(logoSrc)}" alt="LevFin — Sistema Financeiro"></span>
+              <div>
               <h1>Levantamento Financeiro</h1>
               <p class="pdf-report-subtitle">Período geral: ${escapeHTML(dateBR(generalStart))} a ${escapeHTML(dateBR(generalEnd))}</p>
+              </div>
             </div>
             <div class="pdf-report-meta">
               <span>${escapeHTML(String(companies.length))} empresa(s)</span>
@@ -3007,9 +3016,12 @@
             ${companies.map((company, index) => {
               const summary = companyFinance(company);
               const companyPeriod = getCompanyPeriod(company);
+              const companyNumber = (selectedIndexes[index] ?? index) + 1;
+              const companyBank = getCompanyBankName(company);
               const header = `<div class="pdf-company-header">
                   <div>
-                    <h2>${index + 1}. ${escapeHTML(company.name || `Empresa ${index + 1}`)}</h2>
+                    <h2>${companyNumber}. ${escapeHTML(company.name || `Empresa ${companyNumber}`)}</h2>
+                    ${companyBank ? `<p class="pdf-company-bank">${escapeHTML(companyBank)}</p>` : ""}
                     <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · Corte ${escapeHTML(companyPeriod.referenceTime)}` : ""}</p>
                   </div>
                 </div>`;
@@ -3053,6 +3065,8 @@
         if (!printWindow) throw new Error("O navegador bloqueou a janela de impressão. Permita pop-ups para gerar o PDF.");
         const footerText = "Site Criado por Thiago de Freitas (contato: tfasilva92@gmail.com)";
         const printStyles = `
+          /* Linhas um pouco mais escuras a pedido do Thiago (2026-12-13):
+             divisórias/bordas visíveis na impressão, sem pesar no texto. */
           @page { size: A4; margin: 12mm 12mm 16mm 12mm; }
           * { box-sizing: border-box; }
           body { margin: 0; padding: 0 2mm; color: #10231d; background: #fff; font-family: "Segoe UI", Arial, sans-serif; font-size: 11px; line-height: 1.4; }
@@ -3061,27 +3075,31 @@
           h3 { margin: 0; }
           p { margin: 0; }
           .pdf-report-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 12px; border-bottom: 2px solid #1d6a4f; margin-bottom: 14px; }
+          .pdf-report-brand { display: flex; align-items: center; gap: 14px; }
+          .pdf-logo-plate { display: grid; place-items: center; height: 56px; aspect-ratio: 493 / 402; padding: 3px; border: 1px solid #aec4b7; border-radius: 10px; background: #0f2a22; overflow: hidden; flex: none; }
+          .pdf-logo-plate img { display: block; width: 100%; height: 100%; object-fit: contain; }
+          .pdf-company-bank { margin-top: 2px; font-size: 11.5px; font-weight: 600; color: #d8ebe3; }
           .pdf-report-subtitle { margin-top: 4px; color: #3f5a50; font-size: 12px; }
           .pdf-report-meta { text-align: right; color: #5b7268; font-size: 10.5px; display: flex; flex-direction: column; gap: 2px; }
           .pdf-section-block { margin-bottom: 14px; }
           .pdf-section-title { font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: #35584a; margin: 0 0 8px; }
           .pdf-kpi-row { display: flex; flex-wrap: wrap; gap: 8px; }
-          .pdf-kpi-card.tone-receipt-pdf { background: #eaf2ff; border-color: #bfd4ff; border-left-color: #2563eb; }
+          .pdf-kpi-card.tone-receipt-pdf { background: #eaf2ff; border-color: #8fb0f5; border-left-color: #2563eb; }
           .pdf-kpi-card.tone-receipt-pdf .pdf-kpi-label, .pdf-kpi-card.tone-receipt-pdf .pdf-kpi-value { color: #1e40af; }
           .pdf-kpi-row-company { margin-bottom: 10px; }
-          .pdf-kpi-card { flex: 1 1 150px; display: flex; flex-direction: column; justify-content: center; text-align: center; border: 1px solid #d6e2dc; border-radius: 10px; padding: 10px 12px; background: #f7faf8; border-left: 5px solid #9bb8ab; break-inside: avoid; page-break-inside: avoid; }
+          .pdf-kpi-card { flex: 1 1 150px; display: flex; flex-direction: column; justify-content: center; text-align: center; border: 1px solid #a9bfb3; border-radius: 10px; padding: 10px 12px; background: #f7faf8; border-left: 5px solid #9bb8ab; break-inside: avoid; page-break-inside: avoid; }
           .pdf-kpi-label { display: block; font-size: 10px; color: #4f685d; text-transform: uppercase; letter-spacing: .3px; margin-bottom: 4px; font-weight: 700; }
           .pdf-kpi-value { font-size: 15px; color: #10231d; font-weight: 800; }
-          .pdf-kpi-card.tone-balance { background: #eaf3ff; border-color: #bfd4ff; border-left-color: #2563eb; }
+          .pdf-kpi-card.tone-balance { background: #eaf3ff; border-color: #8fb0f5; border-left-color: #2563eb; }
           .pdf-kpi-card.tone-balance .pdf-kpi-label, .pdf-kpi-card.tone-balance .pdf-kpi-value { color: #1e40af; }
-          .pdf-kpi-card.tone-general { background: #f3f4f6; border-color: #d1d5db; border-left-color: #4b5563; }
+          .pdf-kpi-card.tone-general { background: #f3f4f6; border-color: #a8b0ba; border-left-color: #4b5563; }
           .pdf-kpi-card.tone-general .pdf-kpi-label, .pdf-kpi-card.tone-general .pdf-kpi-value { color: #374151; }
-          .pdf-kpi-card.tone-open { background: #fff7e6; border-color: #f2d39b; border-left-color: #d97706; }
+          .pdf-kpi-card.tone-open { background: #fff7e6; border-color: #dfae5f; border-left-color: #d97706; }
           .pdf-kpi-card.tone-open .pdf-kpi-label, .pdf-kpi-card.tone-open .pdf-kpi-value { color: #92400e; }
-          .pdf-kpi-card.tone-paid { background: #eafaf0; border-color: #bfe3c9; border-left-color: #16a34a; }
+          .pdf-kpi-card.tone-paid { background: #eafaf0; border-color: #8fc7a2; border-left-color: #16a34a; }
           .pdf-kpi-card.tone-paid .pdf-kpi-label, .pdf-kpi-card.tone-paid .pdf-kpi-value { color: #166534; }
-          .pdf-kpi-card.tone-final { background: #eef7f2; border-color: #bddfcd; border-left-color: #15803d; }
-          .pdf-kpi-card.tone-final.pdf-negative { background: #fef2f2; border-color: #f3c2c2; border-left-color: #dc2626; }
+          .pdf-kpi-card.tone-final { background: #eef7f2; border-color: #8fc7a2; border-left-color: #15803d; }
+          .pdf-kpi-card.tone-final.pdf-negative { background: #fef2f2; border-color: #e79a9a; border-left-color: #dc2626; }
           .pdf-kpi-card.tone-final.pdf-negative .pdf-kpi-label, .pdf-kpi-card.tone-final.pdf-negative .pdf-kpi-value { color: #991b1b; }
           .pdf-kpi-card.tone-final.pdf-positive .pdf-kpi-label, .pdf-kpi-card.tone-final.pdf-positive .pdf-kpi-value { color: #166534; }
           .pdf-positive { color: #166534; }
@@ -3091,37 +3109,38 @@
           .pdf-company-head { break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; }
           .pdf-company-compact { break-inside: avoid; page-break-inside: avoid; }
           .pdf-company-compact .pdf-company-header { border-radius: 8px 8px 0 0; margin-bottom: 0; }
-          .pdf-compact-summary { padding: 7px 10px; border: 1px solid #dfe9e3; border-top: none; border-radius: 0 0 8px 8px; color: #415a51; }
-          .pdf-observation { margin-top: 8px; padding: 8px 10px; border: 1px solid #dfe9e3; border-radius: 6px; background: #f8fbfa; break-inside: avoid; page-break-inside: avoid; }
+          .pdf-compact-summary { padding: 7px 10px; border: 1px solid #aec4b7; border-top: none; border-radius: 0 0 8px 8px; color: #415a51; }
+          .pdf-observation { margin-top: 8px; padding: 8px 10px; border: 1px solid #aec4b7; border-radius: 6px; background: #f8fbfa; break-inside: avoid; page-break-inside: avoid; }
           .pdf-observation h4 { margin: 0 0 4px; font-size: 11px; color: #153d31; }
           .pdf-observation ul { margin: 0; padding-left: 16px; }
           .pdf-observation li { margin: 2px 0; }
-          .pdf-out-note { margin: 6px 0; padding: 6px 10px; border: 1px solid #f2d7a2; border-radius: 6px; background: #fff7e6; color: #92400e; font-weight: 600; }
+          .pdf-out-note { margin: 6px 0; padding: 6px 10px; border: 1px solid #dfae5f; border-radius: 6px; background: #fff7e6; color: #92400e; font-weight: 600; }
           .pdf-company-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 8px; padding: 8px 10px; background: #12362b; color: #fff; border-radius: 8px 8px 0 0; break-inside: avoid; page-break-inside: avoid; }
           .pdf-company-header h2 { color: #fff; }
           .pdf-company-period { margin-top: 2px; font-size: 11px; color: #d8ebe3; }
           .pdf-dates { display: block; }
-          .pdf-date-group { margin: 8px 0; border: 1px solid #dfe9e3; border-radius: 6px; overflow: hidden; break-inside: auto; page-break-inside: auto; }
-           .pdf-date-heading { break-after: avoid; page-break-after: avoid; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 10px; background: #edf5f0; color: #153d31; font-weight: 700; border-bottom: 1px solid #dfe9e3; break-inside: avoid; page-break-inside: avoid; }
+          .pdf-date-group { margin: 8px 0; border: 1px solid #aec4b7; border-radius: 6px; overflow: hidden; break-inside: auto; page-break-inside: auto; }
+           .pdf-date-heading { break-after: avoid; page-break-after: avoid; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 10px; background: #edf5f0; color: #153d31; font-weight: 700; border-bottom: 1px solid #aec4b7; break-inside: avoid; page-break-inside: avoid; }
           .pdf-date-meta { font-weight: 600; font-size: 10.5px; color: #35584a; }
           .pdf-table { width: 100%; border-collapse: collapse; font-size: 10.5px; table-layout: fixed; }
-          .pdf-table th, .pdf-table td { border-bottom: 1px solid #e6ece8; padding: 6px 8px; text-align: left; vertical-align: top; }
+          .pdf-table th, .pdf-table td { border-bottom: 1px solid #b8cabd; padding: 6px 8px; text-align: left; vertical-align: top; }
           .pdf-table th { background: #f8fbfa; color: #2f4b40; font-size: 10px; text-transform: uppercase; letter-spacing: .25px; }
           .pdf-table tr:last-child td { border-bottom: none; }
-          .pdf-col-amount { width: 96px; text-align: right; white-space: nowrap; font-weight: 600; }
-          .pdf-col-status { width: 110px; }
-          .pdf-col-method { width: 170px; color: #415a51; }
-          .pdf-col-desc { word-break: break-word; }
+          .pdf-col-amount { width: 86px; text-align: right; white-space: nowrap; font-weight: 600; }
+          .pdf-col-status { width: 98px; }
+          .pdf-col-method { width: 148px; color: #415a51; }
+          .pdf-col-supplier { width: 27%; word-break: break-word; }
+          .pdf-col-history { word-break: break-word; }
           .pdf-status-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 9.5px; font-weight: 700; border: 1px solid transparent; }
-          .pdf-status-pill.is-paid { background: #e7f6ec; color: #166534; border-color: #b7dec4; }
-          .pdf-status-pill.is-authorized { background: #e8f1ff; color: #1d4ed8; border-color: #bfd3ff; }
-          .pdf-status-pill.is-pending { background: #fff4db; color: #92400e; border-color: #f2d7a2; }
-          .pdf-status-pill.is-confirmation { background: #fce7f3; color: #9d174d; border-color: #f5bfdc; }
-          .pdf-subtotal-row td, .pdf-total-row td { background: #f6faf8; font-weight: 700; border-top: 1px solid #d9e6df; }
+          .pdf-status-pill.is-paid { background: #e7f6ec; color: #166534; border-color: #8fc7a2; }
+          .pdf-status-pill.is-authorized { background: #e8f1ff; color: #1d4ed8; border-color: #8fb0f5; }
+          .pdf-status-pill.is-pending { background: #fff4db; color: #92400e; border-color: #dfae5f; }
+          .pdf-status-pill.is-confirmation { background: #fce7f3; color: #9d174d; border-color: #e79ac0; }
+          .pdf-subtotal-row td, .pdf-total-row td { background: #f6faf8; font-weight: 700; border-top: 1px solid #a9bfb3; }
           .pdf-total-row td { background: #edf5f0; color: #12362b; padding-top: 12px; }
           .pdf-empty { padding: 10px; color: #61786d; font-style: italic; }
-          .pdf-receipt-note { padding: 5px 10px; font-size: 10.5px; color: #1e40af; background: #eaf2ff; border-bottom: 1px solid #dfe9e3; }
-          .pdf-page-footer { position: fixed; left: 0; right: 0; bottom: 0; text-align: center; font-size: 9px; color: #5b7268; border-top: 1px solid #dfe9e3; padding: 4px 10mm 0; background: #fff; }
+          .pdf-receipt-note { padding: 5px 10px; font-size: 10.5px; color: #1e40af; background: #eaf2ff; border-bottom: 1px solid #aec4b7; }
+          .pdf-page-footer { position: fixed; left: 0; right: 0; bottom: 0; text-align: center; font-size: 9px; color: #5b7268; border-top: 1px solid #aec4b7; padding: 4px 10mm 0; background: #fff; }
           @media print {
             body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
             .pdf-table tr, .pdf-date-heading, .pdf-company-header, .pdf-kpi-card { break-inside: avoid; page-break-inside: avoid; }
@@ -3725,7 +3744,7 @@
           money(consolidated.afterOpenCents), money(consolidated.projectedCents)]);
         rows.push([]);
         rows.push(["PAGAMENTOS"]);
-        rows.push(["Empresa", "Vencimento", "Valor (R$)", "Situação", "Descrição", "Método", "Data Remessa"]);
+        rows.push(["Empresa", "Vencimento", "Valor (R$)", "Situação", "Fornecedor", "Histórico", "Método", "Data Remessa"]);
         state.draft.companies.forEach((company) => {
           (company.payments || []).forEach((payment) => {
             rows.push([
@@ -3733,7 +3752,8 @@
               dateBR(payment.dueDate),
               money(Core.amountCentsOf(payment)),
               getStatusConfig(payment.status).label || payment.status || "",
-              payment.description || "",
+              ensureDetailParts(payment).supplier || "",
+              payment.history || "",
               statusRequiresRemittance(payment.status) ? remittanceLabel(payment) : "",
               statusRequiresRemittance(payment.status) ? dateBR(paymentRemittanceDate(payment)) : ""
             ]);
@@ -3741,14 +3761,15 @@
         });
         rows.push([]);
         rows.push(["RECEBIMENTOS PREVISTOS"]);
-        rows.push(["Empresa", "Data", "Valor (R$)", "Descrição / Origem", "Confirmado"]);
+        rows.push(["Empresa", "Data", "Valor (R$)", "Cliente / Origem", "Histórico", "Confirmado"]);
         state.draft.companies.forEach((company) => {
           getCompanyReceipts(company).forEach((receipt) => {
             rows.push([
               company.name,
               dateBR(receipt.date),
               money(Core.amountCentsOf(receipt)),
-              receipt.description || "",
+              ensureDetailParts(receipt).supplier || "",
+              receipt.history || "",
               receipt.confirmed === false ? "Não" : "Sim"
             ]);
           });
