@@ -737,8 +737,9 @@ test("print real compacto: Situação|Vencimento|Fornecedor|Histórico|Valor sem
   assert.equal(rows.length, 5);
   assert.deepEqual(rows.map((r) => r.dueDate),
     ["2026-12-14", "2026-12-14", "2026-12-14", "2026-12-14", "2026-12-14"]);
+  /* 1ª linha tem DEB. AUT. no histórico: entra Autorizado */
   assert.deepEqual(rows.map((r) => r.status),
-    ["pending", "pending", "pending", "pending", "pending"]);
+    ["authorized", "pending", "pending", "pending", "pending"]);
   assert.deepEqual(rows.map((r) => r.amountCents),
     [130000, 50000, 248300, 25000, 35000]);
   assert.equal(rows[0].supplier, "CASA DAS CORES COMERCIO DE TINTAS LTDA");
@@ -829,7 +830,9 @@ test("print real largo: só situação/vencimento/fornecedor/histórico/valor, r
     .forEach((label) => assert.ok(ignored.includes(label), `ignorou ${label}`));
   assert.equal(rows.length, 5);
   assert.deepEqual(rows.map((r) => r.dueDate), Array(5).fill("2026-12-14"));
-  assert.deepEqual(rows.map((r) => r.status), Array(5).fill("pending"));
+  /* DEB. AUT. no histórico da 1ª linha entra Autorizado */
+  assert.deepEqual(rows.map((r) => r.status),
+    ["authorized", "pending", "pending", "pending", "pending"]);
   assert.deepEqual(rows.map((r) => r.amountCents), [130000, 50000, 248300, 25000, 35000]);
   assert.equal(rows[0].supplier, "CASA DAS CORES COMERCIO DE TINTAS LTDA");
   assert.equal(rows[0].history, "6/6 NF 365865 MAT PINTURA - DEB. AUT.");
@@ -890,8 +893,9 @@ test("print recortado real: setinhas x/v, selo azul ilegível e fornecedor gruda
   });
   assert.equal(diagnostics.found, true);
   assert.equal(rows.length, 5);
-  /* situação reconhecida nas 5, vencimento nas 5 */
-  assert.deepEqual(rows.map((r) => r.status), Array(5).fill("pending"));
+  /* situação nas 5 (DEB. AUT. da última vira Autorizado), vencimento nas 5 */
+  assert.deepEqual(rows.map((r) => r.status),
+    ["pending", "pending", "pending", "pending", "authorized"]);
   assert.deepEqual(rows.map((r) => r.dueDate), Array(5).fill("2026-12-14"));
   assert.deepEqual(rows.map((r) => r.amountCents),
     [35000, 25000, 248300, 50000, 130000]);
@@ -959,9 +963,12 @@ test("print sem coluna Situação: assume A Autorizar, valor e fornecedor corrig
   });
   assert.equal(diagnostics.found, true);
   assert.equal(rows.length, 5);
-  /* situação assumida A Autorizar em todas, sem bloquear a prévia */
-  assert.deepEqual(rows.map((r) => r.status), Array(5).fill("pending"));
-  assert.ok(rows.every((r) => r.statusAssumed === true));
+  /* sem coluna Situação: assume A Autorizar, menos a linha
+     DEB. AUT., que entra Autorizado — sem bloquear a prévia */
+  assert.deepEqual(rows.map((r) => r.status),
+    ["pending", "pending", "pending", "pending", "authorized"]);
+  assert.ok(rows.slice(0, 4).every((r) => r.statusAssumed === true));
+  assert.equal(rows[4].statusFromDebAut, true);
   assert.ok(rows.every((r) => !r.issues.some((i) =>
     /Confirme a situação|Situação não lida|não reconhecida/.test(i))));
   assert.ok(diagnostics.issues.some((i) => /assumi A Autorizar/.test(i)));
@@ -1079,8 +1086,10 @@ test("print largo novo: milhar certo, fornecedor inteiro e situação sem confir
     [35000, 25000, 248300, 50000, 130000]);
   /* fornecedor inteiro, sem quebra nem letra trocada */
   assert.equal(rows[1].supplier, "HIDROIMPER IMPERMEABILIZANTES");
-  /* situação A Autorizar nas 5, sem pedir confirmação */
-  assert.deepEqual(rows.map((r) => r.status), Array(5).fill("pending"));
+  /* A Autorizar nas 4 primeiras e Autorizado na DEB. AUT.,
+     sem pedir confirmação */
+  assert.deepEqual(rows.map((r) => r.status),
+    ["pending", "pending", "pending", "pending", "authorized"]);
   assert.ok(rows.every((r) => !r.issues.some((i) =>
     /Confirme|não reconhecida|não lida/.test(i))));
   assert.deepEqual(rows.map((r) => r.dueDate), Array(5).fill("2026-12-14"));
@@ -1092,4 +1101,68 @@ test("print largo novo: milhar certo, fornecedor inteiro e situação sem confir
   const extracted = rows.map((r) => r.description).join(" ");
   ["KRISTIANE", "ELEANOR", "BANCO BRA", "DESPESAS", "REFORMA", "DOAÇÕES"]
     .forEach((extra) => assert.ok(!extracted.includes(extra), `sem contaminar com ${extra}`));
+});
+
+test("DEB. AUT. no histórico entra Autorizado, prevalecendo sobre A pagar", () => {
+  /* Caso real do Thiago (13/12/2026, noite): print largo com selo
+     "A pagar" nas 5 linhas; a última tem "DEB. AUT." no histórico
+     — já autorizado pelo Master no banco e agendado, então entra
+     Autorizado. As outras 4 seguem A Autorizar. */
+  const word = (text, x, y, w) => ({
+    text, confidence: 90,
+    bbox: { x0: x, y0: y, x1: x + (w || Math.max(14, text.length * 5.5)), y1: y + 14 }
+  });
+  const cell = (text, x, y) => {
+    const out = [];
+    let cursor = x;
+    String(text).split(/\s+/).filter(Boolean).forEach((token) => {
+      const w = Math.max(14, token.length * 5.5);
+      out.push(word(token, cursor, y, w));
+      cursor += w + 6;
+    });
+    return out;
+  };
+  const cols = [15, 110, 190, 470, 790, 850, 950];
+  const headers = ["Situação ..", "Vencimento ..", "Fornecedor", "Histórico",
+    "Valor", "Correntista", "Conta"];
+  const words = [...cell("Limpar filtros", 15, 80),
+    ...cell("Data de vencimento: 14/12/2026 - 14/12/2026", 130, 80)];
+  headers.forEach((header, index) => words.push(...cell(header, cols[index], 120)));
+  const data = [
+    ["A pagar", "14/12/2026", "SAKUMA E CARAMELAC LTDA", "FL 60672 BETONEIRA - PERÍODO 12/11/2026 A 12/12/2026", "350.00", "KRISTIANE OBRA", "BANCO BRA..."],
+    ["A pagar", "14/12/2026", "HIDROIMPER IMPERMEABILIZANTES", "NF 32936 BROXA/MC-PROOF 100", "250.00", "KRISTIANE OBRA", "BANCO BRA..."],
+    ["A pagar", "14/12/2026", "CASA DAS CORES COMERCIO DE TINTAS LTDA", "2/6 NF 373878 COMPRA DE TINTAS DIVERSOS", "2.483,00", "KRISTIANE OBRA", "BANCO BRA..."],
+    ["A pagar", "14/12/2026", "ASSOCIAÇÃO DOS AMIGOS DAS CRIANÇAS COM CÂNCER - AACC", "12/12 DOAÇÃO AACC", "500.00", "ELEANOR CRISTI...", "BANCO BRA..."],
+    ["A pagar", "14/12/2026", "CASA DAS CORES COMERCIO DE TINTAS LTDA", "6/6 NF 365865 MAT PINTURA - DEB. AUT.", "1.300,00", "KRISTIANE OBRA", "BANCO BRA..."]
+  ];
+  data.forEach((row, rowIndex) => {
+    const y = 155 + rowIndex * 34;
+    row.forEach((text, colIndex) => words.push(...cell(text, cols[colIndex], y)));
+  });
+
+  const { rows, diagnostics } = OcrPrint.parsePrintWords(words, {
+    mode: "payments", imageWidth: 1100, imageHeight: 420,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents
+  });
+  assert.equal(rows.length, 5);
+  assert.deepEqual(rows.map((r) => r.status),
+    ["pending", "pending", "pending", "pending", "authorized"]);
+  assert.equal(rows[4].statusFromDebAut, true);
+  assert.ok(!rows[4].statusAssumed);
+  /* histórico preservado como lido */
+  assert.equal(rows[4].history, "6/6 NF 365865 MAT PINTURA - DEB. AUT.");
+  assert.deepEqual(rows.map((r) => r.amountCents),
+    [35000, 25000, 248300, 50000, 130000]);
+  assert.ok(diagnostics.issues.some((i) => /DEB\. AUT\./.test(i)));
+  assert.ok(rows.every((r) => !r.issues.some((i) =>
+    /Confirme|não reconhecida|não lida/.test(i))));
+
+  /* variações aceitas e o que não dispara a regra */
+  const deb = OcrPrint._internals.hasAutomaticDebitHistory;
+  ["DEB. AUT.", "DEB AUT", "DÉB. AUT.", "deb. automático",
+   "DÉBITO AUTOMÁTICO", "MAT PINTURA - DEBAUT"].forEach((text) =>
+    assert.equal(deb(text), true, text));
+  ["DÉBITO", "AUTORIZADO", "DÉBITO AUTORIZADO", "DEB. EM CONTA",
+   "AUT. DEB.", ""].forEach((text) =>
+    assert.equal(deb(text), false, text));
 });

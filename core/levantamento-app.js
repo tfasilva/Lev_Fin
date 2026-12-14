@@ -1455,7 +1455,7 @@
                   <option value=""${!row.status ? " selected" : ""}>⚠️ Confirme a situação</option>
                   ${statusOptionsHTML(row.status)}
                 </select>
-                ${row.statusAssumed ? `<small class="import-assumed-hint">Assumido: A Autorizar (situação não veio legível no print) — pode trocar.</small>` : ""}
+                ${row.statusFromDebAut ? `<small class="import-assumed-hint">Autorizado pelo DEB. AUT. do histórico (já autorizado no banco e agendado) — pode trocar.</small>` : row.statusAssumed ? `<small class="import-assumed-hint">Assumido: A Autorizar (situação não veio legível no print) — pode trocar.</small>` : ""}
               </div>`}
             </div>
             ${Array.isArray(row.issues) && row.issues.length ? `<p class="import-row-issues">Confira: ${escapeHTML(row.issues.join(" "))}</p>` : ""}
