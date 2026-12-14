@@ -29,3 +29,19 @@ test("dois campos: monta Fornecedor | Histórico e abre registro antigo dividido
     { supplier: "Papelaria Central", history: "" });
   assert.equal(Core.composeDetail("Papelaria | Central", "NF 123"), "Papelaria | Central | NF 123");
 });
+
+test("fornecedor/histórico cortados na caixa mostram o texto completo no título", async () => {
+  /* Print do Thiago (13/12/2026, noite): na tabela importada,
+     "CASA DAS CORES COMERCI" e "6/6 NF 365865 MAT PINTUR" parecem
+     truncados, mas é só a largura da caixa — o dado completo está
+     no campo. O título (passar o mouse) mostra o texto inteiro em
+     pagamentos, recebimentos e prévia da leitura. */
+  const { readFile } = await import("node:fs/promises");
+  const app = await readFile(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  assert.match(app, /data-field="supplier" title="\$\{escapeHTML\(ensureDetailParts\(payment\)\.supplier/);
+  assert.match(app, /data-field="history" title="\$\{escapeHTML\(payment\.history/);
+  assert.match(app, /data-field="supplier" title="\$\{escapeHTML\(ensureDetailParts\(receipt\)\.supplier/);
+  assert.match(app, /data-import-field="supplier" title="\$\{escapeHTML\(row\.supplier/);
+  assert.match(app, /data-import-field="history" title="\$\{escapeHTML\(row\.history/);
+  assert.match(app, /input\.title = input\.value/);
+});

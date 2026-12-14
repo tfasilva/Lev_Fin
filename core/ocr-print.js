@@ -1091,13 +1091,17 @@
     if (/\b(autorizado|autorizada|aprovado|aprovada|liberado|liberada)\b/.test(norm)) {
       mark("authorized");
     }
-    if (/\b(a autorizar|autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|pagar|a vencer|vencido|vencida|previsto|prevista)\b/.test(norm)) {
+    /* "Agrupado" é o mesmo que "A pagar" (Thiago, 13/12/2026):
+       entra A Autorizar, sem pedir confirmação. Aceita também
+       "Agrupada" e o selo cortado "Agrupa" da tela de origem. */
+    if (/\b(a autorizar|autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|pagar|a vencer|vencido|vencida|previsto|prevista|agrupado|agrupada|agrupados|agrupadas|agrupa)\b/.test(norm)) {
       mark("pending");
     }
     if (!found.length && !confirmed) {
       /* erro leve de OCR numa palavra de situação */
       var keywords = {
-        autorizado: "authorized", pendente: "pending", quitado: "paid",
+        autorizado: "authorized", pendente: "pending", agrupado: "pending",
+        quitado: "paid",
         confirmacao: "confirmation"
       };
       tokensOf(norm).forEach(function (token) {
@@ -1119,6 +1123,20 @@
       };
     }
     return { status: found[0] || "", confirmed: confirmed, issues: [] };
+  }
+
+  /* DEB. AUT. no histórico = débito automático já autorizado pelo
+     Master no banco e agendado para pagamento (regra do Thiago):
+     entra como Autorizado, prevalecendo sobre o selo "A pagar".
+     Aceita "DEB. AUT.", "DEB AUT", "DÉB. AUT.", "DEB. AUTOMÁTICO",
+     "DÉBITO AUTOMÁTICO" e a forma grudada "DEBAUT" da leitura.
+     Não dispara com "débito" sozinho, "autorizado" sozinho nem
+     "débito autorizado" — precisa da abreviação/forma completa. */
+  function hasAutomaticDebitHistory(text) {
+    var norm = normalizeText(text);
+    if (!norm) return false;
+    return /\bdeb(?:ito)?\s+(?:aut|automatico|automatica)\b/.test(norm) ||
+      /\bdebaut\b/.test(norm);
   }
 
   /* ---------------- mapeamento de colunas ---------------- */
@@ -1522,6 +1540,16 @@
     var amount = best.amount !== "" && best.amount !== null && best.amount !== undefined
       ? best.amount : other.amount;
     var status = best.status || other.status || "";
+    /* DEB. AUT. em qualquer passada vale na linha fundida */
+    var statusFromDebAut = Boolean(first.statusFromDebAut || second.statusFromDebAut) ||
+      hasAutomaticDebitHistory(history) ||
+      hasAutomaticDebitHistory(first.history) ||
+      hasAutomaticDebitHistory(second.history);
+    if (statusFromDebAut && (!status || status === "pending")) {
+      status = "authorized";
+    } else if (status !== "authorized") {
+      statusFromDebAut = false;
+    }
     var recovered = Number(!best.dueDate && Boolean(other.dueDate)) +
       Number((best.amount === "" || best.amount === null) &&
         other.amount !== "" && other.amount !== null) +
@@ -1543,9 +1571,10 @@
       history: history,
       description: [supplier, history].filter(Boolean).join(" | "),
       status: status,
-      statusAssumed: Boolean(status &&
+      statusAssumed: !statusFromDebAut && Boolean(status &&
         ((first.status === status && first.statusAssumed) ||
          (second.status === status && second.statusAssumed))),
+      statusFromDebAut: statusFromDebAut,
       confirmed: Boolean(first.confirmed || second.confirmed),
       issues: issues,
       confidence: Math.max(25, Math.min(100,
@@ -2169,6 +2198,30 @@
       });
     }
 
+    /* DEB. AUT. no histórico prevalece sobre o selo "A pagar":
+       já foi autorizado pelo Master no banco e está agendado,
+       então entra como Autorizado. Situação legível de pago ou
+       confirmação não é rebaixada. Histórico fica como lido. */
+    var debAutCount = 0;
+    if (mode === "payments") {
+      rows.forEach(function (row) {
+        if (!hasAutomaticDebitHistory(row.history || row.description)) return;
+        if (row.status && row.status !== "pending") return;
+        row.status = "authorized";
+        row.statusFromDebAut = true;
+        debAutCount++;
+        row.issues = row.issues.filter(function (issue) {
+          return !/Situação não lida|Situação lida não reconhecida|Situação ambígua/.test(issue);
+        });
+      });
+      if (debAutCount) {
+        diagnostics.issues.push(
+          debAutCount + " linha(s) com DEB. AUT. no histórico: " +
+          "marquei Autorizado, pois já foi autorizado no banco " +
+          "e está agendado — pode trocar na prévia.");
+      }
+    }
+
     /* Situação padrão do levantamento: "A pagar" já entra como
        A Autorizar; coluna ausente ou selo ilegível/ruído curto
        ("CE", "EF", "ET", "| EXT O") também assume A Autorizar, sem bloquear
@@ -2237,6 +2290,7 @@
       parseDateCell: parseDateCell,
       parseAmountCell: parseAmountCell,
       parseStatusText: parseStatusText,
+      hasAutomaticDebitHistory: hasAutomaticDebitHistory,
       fallbackParseMoneyToCents: fallbackParseMoneyToCents
     }
   };
