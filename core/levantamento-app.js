@@ -1157,6 +1157,8 @@
           dueDate: receipts ? "Data do recebimento" : "Vencimento",
           amount: receipts ? "Valor a receber" : "Valor",
           description: receipts ? "Cliente / Origem" : "Fornecedor / Histórico",
+          supplier: receipts ? "Cliente / Origem" : "Fornecedor",
+          history: "Histórico",
           status: "Situação"
         }[field] || field;
       }
@@ -1173,7 +1175,7 @@
         const options = diag.mappingOptions || {};
         const mappingFields = ["dueDate", "amount", "description", "status"]
           .filter((field) => state.importMode !== "receipts" || field !== "status")
-          .filter((field) => Array.isArray(options[field]) && options[field].length > 1);
+          .filter((field) => Array.isArray(options[field]) && options[field].length >= 1);
         const mappingHtml = mappingFields.length ? `
           <div class="ocr-mapping" aria-label="Colunas usadas na leitura">
             <span>Colunas usadas (trocar recalcula a leitura, sem gravar nada):</span>
@@ -1356,7 +1358,20 @@
           const needsSecondPass = !state.importRows.length || state.importRows.some((row) => !row.dueDate || row.amount === "" || !row.description || (state.importMode !== "receipts" && !row.status) || row.confidence < 80);
           if (needsSecondPass) {
             $("ocrStatus").textContent = "Conferindo campos não reconhecidos…";
-            const secondPass = await worker.recognize(canvas, { tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" }, { blocks: true });
+            /* Segunda passada em tons de cinza com contraste forte:
+               selo de situação branco em caixa colorida ("A pagar"
+               no azul) lê melhor assim; a fusão campo a campo fica
+               com a melhor leitura de cada passada. */
+            const grayCanvas = document.createElement("canvas");
+            grayCanvas.width = canvas.width;
+            grayCanvas.height = canvas.height;
+            const grayContext = grayCanvas.getContext("2d");
+            grayContext.fillStyle = "#fff";
+            grayContext.fillRect(0, 0, grayCanvas.width, grayCanvas.height);
+            grayContext.filter = "grayscale(1) contrast(1.45)";
+            grayContext.drawImage(canvas, 0, 0);
+            grayContext.filter = "none";
+            const secondPass = await worker.recognize(grayCanvas, { tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" }, { blocks: true });
             const secondWords = secondPass.data.words || [];
             const secondParsed = parsePrintWords(secondWords, canvas.width, canvas.height, state.importMapping);
             const mergedRows = chooseMoreReliableRows(state.importRows, secondParsed.rows);
@@ -3382,7 +3397,7 @@
           if (pendingPayments.length) { ctx.fillText(`Pendências: ${pendingPayments.length} · ${formatCentsBR(summary.pendingCents)}`, 56, y); y += 50; }
           insufficient.slice(0, 2).forEach((day) => {
             ctx.fillStyle = red;
-            ctx.fillText(`Saldo insuficiente em ${dateBR(day.date)}: faltam ${formatCentsBR(-day.balanceAfterCents)}`, 56, y); y += 50;
+            ctx.fillText(`Saldo Insuficiente em ${dateBR(day.date)}: Faltam ${formatCentsBR(-day.balanceAfterCents)}`, 56, y); y += 50;
           });
           y += 8;
         }

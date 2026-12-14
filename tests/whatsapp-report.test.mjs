@@ -75,7 +75,7 @@ test("cabeçalho por empresa: nome, banco/agência/conta, Saldo Atual e Saldo Fi
   assert.match(text, /💵 Saldo Atual: \*R\$ 5\.000,00\*/);
   assert.match(text, /🟢 Saldo Final: \*R\$ 1\.200,00\*/);
   assert.match(text, /📈 Saldo projetado com recebimentos: \*R\$ 1\.700,00\*/);
-  assert.doesNotMatch(text, /Saldo insuficiente em/);
+  assert.doesNotMatch(text, /Saldo Insuficiente em/);
 });
 
 test("Saldo Final negativo ganha ícone de negativo e alerta com data e valor que falta", () => {
@@ -83,7 +83,7 @@ test("Saldo Final negativo ganha ícone de negativo e alerta com data e valor qu
   data.days[0].balanceAfterCents = -100000;
   const text = Core.whatsappCompanyReportLines(data).join("\n");
   assert.match(text, /🔴 Saldo Final: \*R\$ -1\.000,00\*/);
-  assert.match(text, /^> 🔴 \*Saldo insuficiente em 14\/12\/2026:\* faltam R\$ 1\.000,00$/m);
+  assert.match(text, /^> 🔴 \*Saldo Insuficiente em 14\/12\/2026:\* Faltam R\$ 1\.000,00$/m);
   assert.doesNotMatch(text, /Saldo projetado com recebimentos/);
 });
 
@@ -102,7 +102,7 @@ test("Descrição por Data: só a autorizar, método/remessa no grupo e total co
   assert.match(text, /➡️ \*Vencimentos de 14\/12\/2026\*/);
   assert.match(text, /\*✴️ A Autorizar · ✉️ Remessa 14\/12\/2026\* \| \*R\$ 3\.000,00\*/);
   assert.match(text, /• R\$ 3\.000,00 \| Fornecedor A \| boleto/);
-  assert.match(text, /🧾 Total: \*R\$ 3\.800,00\* — 🟢 saldo suficiente para a data/);
+  assert.match(text, /🧾 Total: \*R\$ 3\.800,00\* — 🟢 Saldo Suficiente$/m);
   assert.match(text, /^✴️ A Autorizar: \*R\$ 3\.000,00\*$/m);
   /* pago/autorizado já foram analisados: fora do detalhe, dentro
      dos totais gerais; recebimento também fora do detalhe */
@@ -133,9 +133,9 @@ test("projetado só aparece com lançamento de recebimentos; dia sem a autorizar
 
 test("dia sem lançamento é informado e a observação resume cada data", () => {
   const text = Core.whatsappCompanyReportLines(reportData()).join("\n");
-  assert.match(text, /➡️ \*Vencimentos de 15\/12\/2026\*\n_Sem lançamento para o dia\._/);
+  assert.match(text, /\n\n➡️ \*Vencimentos de 15\/12\/2026\*\n🆗 _Sem lançamento para o dia\._/);
   assert.match(text, /💰 \*Observação do saldo:\*/);
-  assert.match(text, /^📅 \*14\/12\/2026:\* 🟢 Saldo suficiente — sobram \*R\$ 1\.700,00\*/m);
+  assert.match(text, /^📅 \*14\/12\/2026:\* 🟢 Saldo Suficiente - Sobram \*R\$ 1\.700,00\*/m);
   assert.match(text, /^📅 \*15\/12\/2026:\* _Sem lançamento para o dia — saldo permanece_ \*R\$ 1\.700,00\*\.$/m);
 });
 
@@ -144,8 +144,8 @@ test("observação avisa a data em que vai faltar dinheiro e quanto falta", () =
     { date: "2026-12-14", hasMovement: true, balanceAfterCents: 50000 },
     { date: "2026-12-16", hasMovement: true, balanceAfterCents: -25000 }
   ]);
-  assert.match(lines[0], /14\/12\/2026.*Saldo suficiente/);
-  assert.match(lines[1], /16\/12\/2026.*Vai faltar dinheiro — faltam \*R\$ 250,00\*/);
+  assert.match(lines[0], /14\/12\/2026.*Saldo Suficiente - Sobram/);
+  assert.match(lines[1], /16\/12\/2026.*🔴 Saldo Insuficiente - Faltam \*R\$ 250,00\* para cobrir os vencimentos do dia\./);
 });
 
 test("app prepara os dados com método/remessa e usa o formatador do núcleo", () => {
@@ -223,8 +223,10 @@ test("ícones intuitivos nos totais, blocos e datas, sem enfeite repetido", () =
   assert.match(text, /^✳️ Autorizado:/m);
   assert.match(text, /^✴️ A Autorizar:/m);
   assert.match(text, /💰 \*Observação do saldo:\*/);
-  /* saem: check em cada item, 🆗 e ℹ️; observação usa 📅 na data */
-  assert.doesNotMatch(text, /✔️|🆗|ℹ️/);
+  /* saem: check em cada item e ℹ️; 🆗 só no dia sem lançamento;
+     observação usa 📅 na data */
+  assert.doesNotMatch(text, /✔️|ℹ️/);
+  assert.match(text, /^🆗 _Sem lançamento para o dia\._$/m);
   const observation = text.split("*Observação do saldo:*")[1];
   assert.match(observation, /^📅 \*14\/12\/2026:\*/m);
   assert.doesNotMatch(observation, /➡️/);
@@ -236,8 +238,78 @@ test("formatação nativa do WhatsApp: negrito, itálico, citação e lista", ()
   const text = Core.whatsappCompanyReportLines(data).join("\n");
   assert.match(text, /^1️⃣ \*ATHENAS\*$/m);
   assert.match(text, /^_· Bradesco/m);
-  assert.match(text, /^> 🔴 \*Saldo insuficiente/m);
+  assert.match(text, /^> 🔴 \*Saldo Insuficiente/m);
   assert.match(text, /^> ⚠️ 1 lançamento fora do período/m);
   assert.match(text, /^• R\$ 3\.000,00 \| Fornecedor A/m);
-  assert.match(text, /^_Sem lançamento para o dia\._$/m);
+  assert.match(text, /^🆗 _Sem lançamento para o dia\._$/m);
+});
+
+test("clareza (13/12/2026): espaço entre dias, 🆗 sem lançamento, sem subtotal duplicado e capitalização", () => {
+  const empty = (date) => ({
+    date, hasMovement: false, receipts: [], groups: [],
+    totalCents: 0, paidCents: 0, authorizedCents: 0, pendingCents: 0,
+    balanceAfterCents: -200000
+  });
+  const data = reportData({
+    balanceCents: 0, finalCents: -200000, projectedCents: -200000,
+    receiptsCents: 0, hasReceipts: false,
+    totalGeneralCents: 200000, totalAuthorizedCents: 0,
+    totalPendingCents: 200000, totalPaidCents: 0,
+    days: [
+      {
+        date: "2026-12-13", hasMovement: true, receipts: [],
+        groups: [{
+          kind: "open", label: "✴️ A Autorizar · ✉️ Remessa 13/12/2026",
+          cents: 100000, items: [{ cents: 100000, description: "Teste | teste" }]
+        }],
+        totalCents: 100000, paidCents: 0, authorizedCents: 0,
+        pendingCents: 100000, balanceAfterCents: -100000
+      },
+      {
+        date: "2026-12-14", hasMovement: true, receipts: [],
+        groups: [{
+          kind: "open", label: "✴️ A Autorizar · 📝 Lançamento Manual - Por Pix",
+          cents: 100000, items: [{ cents: 100000, description: "Teste | teste" }]
+        }],
+        totalCents: 100000, paidCents: 0, authorizedCents: 0,
+        pendingCents: 100000, balanceAfterCents: -200000
+      },
+      empty("2026-12-15"), empty("2026-12-16"),
+      empty("2026-12-17"), empty("2026-12-18")
+    ]
+  });
+  const text = Core.whatsappCompanyReportLines(data).join("\n");
+  /* espaço entre cada bloco de vencimentos, sem colar um no outro */
+  assert.match(text, /📅 \*Descrição por Data:\*\n➡️ \*Vencimentos de 13\/12\/2026\*/);
+  assert.match(text, /\n\n➡️ \*Vencimentos de 14\/12\/2026\*/);
+  assert.match(text, /\n\n➡️ \*Vencimentos de 15\/12\/2026\*\n🆗 _Sem lançamento para o dia\._\n\n➡️ \*Vencimentos de 16\/12\/2026\*/);
+  /* total do dia curto, com a capitalização pedida */
+  assert.match(text, /^🧾 Total: \*R\$ 1\.000,00\* — 🔴 Saldo Insuficiente \(Faltam R\$ 1\.000,00\)$/m);
+  assert.match(text, /^🧾 Total: \*R\$ 1\.000,00\* — 🔴 Saldo Insuficiente \(Faltam R\$ 2\.000,00\)$/m);
+  assert.doesNotMatch(text, /saldo insuficiente para a data|Vai faltar dinheiro/);
+  /* dia só com um grupo a autorizar não repete o subtotal no fim */
+  const detail = text.split("*Descrição por Data:*")[1].split("*Observação do saldo:*")[0];
+  assert.doesNotMatch(detail, /^✴️ A Autorizar: \*R\$/m);
+  /* observação sem "vai faltar dinheiro", maiúscula após o traço */
+  assert.match(text, /^📅 \*13\/12\/2026:\* 🔴 Saldo Insuficiente - Faltam \*R\$ 1\.000,00\* para cobrir os vencimentos do dia\.$/m);
+  assert.match(text, /^📅 \*14\/12\/2026:\* 🔴 Saldo Insuficiente - Faltam \*R\$ 2\.000,00\* para cobrir os vencimentos do dia\.$/m);
+  assert.match(text, /^> 🔴 \*Saldo Insuficiente em 13\/12\/2026:\* Faltam R\$ 1\.000,00$/m);
+});
+
+test("subtotal a autorizar volta quando há mais de um grupo no dia", () => {
+  const data = reportData();
+  data.days[0].authorizedCents = 0;
+  data.days[0].groups = [
+    {
+      kind: "open", label: "✴️ A Autorizar · ✉️ Remessa 14/12/2026",
+      cents: 200000, items: [{ cents: 200000, description: "Fornecedor A | boleto" }]
+    },
+    {
+      kind: "open", label: "✴️ A Autorizar · 📝 Lançamento Manual - Por Pix",
+      cents: 100000, items: [{ cents: 100000, description: "Fornecedor D | taxa" }]
+    }
+  ];
+  const text = Core.whatsappCompanyReportLines(data).join("\n");
+  const detail = text.split("*Descrição por Data:*")[1];
+  assert.match(detail, /^✴️ A Autorizar: \*R\$ 3\.000,00\*$/m);
 });

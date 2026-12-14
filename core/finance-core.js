@@ -700,9 +700,9 @@
         return `📅 *${date}:* _Sem lançamento para o dia — saldo permanece_ *${formatCentsBR(day.balanceAfterCents)}*.`;
       }
       if (day.balanceAfterCents >= 0) {
-        return `📅 *${date}:* 🟢 Saldo suficiente — sobram *${formatCentsBR(day.balanceAfterCents)}* após os vencimentos do dia.`;
+        return `📅 *${date}:* 🟢 Saldo Suficiente - Sobram *${formatCentsBR(day.balanceAfterCents)}* após os vencimentos do dia.`;
       }
-      return `📅 *${date}:* 🔴 Vai faltar dinheiro — faltam *${formatCentsBR(-day.balanceAfterCents)}* para cobrir os vencimentos do dia.`;
+      return `📅 *${date}:* 🔴 Saldo Insuficiente - Faltam *${formatCentsBR(-day.balanceAfterCents)}* para cobrir os vencimentos do dia.`;
     });
   }
 
@@ -724,7 +724,7 @@
       lines.push(`📈 Saldo projetado com recebimentos: *${formatCentsBR(data.projectedCents)}*`);
     }
     days.filter((day) => day.hasMovement && day.balanceAfterCents < 0).forEach((day) => {
-      lines.push(`> 🔴 *Saldo insuficiente em ${dateBR(day.date)}:* faltam ${formatCentsBR(-day.balanceAfterCents)}`);
+      lines.push(`> 🔴 *Saldo Insuficiente em ${dateBR(day.date)}:* Faltam ${formatCentsBR(-day.balanceAfterCents)}`);
     });
     if (data.paidAfterBalanceUpdateCents) {
       lines.push(`Pago após a atualização do saldo (ainda considerado): *${formatCentsBR(data.paidAfterBalanceUpdateCents)}*`);
@@ -745,10 +745,13 @@
     if (!days.length) {
       lines.push("_Sem movimentação no período._");
     }
-    days.forEach((day) => {
+    days.forEach((day, dayIndex) => {
+      /* Linha em branco entre um dia e outro, para os blocos de
+         vencimento não ficarem colados (pedido do Thiago). */
+      if (dayIndex > 0) lines.push("");
       lines.push(`➡️ *Vencimentos de ${dateBR(day.date)}*`);
       if (!day.hasMovement) {
-        lines.push("_Sem lançamento para o dia._");
+        lines.push("🆗 _Sem lançamento para o dia._");
         return;
       }
       /* Detalhe por data só com o que ainda precisa de aprovação:
@@ -775,14 +778,18 @@
       });
       const sufficient = day.balanceAfterCents >= 0;
       lines.push(`🧾 Total: *${formatCentsBR(day.totalCents)}* — ${sufficient
-        ? "🟢 saldo suficiente para a data"
-        : `🔴 saldo insuficiente para a data (faltam ${formatCentsBR(-day.balanceAfterCents)})`}`);
-      /* Subtotais do dia por situação, cada um só quando existe
-         lançamento daquela situação na data; o detalhe acima
-         continua só com a autorizar. */
-      if (day.paidCents) lines.push(`✅ Pago: *${formatCentsBR(day.paidCents)}*`);
-      if (day.authorizedCents) lines.push(`✳️ Autorizado: *${formatCentsBR(day.authorizedCents)}*`);
-      if (day.pendingCents) lines.push(`✴️ A Autorizar: *${formatCentsBR(day.pendingCents)}*`);
+        ? "🟢 Saldo Suficiente"
+        : `🔴 Saldo Insuficiente (Faltam ${formatCentsBR(-day.balanceAfterCents)})`}`);
+      /* Subtotais do dia por situação só quando acrescentam
+         informação: dia com pago/autorizado além do a autorizar,
+         ou mais de um grupo a autorizar para somar. Dia só com um
+         grupo a autorizar não repete o subtotal no fim, porque ele
+         duplicaria o grupo/total já mostrados (pedido do Thiago).
+         O detalhe acima continua só com a autorizar. */
+      const showSubtotals = Boolean(day.paidCents || day.authorizedCents || pendingGroups.length > 1);
+      if (showSubtotals && day.paidCents) lines.push(`✅ Pago: *${formatCentsBR(day.paidCents)}*`);
+      if (showSubtotals && day.authorizedCents) lines.push(`✳️ Autorizado: *${formatCentsBR(day.authorizedCents)}*`);
+      if (showSubtotals && day.pendingCents) lines.push(`✴️ A Autorizar: *${formatCentsBR(day.pendingCents)}*`);
     });
     lines.push(WHATSAPP_REPORT_SEPARATOR);
     lines.push("💰 *Observação do saldo:*");

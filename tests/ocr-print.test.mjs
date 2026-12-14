@@ -840,3 +840,74 @@ test("print real largo: só situação/vencimento/fornecedor/histórico/valor, r
     .forEach((extra) => assert.ok(!extracted.includes(extra), `sem contaminar com ${extra}`));
   assert.ok(rows.every((r) => !r.issues.some((i) => /não lido|não lida/.test(i))));
 });
+
+test("print recortado real: setinhas x/v, selo azul ilegível e fornecedor grudado", () => {
+  /* Caso real do Thiago (13/12/2026, segunda vez): recorte só da
+     tabela Situação|Vencimento|Fornecedor|Histórico|Valor, setas de
+     ordenação lidas como "x"/"v", selo azul "A pagar" lido como
+     "CE"/"EF"/"ET" nas 3 primeiras linhas, vencimento da 1ª linha
+     não lido e fornecedor grudado "SAKUMAECARAMELACLTDA". */
+  const word = (text, x, y, w) => ({
+    text, confidence: 85,
+    bbox: { x0: x, y0: y, x1: x + (w || Math.max(16, text.length * 13)), y1: y + 24 }
+  });
+  const cell = (text, x, y) => {
+    const out = [];
+    let cursor = x;
+    String(text).split(/\s+/).filter(Boolean).forEach((token) => {
+      const w = Math.max(16, token.length * 13);
+      out.push(word(token, cursor, y, w));
+      cursor += w + 10;
+    });
+    return out;
+  };
+  const words = [
+    ...cell("Situação x", 15, 15), ...cell("Vencimento x", 180, 15),
+    ...cell("Fornecedor v", 420, 15), ...cell("Histórico v", 1140, 15),
+    ...cell("Valor", 2100, 15)
+  ];
+  const data = [
+    ["CE", "", "SAKUMAECARAMELACLTDA", "FL 60672 BETONEIRA - PERÍODO 12/11/2026 A 12/12/2026", "350,00"],
+    ["EF", "14/12/2026", "HIDROIMPER IMPERMEABILIZANTES", "NF 32936 BROXA/MC-PROOF 100", "250,00"],
+    ["ET", "14/12/2026", "CASA DAS CORES COMERCIO DE TINTAS LTDA", "2/6 NF 373878 COMPRA DE TINTAS DIVERSOS", "2.483,00"],
+    ["A pagar", "14/12/2026", "ASSOCIAÇÃO DOS AMIGOS DAS CRIANÇAS COM CÂN...", "12/12 DOAÇÃO AACC", "500,00"],
+    ["A pagar", "14/12/2026", "CASA DAS CORES COMERCIO DE TINTAS LTDA", "6/6 NF 365865 MAT PINTURA - DEB. AUT.", "1.300,00"]
+  ];
+  data.forEach((row, index) => {
+    const y = 70 + index * 55;
+    words.push(...cell(row[0], 15, y));
+    if (row[1]) words.push(...cell(row[1], 180, y));
+    words.push(...cell(row[2], 420, y));
+    words.push(...cell(row[3], 1140, y));
+    words.push(word(row[4], 2220 - row[4].length * 13, y));
+  });
+
+  const { rows, diagnostics } = OcrPrint.parsePrintWords(words, {
+    mode: "payments", imageWidth: 2283, imageHeight: 400,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents
+  });
+  assert.equal(diagnostics.found, true);
+  assert.equal(rows.length, 5);
+  /* situação reconhecida nas 5, vencimento nas 5 */
+  assert.deepEqual(rows.map((r) => r.status), Array(5).fill("pending"));
+  assert.deepEqual(rows.map((r) => r.dueDate), Array(5).fill("2026-12-14"));
+  assert.deepEqual(rows.map((r) => r.amountCents),
+    [35000, 25000, 248300, 50000, 130000]);
+  assert.equal(rows[0].supplier, "SAKUMA E CARAMELAC LTDA");
+  assert.equal(rows[0].history, "FL 60672 BETONEIRA - PERÍODO 12/11/2026 A 12/12/2026");
+  assert.ok(rows.every((r) => !r.issues.some((i) =>
+    /não reconhecida|não lido|não lida|Confirme/.test(i))));
+  /* sem colunas fantasma das setinhas */
+  const ignored = diagnostics.ignoredColumns.map((c) => c.label);
+  assert.ok(!ignored.some((label) => /^[xv]$/i.test(label.trim())));
+  assert.doesNotMatch(diagnostics.explanation, /Ignorei x/);
+  /* colunas usadas completas e opções de mapeamento de todos os campos */
+  assert.deepEqual(diagnostics.usedColumns.map((c) => c.field).sort(),
+    ["amount", "description", "dueDate", "history", "status"]);
+  ["dueDate", "amount", "description", "status"].forEach((field) => {
+    assert.ok(diagnostics.mappingOptions[field].length >= 1,
+      `opções de ${field}`);
+    assert.ok(!diagnostics.mappingOptions[field]
+      .some((label) => /^[xv]$/i.test(label.trim())));
+  });
+});

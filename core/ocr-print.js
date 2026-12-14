@@ -534,10 +534,19 @@
       return cell;
     });
     cells.sort(function (a, b) { return a.x0 - b.x0 || a.centerX - b.centerX; });
-    /* célula só com símbolo de moeda ("Valor (R$)") não é coluna */
+    /* célula só com símbolo de moeda ("Valor (R$)") não é coluna;
+       setinha de ordenação do cabeçalho lida como "x"/"v"/".." também
+       não é coluna: fora da lista, sem virar coluna ignorada nem
+       opção de mapeamento, e sem deslocar a fronteira das vizinhas */
     return cells.filter(function (cell) {
-      return !/^\(?R\$\)?$/i.test(cell.label.trim()) &&
-        matchNormalize(cell.label).length > 0;
+      if (/^\(?R\$\)?$/i.test(cell.label.trim())) return false;
+      var norm = matchNormalize(cell.label);
+      if (!norm) return false;
+      var tokens = norm.split(" ");
+      if (!cell.field && tokens.every(function (token) {
+        return token.length <= 1;
+      })) return false;
+      return true;
     });
   }
 
@@ -1370,21 +1379,40 @@
    "diversos diversas pintura impermeabilizantes betoneira periodo")
     .split(" ").forEach(function (word) { GLUED_VOCAB[word] = true; });
 
+  function splitGluedToken(core) {
+    var norm = normalizeText(core).replace(/ /g, "");
+    if (norm.length !== core.length || core.length < 6) return core;
+    for (var at = 2; at <= norm.length - 2; at++) {
+      var leftPart = norm.slice(0, at);
+      var rightPart = norm.slice(at);
+      if (GLUED_VOCAB[leftPart] && GLUED_VOCAB[rightPart]) {
+        return core.slice(0, at) + " " + core.slice(at);
+      }
+    }
+    /* sufixo societário grudado: "CARAMELACLTDA" -> "CARAMELAC LTDA" */
+    var suffix = core.match(/^(.{4,}?)(LTDA|EIRELI)$/i);
+    if (suffix) return splitGluedToken(suffix[1]) + " " + suffix[2];
+    /* conjunção grudada em nome comprido todo em maiúsculas, quando
+       há um único "E" separando dois nomes ("SAKUMAECARAMELAC" ->
+       "SAKUMA E CARAMELAC"); palavra comum com vários "E" não mexe */
+    if (core.length >= 12 && core === core.toUpperCase()) {
+      var candidates = [];
+      for (var i = 4; i <= core.length - 5; i++) {
+        if (core[i] === "E") candidates.push(i);
+      }
+      if (candidates.length === 1) {
+        var cut = candidates[0];
+        return core.slice(0, cut) + " E " + core.slice(cut + 1);
+      }
+    }
+    return core;
+  }
+
   function splitGluedWords(text) {
     return String(text || "").split(" ").map(function (token) {
       var match = token.match(/^([^A-Za-zÀ-ÿ]*)([A-Za-zÀ-ÿ]{6,})([^A-Za-zÀ-ÿ]*)$/);
       if (!match) return token;
-      var core = match[2];
-      var norm = normalizeText(core).replace(/ /g, "");
-      if (norm.length !== core.length) return token;
-      for (var at = 2; at <= norm.length - 2; at++) {
-        var leftPart = norm.slice(0, at);
-        var rightPart = norm.slice(at);
-        if (GLUED_VOCAB[leftPart] && GLUED_VOCAB[rightPart]) {
-          return match[1] + core.slice(0, at) + " " + core.slice(at) + match[3];
-        }
-      }
-      return token;
+      return match[1] + splitGluedToken(match[2]) + match[3];
     }).join(" ");
   }
 
@@ -1444,9 +1472,9 @@
       Number(!best.status && Boolean(other.status));
     var issues = [];
     (first.issues || []).concat(second.issues || []).forEach(function (issue) {
-      if (dueDate && /Vencimento não lido|Data não lida/.test(issue)) return;
-      if (status && /Situação não lida/.test(issue)) return;
-      if (amount !== "" && amount !== null && /Valor não lido/.test(issue)) return;
+      if (dueDate && /Vencimento não lido|Data não lida|Data inválida|Duas datas/.test(issue)) return;
+      if (status && /Situação não lida|Situação lida não reconhecida|Situação ambígua/.test(issue)) return;
+      if (amount !== "" && amount !== null && /Valor não lido|Dois valores/.test(issue)) return;
       if ((supplier || history) && /Descrição não lida/.test(issue)) return;
       if (issues.indexOf(issue) < 0) issues.push(issue);
     });
@@ -1799,6 +1827,48 @@
       var statusResult = mapping.used.status
         ? parseStatusText(extracted.status.text, mode)
         : { status: "", confirmed: false, issues: [] };
+      /* Selo de situação em caixa colorida ("A pagar" branco no
+         azul) às vezes volta partido em trechos ou grudado na
+         fronteira da coluna: relê a zona da situação inteira,
+         com uma folga de uma altura de linha para cada lado,
+         antes de desistir do campo. Só dentro da zona da coluna
+         reconhecida — nada de outra coluna entra. */
+      if (mapping.used.status && !statusResult.status) {
+        var statusCell = mapping.used.status;
+        var statusZoneText = line.words.filter(function (word) {
+          var center = wordCenterX(word);
+          return center >= statusCell.zoneLeft - medianHeight &&
+            center < statusCell.zoneRight + medianHeight;
+        }).sort(function (a, b) { return a.bbox.x0 - b.bbox.x0; })
+          .map(function (word) { return word.text; }).join(" ");
+        var statusRetry = parseStatusText(statusZoneText, mode);
+        if (statusRetry.status || statusRetry.confirmed) {
+          statusResult = statusRetry;
+          extracted.status.text = statusZoneText;
+        }
+      }
+      /* Vencimento partido em trechos ("14/12/202" + "6") ou um
+         pouco fora da zona: relê a faixa da coluna de vencimento
+         com folga, sem alcançar o histórico (que também tem data). */
+      if (mapping.used.dueDate && !dateResult.iso && !dateResult.found) {
+        var dateCell = mapping.used.dueDate;
+        var dateZoneWords = line.words.filter(function (word) {
+          var center = wordCenterX(word);
+          return center >= dateCell.zoneLeft - medianHeight &&
+            center < dateCell.zoneRight + medianHeight;
+        }).sort(function (a, b) { return a.bbox.x0 - b.bbox.x0; });
+        var dateRetry = parseDateCell(
+          dateZoneWords.map(function (word) { return word.text; }).join(" "), opts);
+        if (!dateRetry.iso) {
+          dateRetry = parseDateCell(
+            dateZoneWords.map(function (word) { return word.text; }).join(""), opts);
+        }
+        if (dateRetry.iso) {
+          dateResult = dateRetry;
+          extracted.dueDate.text =
+            dateZoneWords.map(function (word) { return word.text; }).join(" ");
+        }
+      }
       function cleanDetailText(text) {
         return splitGluedWords(String(text || "").replace(/\s+/g, " ")
           .replace(/^[\s\-–—|•·]+|[\s|•·]+$/g, "").trim());
@@ -1948,7 +2018,8 @@
         ocrAmountText: extracted.amount.text || "",
         amountConfidence: extracted.amount.chunk
           ? Math.round(extracted.amount.chunk.confidence) : 0,
-        ocrAmountMissing: amountResult.cents === null
+        ocrAmountMissing: amountResult.cents === null,
+        ocrStatusText: extracted.status.text || ""
       };
       if (mapping.used.amount) {
         row.ocrCrop = {
@@ -1968,6 +2039,46 @@
       if (amountResult.conflict) row.amountConflict = true;
       rows.push(row);
       previousDataLine = line;
+    }
+
+    /* Consenso da coluna: selo colorido pouco legível numa linha
+       ("CE", "EF", "ET" no lugar de "A pagar") não apaga a situação
+       quando todas as outras linhas lidas da mesma coluna têm a
+       mesma situação. Só completa texto curto/ilegível, com a
+       coluna unânime; situação legível diferente nunca é trocada.
+       O mesmo vale para vencimento não lido quando todas as
+       outras linhas vencem no mesmo dia. */
+    var recognizedStatuses = rows.filter(function (row) { return row.status; });
+    var unanimousStatus = recognizedStatuses.length >= 2 &&
+      recognizedStatuses.every(function (row) {
+        return row.status === recognizedStatuses[0].status;
+      }) ? recognizedStatuses[0].status : "";
+    if (unanimousStatus) {
+      rows.forEach(function (row) {
+        if (row.status) return;
+        var rawStatus = String(row.ocrStatusText || "").trim();
+        if (rawStatus.length > 4) return;
+        row.status = unanimousStatus;
+        row.issues = row.issues.filter(function (issue) {
+          return !/Situação não lida|Situação lida não reconhecida|Situação ambígua/.test(issue);
+        });
+        row.confidence = Math.round(clamp(row.confidence + 8, 0, 100));
+      });
+    }
+    var datedRows = rows.filter(function (row) { return row.dueDate; });
+    var unanimousDate = datedRows.length >= 3 &&
+      datedRows.every(function (row) {
+        return row.dueDate === datedRows[0].dueDate;
+      }) ? datedRows[0].dueDate : "";
+    if (unanimousDate) {
+      rows.forEach(function (row) {
+        if (row.dueDate || row.amountCents === null || !row.description) return;
+        row.dueDate = unanimousDate;
+        row.issues = row.issues.filter(function (issue) {
+          return !/Vencimento não lido|Data não lida/.test(issue);
+        });
+        row.confidence = Math.round(clamp(row.confidence + 5, 0, 100));
+      });
     }
 
     /* explicação em linguagem simples */
