@@ -91,8 +91,10 @@ test("T1 — colunas extras no meio e nas pontas são ignoradas sem contaminar",
     dueDate: "2026-12-12",
     amountCents: 123456,
     description: "Papelaria Central",
-    status: ""
+    /* sem coluna Situação: padrão do levantamento, A Autorizar */
+    status: "pending"
   });
+  assert.equal(rows[0].statusAssumed, true);
   assert.equal(rows[0].amount, 1234.56);
   const ignored = diagnostics.ignoredColumns.map((c) => c.label);
   assert.ok(ignored.includes("Código"));
@@ -162,7 +164,7 @@ test("T4 — tela inteira: título, filtros e cards acima; líquido vence bruto/
     dueDate: "2026-12-12",
     amountCents: 123456,
     description: "Papelaria Central",
-    status: ""
+    status: "pending" /* sem Situação no print: A Autorizar assumido */
   });
   const ignored = diagnostics.ignoredColumns.map((c) => c.label);
   assert.ok(ignored.includes("Emissão"));
@@ -407,7 +409,7 @@ test("cabeçalho quebrado em duas linhas é reunido", () => {
     dueDate: "2026-12-12",
     amountCents: 123456,
     description: "Papelaria Central",
-    status: ""
+    status: "pending" /* sem Situação no print: A Autorizar assumido */
   });
 });
 
@@ -910,4 +912,109 @@ test("print recortado real: setinhas x/v, selo azul ilegível e fornecedor gruda
     assert.ok(!diagnostics.mappingOptions[field]
       .some((label) => /^[xv]$/i.test(label.trim())));
   });
+});
+
+test("print sem coluna Situação: assume A Autorizar, valor e fornecedor corrigidos", () => {
+  /* Caso real do Thiago (13/12/2026, noite): print Vencimento |
+     Fornecedor | Histórico | Valor, sem Situação. Antes: "Confirme
+     a situação" em todas as linhas, 2.483,00 lido como 248.300,00
+     (separadores perdidos) e "HIDROIMPER IMPERM E ABILIZANTES".
+     Regra dele: a pagar / sem situação = A Autorizar automático. */
+  const word = (text, x, y, w) => ({
+    text, confidence: 86,
+    bbox: { x0: x, y0: y, x1: x + (w || Math.max(16, text.length * 13)), y1: y + 24 }
+  });
+  const cell = (text, x, y) => {
+    const out = [];
+    let cursor = x;
+    String(text).split(/\s+/).filter(Boolean).forEach((token) => {
+      const w = Math.max(16, token.length * 13);
+      out.push(word(token, cursor, y, w));
+      cursor += w + 10;
+    });
+    return out;
+  };
+  const words = [
+    ...cell("Vencimento x", 15, 15), ...cell("Fornecedor v", 300, 15),
+    ...cell("Histórico v", 1140, 15), ...cell("Valor", 2100, 15)
+  ];
+  const data = [
+    ["14/12/2026", "SAKUMA E CARAMELAC LTDA", "FL 60672 BETONEIRA - PERÍODO 12/11/2026 A 12/12/2026", "350,00"],
+    ["14/12/2026", "HIDROIMPER IMPERM E ABILIZANTES", "NF 32936 BROXA/MC-PROOF 100", "250,00"],
+    ["14/12/2026", "CASA DAS CORES COMERCIO DE TINTAS LTDA", "2/6 NF 373878 COMPRA DE TINTAS DIVERSOS", "248300"],
+    ["14/12/2026", "ASSOCIAÇÃO DOS AMIGOS DAS CRIANÇAS COM CÂNCER - AACC", "12/12 DOAÇÃO AACC", "500,00"],
+    ["14/12/2026", "CASA DAS CORES COMERCIO DE TINTAS LTDA", "6/6 NF 365865 MAT PINTURA - DEB. AUT.", "1.300,00"]
+  ];
+  data.forEach((row, index) => {
+    const y = 70 + index * 55;
+    words.push(...cell(row[0], 15, y));
+    words.push(...cell(row[1], 300, y));
+    words.push(...cell(row[2], 1140, y));
+    words.push(word(row[3], 2220 - row[3].length * 13, y));
+  });
+
+  const { rows, diagnostics } = OcrPrint.parsePrintWords(words, {
+    mode: "payments", imageWidth: 2283, imageHeight: 400,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents
+  });
+  assert.equal(diagnostics.found, true);
+  assert.equal(rows.length, 5);
+  /* situação assumida A Autorizar em todas, sem bloquear a prévia */
+  assert.deepEqual(rows.map((r) => r.status), Array(5).fill("pending"));
+  assert.ok(rows.every((r) => r.statusAssumed === true));
+  assert.ok(rows.every((r) => !r.issues.some((i) =>
+    /Confirme a situação|Situação não lida|não reconhecida/.test(i))));
+  assert.ok(diagnostics.issues.some((i) => /assumi A Autorizar/.test(i)));
+  assert.doesNotMatch(diagnostics.explanation, /Faltou a coluna de Situação/);
+  /* valor com separadores perdidos volta a 2.483,00 */
+  assert.deepEqual(rows.map((r) => r.amountCents),
+    [35000, 25000, 248300, 50000, 130000]);
+  assert.ok(rows[2].issues.some((i) => /sem separador de centavos/.test(i)));
+  /* fornecedor quebrado remontado */
+  assert.equal(rows[1].supplier, "HIDROIMPER IMPERMEABILIZANTES");
+  assert.deepEqual(rows.map((r) => r.dueDate), Array(5).fill("2026-12-14"));
+});
+
+test("selo A pagar ilegível em todas as linhas: assume A Autorizar sem confirmar", () => {
+  const word = (text, x, y, w) => ({
+    text, confidence: 85,
+    bbox: { x0: x, y0: y, x1: x + (w || Math.max(16, text.length * 13)), y1: y + 24 }
+  });
+  const cell = (text, x, y) => {
+    const out = [];
+    let cursor = x;
+    String(text).split(/\s+/).filter(Boolean).forEach((token) => {
+      const w = Math.max(16, token.length * 13);
+      out.push(word(token, cursor, y, w));
+      cursor += w + 10;
+    });
+    return out;
+  };
+  const words = [
+    ...cell("Situação x", 15, 15), ...cell("Vencimento x", 180, 15),
+    ...cell("Fornecedor v", 420, 15), ...cell("Histórico v", 1140, 15),
+    ...cell("Valor", 2100, 15)
+  ];
+  const data = [
+    ["CE", "SAKUMA E CARAMELAC LTDA", "FL 60672 BETONEIRA", "350,00"],
+    ["EF", "HIDROIMPER IMPERMEABILIZANTES", "NF 32936 BROXA", "250,00"],
+    ["ET", "CASA DAS CORES COMERCIO DE TINTAS LTDA", "2/6 NF 373878 COMPRA", "2.483,00"]
+  ];
+  data.forEach((row, index) => {
+    const y = 70 + index * 55;
+    words.push(...cell(row[0], 15, y));
+    words.push(...cell("14/12/2026", 180, y));
+    words.push(...cell(row[1], 420, y));
+    words.push(...cell(row[2], 1140, y));
+    words.push(word(row[3], 2220 - row[3].length * 13, y));
+  });
+  const { rows } = OcrPrint.parsePrintWords(words, {
+    mode: "payments", imageWidth: 2283, imageHeight: 300,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents
+  });
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map((r) => r.status), Array(3).fill("pending"));
+  assert.ok(rows.every((r) => r.statusAssumed === true));
+  assert.ok(rows.every((r) => !r.issues.some((i) =>
+    /Confirme|não reconhecida|não lida/.test(i))));
 });
