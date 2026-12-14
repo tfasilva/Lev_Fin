@@ -1914,6 +1914,10 @@
         -webkit-print-color-adjust: exact;
       }
       .pdf-empty { color: #53665d; font-style: italic; }
+      .pdf-report-brand { display: flex; align-items: center; gap: 14px; }
+      .pdf-logo-plate { display: grid; place-items: center; height: 56px; aspect-ratio: 493 / 402; padding: 3px; border: 1px solid #aec4b7; border-radius: 10px; background: #0f2a22; overflow: hidden; flex: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      .pdf-logo-plate img { display: block; width: 100%; height: 100%; object-fit: contain; }
+      .pdf-company-bank { margin-top: 2px; font-size: 11.5px; font-weight: 600; }
     }
   html.dialog-open, body.dialog-open { overflow: hidden !important; }
 

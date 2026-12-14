@@ -2986,11 +2986,19 @@
         const companyPeriods = companies.map((company) => getCompanyPeriod(company)).filter((period) => period.startDate && period.endDate);
         const generalStart = companyPeriods.map((period) => period.startDate).sort()[0] || state.draft.startDate;
         const generalEnd = companyPeriods.map((period) => period.endDate).sort().reverse()[0] || state.draft.endDate;
+        /* Logo oficial já carregada na página (mesma placa do
+           cabeçalho), sem inventar caminho: reaproveita o src
+           absoluto dela; sem ela, resolve o asset ao lado da página. */
+        const logoImg = document.querySelector(".brand-logo img, .app-lock-logo img");
+        const logoSrc = (logoImg && logoImg.src) || new URL("assets/logo-levvfinn.svg", window.location.href).href;
         $("pdfPrintArea").innerHTML = `
           <header class="pdf-report-header">
-            <div>
+            <div class="pdf-report-brand">
+              <span class="pdf-logo-plate"><img src="${escapeHTML(logoSrc)}" alt="LevFin — Sistema Financeiro"></span>
+              <div>
               <h1>Levantamento Financeiro</h1>
               <p class="pdf-report-subtitle">Período geral: ${escapeHTML(dateBR(generalStart))} a ${escapeHTML(dateBR(generalEnd))}</p>
+              </div>
             </div>
             <div class="pdf-report-meta">
               <span>${escapeHTML(String(companies.length))} empresa(s)</span>
@@ -3008,9 +3016,12 @@
             ${companies.map((company, index) => {
               const summary = companyFinance(company);
               const companyPeriod = getCompanyPeriod(company);
+              const companyNumber = (selectedIndexes[index] ?? index) + 1;
+              const companyBank = getCompanyBankName(company);
               const header = `<div class="pdf-company-header">
                   <div>
-                    <h2>${index + 1}. ${escapeHTML(company.name || `Empresa ${index + 1}`)}</h2>
+                    <h2>${companyNumber}. ${escapeHTML(company.name || `Empresa ${companyNumber}`)}</h2>
+                    ${companyBank ? `<p class="pdf-company-bank">${escapeHTML(companyBank)}</p>` : ""}
                     <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · Corte ${escapeHTML(companyPeriod.referenceTime)}` : ""}</p>
                   </div>
                 </div>`;
@@ -3064,6 +3075,10 @@
           h3 { margin: 0; }
           p { margin: 0; }
           .pdf-report-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 12px; border-bottom: 2px solid #1d6a4f; margin-bottom: 14px; }
+          .pdf-report-brand { display: flex; align-items: center; gap: 14px; }
+          .pdf-logo-plate { display: grid; place-items: center; height: 56px; aspect-ratio: 493 / 402; padding: 3px; border: 1px solid #aec4b7; border-radius: 10px; background: #0f2a22; overflow: hidden; flex: none; }
+          .pdf-logo-plate img { display: block; width: 100%; height: 100%; object-fit: contain; }
+          .pdf-company-bank { margin-top: 2px; font-size: 11.5px; font-weight: 600; color: #d8ebe3; }
           .pdf-report-subtitle { margin-top: 4px; color: #3f5a50; font-size: 12px; }
           .pdf-report-meta { text-align: right; color: #5b7268; font-size: 10.5px; display: flex; flex-direction: column; gap: 2px; }
           .pdf-section-block { margin-bottom: 14px; }

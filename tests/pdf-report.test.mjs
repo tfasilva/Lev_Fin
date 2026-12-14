@@ -54,3 +54,14 @@ test("PDF e Excel: Fornecedor e Histórico em colunas próprias", () => {
   assert.match(app, /"Situação", "Fornecedor", "Histórico", "Método"/);
   assert.match(app, /"Cliente \/ Origem", "Histórico", "Confirmado"/);
 });
+
+test("PDF: logo oficial enquadrada e identificação da empresa cadastrada", () => {
+  assert.match(app, /querySelector\("\.brand-logo img, \.app-lock-logo img"\)/);
+  assert.match(app, /pdf-logo-plate"><img src=/);
+  assert.match(app, /\.pdf-logo-plate \{[^}]*aspect-ratio: 493 \/ 402;/);
+  assert.match(app, /\.pdf-logo-plate img \{[^}]*object-fit: contain;/);
+  assert.match(css, /\.pdf-logo-plate \{[^}]*aspect-ratio: 493 \/ 402;/);
+  assert.match(app, /const companyNumber = \(selectedIndexes\[index\] \?\? index\) \+ 1;/);
+  assert.match(app, /pdf-company-bank">\$\{escapeHTML\(companyBank\)\}/);
+  assert.match(app, /const companyBank = getCompanyBankName\(company\);/);
+});
