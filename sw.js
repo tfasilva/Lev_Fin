@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v30-20261213-pdf-linhas";
+const CACHE_NAME = "levfin-v31-20261214-metodo-pendente";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261213-pdf-linhas",
-  "./core/ocr-print.js?v=20261213-pdf-linhas",
-  "./core/levantamento-app.js?v=20261213-pdf-linhas",
-  "./core/levantamento.css?v=20261213-pdf-linhas",
-  "./core/levantamento.html?v=20261213-pdf-linhas",
+  "./core/finance-core.js?v=20261214-metodo-pendente",
+  "./core/ocr-print.js?v=20261214-metodo-pendente",
+  "./core/levantamento-app.js?v=20261214-metodo-pendente",
+  "./core/levantamento.css?v=20261214-metodo-pendente",
+  "./core/levantamento.html?v=20261214-metodo-pendente",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261213-pdf-linhas",
+  "./host/pages/pages-bootstrap.js?v=20261214-metodo-pendente",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

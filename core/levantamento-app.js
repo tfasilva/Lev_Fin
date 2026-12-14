@@ -332,12 +332,20 @@
         ["origemLancamentoId","origemTipo","origemParcelaInfo","origemFaturaId","origemConta","origemSituacao","origemAusente","confirmedAt","jaNoSaldo"].forEach((k) => delete copy[k]);
         return copy;
       }
-      function firstRemittanceId() { return ((state.config && state.config.remittanceMethods && state.config.remittanceMethods[0]) || defaultConfig().remittanceMethods[0]).id; }
+      /* Método ainda não escolhido (pedido do Thiago, 14/12/2026):
+         item vindo da leitura de print ou adicionado manualmente nasce
+         "Pendente", destacado em vermelho pontilhado, em vez de já vir
+         Remessa presumido. Não é um método configurável: é a ausência
+         de escolha, gravada como "pending" para sobreviver ao rascunho,
+         ao backup e aos relatórios sem somar como remessa nem manual. */
+      const PENDING_METHOD_ID = "pending";
+      const PENDING_METHOD_LABEL = "⚠️ Pendente";
+      function isPendingMethod(id) { return !id || id === PENDING_METHOD_ID; }
       function statusOptionsHTML(selected) {
         return (state.config.statuses || []).map((s) => `<option value="${escapeHTML(s.id)}"${s.id === selected ? " selected" : ""}>${escapeHTML(s.label)}</option>`).join("");
       }
       function remittanceOptionsHTML(selected, includePlaceholder) {
-        const ph = includePlaceholder ? `<option value=""${!selected ? " selected" : ""}>⚠️ Selecione o método</option>` : "";
+        const ph = includePlaceholder ? `<option value="${PENDING_METHOD_ID}"${isPendingMethod(selected) ? " selected" : ""}>${PENDING_METHOD_LABEL}</option>` : "";
         return ph + (state.config.remittanceMethods || []).map((m) => `<option value="${escapeHTML(m.id)}"${m.id === selected ? " selected" : ""}>${escapeHTML(m.label)}</option>`).join("");
       }
       function renderStatusFilterOptions() {
@@ -954,13 +962,14 @@
       function paymentRemittanceType(payment) {
         const id = payment && payment.remittanceType;
         if (id && getRemittanceMethodConfig(id)) return id;
+        if (id === PENDING_METHOD_ID) return PENDING_METHOD_ID;
         const legacy = String((payment && payment.remittance) || "");
+        if (/pendente/i.test(legacy)) return PENDING_METHOD_ID;
         if (/remessa\s*_?\s*pix/i.test(legacy) && getRemittanceMethodConfig("pix")) return "pix";
         if (/gestao|gestão/i.test(legacy) && getRemittanceMethodConfig("gestao")) return "gestao";
         if (/remessa/i.test(legacy) && getRemittanceMethodConfig("standard")) return "standard";
         if (/manual/i.test(legacy) && getRemittanceMethodConfig("manual")) return "manual";
-        const first = (state.config.remittanceMethods || [])[0];
-        return first ? first.id : "";
+        return PENDING_METHOD_ID;
       }
 
       function paymentRemittanceDate(payment) {
@@ -985,6 +994,7 @@
 
       function remittanceLabel(payment) {
         const type = paymentRemittanceType(payment);
+        if (isPendingMethod(type)) return PENDING_METHOD_LABEL;
         const cfg = getRemittanceMethodConfig(type);
         if (!cfg) return type || "|";
         const base = cfg.label.replace(/^[^\p{L}\p{N}]+/u, "").trim() || cfg.label;
@@ -1668,7 +1678,6 @@
         const { accepted, duplicates } = Core.dedupeImportRows(state.importRows, company.payments || [], true);
         company.payments.push(...accepted.map((row) => { const { dueDate, amount, description, status } = row; const parts = Core.splitDetailParts(description);
           const needsRem = statusRequiresRemittance(status);
-          const method = firstRemittanceId();
           const amountCents = Core.centsFromValue(amount);
           const payment = {
             dueDate,
@@ -1678,8 +1687,8 @@
             supplier: row.supplier ?? parts.supplier,
             history: row.history ?? parts.history,
             status,
-            remittanceType: needsRem ? method : "",
-            remittanceDate: needsRem && methodRequiresDate(method) ? dueDate : "",
+            remittanceType: needsRem ? PENDING_METHOD_ID : "",
+            remittanceDate: "",
             createdAt
           };
           return payment;
@@ -2029,7 +2038,7 @@
         $("paymentRows").innerHTML = paymentsToRender.map((payment, index) => {
           const originalIndex = company.payments.indexOf(payment);
           const statusCfg = getStatusConfig(payment.status);
-          const remType = paymentRemittanceType(payment) || firstRemittanceId();
+          const remType = paymentRemittanceType(payment);
           const needsRemittance = statusRequiresRemittance(statusCfg.id);
           const hidesDate = !needsRemittance || !methodRequiresDate(remType);
           const remClass = (hidesDate && remType !== "manual") ? "remittance-cell" : "remittance-cell has-date";
@@ -2047,7 +2056,7 @@
           const currentMethodKey = `${payment.dueDate || ""}__${payment.status}__${needsRemittance ? remType + manualTypeSuffix(payment) : "none"}`;
           const nextPayment = index < paymentsToRender.length - 1 ? paymentsToRender[index + 1] : null;
           const nextNeedsRem = nextPayment ? statusRequiresRemittance(nextPayment.status) : false;
-          const nextRemType = nextPayment ? (paymentRemittanceType(nextPayment) || firstRemittanceId()) : "";
+          const nextRemType = nextPayment ? paymentRemittanceType(nextPayment) : "";
           const nextMethodKey = nextPayment ? `${nextPayment.dueDate || ""}__${nextPayment.status}__${nextNeedsRem ? nextRemType + manualTypeSuffix(nextPayment) : "none"}` : null;
           const isLastOfMethod = currentMethodKey !== nextMethodKey;
 
@@ -2093,8 +2102,8 @@
               </td>
               <td class="${remClass}" data-label="Método / Remessa">
                 ${!needsRemittance ? `<span class="remittance-not-needed">${escapeHTML(statusCfg.label)} (não se aplica)</span>` : `
-                <select aria-label="Método bancário" data-field="remittanceType">
-                  ${remittanceOptionsHTML(remType, false)}
+                <select aria-label="Método bancário" data-field="remittanceType" class="remittance-type-select${isPendingMethod(remType) ? " is-pending-method" : ""}"${isPendingMethod(remType) ? ' title="Método pendente: selecione Remessa, Pix ou Boleto"' : ""}>
+                  ${remittanceOptionsHTML(remType, true)}
                 </select>
                 ${remType === "manual" ? `<select aria-label="Tipo de lançamento manual" data-field="manualType" class="manual-type-select${!payment.manualType ? " is-empty" : ""}">
                   <option value=""${!payment.manualType ? " selected" : ""}>Fila Lanç.</option>
@@ -2326,9 +2335,10 @@
             payment.remittanceType = "";
             payment.remittanceDate = "";
             payment.manualType = "";
-          } else if (!payment.remittanceType) {
-            payment.remittanceType = firstRemittanceId();
-            payment.remittanceDate = methodRequiresDate(payment.remittanceType) ? (payment.dueDate || state.draft.endDate || "") : "";
+          } else if (isPendingMethod(payment.remittanceType)) {
+            payment.remittanceType = PENDING_METHOD_ID;
+            payment.remittanceDate = "";
+            payment.manualType = "";
           } else if (!methodRequiresDate(payment.remittanceType)) {
             payment.remittanceDate = "";
           }
@@ -2679,10 +2689,10 @@
             }
             const remType = paymentRemittanceType(payment);
             if (statusRequiresRemittance(payment.status)) {
-              if (!getRemittanceMethodConfig(remType)) {
+              if (!isPendingMethod(remType) && !getRemittanceMethodConfig(remType)) {
                 throw new Error(`Selecione o método no banco/remessa em ${company.name}.`);
               }
-              if (methodRequiresDate(remType) && !paymentRemittanceDate(payment)) {
+              if (!isPendingMethod(remType) && methodRequiresDate(remType) && !paymentRemittanceDate(payment)) {
                 throw new Error(`Informe a data da remessa de ${company.name}.`);
               }
             }
@@ -2903,7 +2913,9 @@
               ? paymentRemittanceDate(payment) : "";
             const methodText = methodConfig
               ? `${methodConfig.label}${manualTypeSuffix(payment)}${remittanceDate ? ` - ${dateBR(remittanceDate)}` : ""}`
-              : `${getStatusConfig(payment.status).label || statusLabel(payment)} (não se aplica)`;
+              : statusRequiresRemittance(payment.status)
+                ? PENDING_METHOD_LABEL
+                : `${getStatusConfig(payment.status).label || statusLabel(payment)} (não se aplica)`;
             return `
             <tr class="${statusClass(payment)}">
               <td class="pdf-col-amount">${escapeHTML(formatCentsBR(Core.amountCentsOf(payment)))}</td>
@@ -3359,7 +3371,7 @@
             const key = `${payment.status}_${type}${manualTypeSuffix(payment)}_${remittanceDate}`;
             if (!groupsByKey.has(key)) {
               const methodConfig = type ? getRemittanceMethodConfig(type) : null;
-              const label = `${getStatusConfig(payment.status).label}${methodConfig ? " · " + methodConfig.label + manualTypeSuffix(payment) : ""}${remittanceDate ? " " + dateBR(remittanceDate) : ""}`;
+              const label = `${getStatusConfig(payment.status).label}${methodConfig ? " · " + methodConfig.label + manualTypeSuffix(payment) : needsRemittance ? " · " + PENDING_METHOD_LABEL : ""}${remittanceDate ? " " + dateBR(remittanceDate) : ""}`;
               groupsByKey.set(key, {
                 kind: statusCountAs(payment.status),
                 label,
@@ -3428,7 +3440,8 @@
           ...focus.payments.map((payment) => {
             const methodConfig = statusRequiresRemittance(payment.status)
               ? getRemittanceMethodConfig(paymentRemittanceType(payment)) : null;
-            const methodLabel = methodConfig ? methodConfig.label.replace(/^\S+\s+/, "") + manualTypeSuffix(payment) : "";
+            const methodLabel = methodConfig ? methodConfig.label.replace(/^\S+\s+/, "") + manualTypeSuffix(payment)
+              : statusRequiresRemittance(payment.status) ? PENDING_METHOD_LABEL : "";
             const statusLabel = getStatusConfig(payment.status).label.replace(/^\S+\s+/, "");
             return {
               cents: Core.amountCentsOf(payment),
@@ -3755,7 +3768,7 @@
               ensureDetailParts(payment).supplier || "",
               payment.history || "",
               statusRequiresRemittance(payment.status) ? remittanceLabel(payment) : "",
-              statusRequiresRemittance(payment.status) ? dateBR(paymentRemittanceDate(payment)) : ""
+              statusRequiresRemittance(payment.status) && !isPendingMethod(paymentRemittanceType(payment)) ? dateBR(paymentRemittanceDate(payment)) : ""
             ]);
           });
         });
@@ -3796,10 +3809,9 @@
         const createdAt = new Date().toISOString();
         if (!company.referenceTime) company.referenceTime = new Date().toTimeString().slice(0, 5);
         const defStatus = (state.config.statuses.find((s) => s.id === "pending") || state.config.statuses[0] || { id: "pending" }).id;
-        const defMethod = firstRemittanceId();
         const statusId = info.status || defStatus;
         const needsRem = statusRequiresRemittance(statusId);
-        const remType = needsRem ? (info.remittanceType || defMethod) : "";
+        const remType = needsRem ? (info.remittanceType || PENDING_METHOD_ID) : "";
         const amountCents = info.amount === "" || info.amount === undefined ? "" : Core.centsFromValue(info.amount);
         const newPayment = {
           dueDate: chosenDueDate,
@@ -3843,6 +3855,7 @@
         if (manualGroup) manualGroup.classList.toggle("hidden", !(needsRem && remId === "manual"));
         const remDateGroup = $("newPaymentRemittanceDateGroup");
         if (remDateGroup) remDateGroup.classList.toggle("hidden", !(needsRem && methodRequiresDate(remId)));
+        remSel.classList.toggle("is-pending-method", needsRem && isPendingMethod(remId));
       }
 
       function addPayment() {
@@ -3863,7 +3876,7 @@
         const statusSel = $("newPaymentStatusInput");
         if (statusSel) statusSel.innerHTML = statusOptionsHTML(firstStatusId());
         const remSel = $("newPaymentRemittanceTypeInput");
-        if (remSel) remSel.innerHTML = remittanceOptionsHTML(firstRemittanceId(), false);
+        if (remSel) remSel.innerHTML = remittanceOptionsHTML(PENDING_METHOD_ID, true);
         const manualSel = $("newPaymentManualTypeInput");
         if (manualSel) manualSel.value = "";
         const remDateInput = $("newPaymentRemittanceDateInput");
@@ -3924,9 +3937,10 @@
             payment.remittanceType = "";
             payment.remittanceDate = "";
             payment.manualType = "";
-          } else if (!payment.remittanceType) {
-            payment.remittanceType = firstRemittanceId();
-            payment.remittanceDate = methodRequiresDate(payment.remittanceType) ? (payment.dueDate || "") : "";
+          } else if (isPendingMethod(payment.remittanceType)) {
+            payment.remittanceType = PENDING_METHOD_ID;
+            payment.remittanceDate = "";
+            payment.manualType = "";
           } else if (!methodRequiresDate(payment.remittanceType)) {
             payment.remittanceDate = "";
           }

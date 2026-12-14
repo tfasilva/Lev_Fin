@@ -2137,13 +2137,17 @@
 }
 
 /* Fila Lanç. — destaque vermelho suave com fundo transparente */
-select.manual-type-select.is-empty {
+select.manual-type-select.is-empty,
+select.remittance-type-select.is-pending-method,
+#newPaymentRemittanceTypeInput.is-pending-method {
   color: var(--red-badge-text);
   background: transparent;
   border: 1px dashed var(--red-badge-text);
   font-weight: 600;
 }
-select.manual-type-select.is-empty option {
+select.manual-type-select.is-empty option,
+select.remittance-type-select.is-pending-method option,
+#newPaymentRemittanceTypeInput.is-pending-method option {
   color: var(--ink);
   background: var(--paper);
 }
