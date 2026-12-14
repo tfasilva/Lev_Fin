@@ -133,7 +133,7 @@ test("projetado só aparece com lançamento de recebimentos; dia sem a autorizar
 
 test("dia sem lançamento é informado e a observação resume cada data", () => {
   const text = Core.whatsappCompanyReportLines(reportData()).join("\n");
-  assert.match(text, /\n\n➡️ \*Vencimentos de 15\/12\/2026\*\n🆗 _Sem lançamento para o dia\._/);
+  assert.match(text, /\n\n┄+\n➡️ \*Vencimentos de 15\/12\/2026\*\n🆗 _Sem lançamento para o dia\._/);
   assert.match(text, /💰 \*Observação do saldo:\*/);
   assert.match(text, /^📅 \*14\/12\/2026:\* 🟢 Saldo Suficiente - Sobram \*R\$ 1\.700,00\*/m);
   assert.match(text, /^📅 \*15\/12\/2026:\* _Sem lançamento para o dia — saldo permanece_ \*R\$ 1\.700,00\*\.$/m);
@@ -279,10 +279,13 @@ test("clareza (13/12/2026): espaço entre dias, 🆗 sem lançamento, sem subtot
     ]
   });
   const text = Core.whatsappCompanyReportLines(data).join("\n");
-  /* espaço entre cada bloco de vencimentos, sem colar um no outro */
+  /* espaço e divisória leve entre cada bloco de vencimentos, para
+     as informações ficarem individuais por data; a primeira data
+     não leva divisória e dias sem lançamento também são separados */
   assert.match(text, /📅 \*Descrição por Data:\*\n➡️ \*Vencimentos de 13\/12\/2026\*/);
-  assert.match(text, /\n\n➡️ \*Vencimentos de 14\/12\/2026\*/);
-  assert.match(text, /\n\n➡️ \*Vencimentos de 15\/12\/2026\*\n🆗 _Sem lançamento para o dia\._\n\n➡️ \*Vencimentos de 16\/12\/2026\*/);
+  assert.match(text, /\n\n┄+\n➡️ \*Vencimentos de 14\/12\/2026\*/);
+  assert.match(text, /\n\n┄+\n➡️ \*Vencimentos de 15\/12\/2026\*\n🆗 _Sem lançamento para o dia\._\n\n┄+\n➡️ \*Vencimentos de 16\/12\/2026\*/);
+  assert.equal((text.match(/^┄+$/gm) || []).length, 5);
   /* um único método/grupo por dia: sem linha de total do dia, o
      valor já está no grupo; suficiência fica no alerta/observação */
   assert.doesNotMatch(text, /^🧾 Total:/m);

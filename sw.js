@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v20-20261213-total-espaco";
+const CACHE_NAME = "levfin-v21-20261213-divisoria-datas";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261213-total-espaco",
-  "./core/ocr-print.js?v=20261213-total-espaco",
-  "./core/levantamento-app.js?v=20261213-total-espaco",
-  "./core/levantamento.css?v=20261213-total-espaco",
-  "./core/levantamento.html?v=20261213-total-espaco",
+  "./core/finance-core.js?v=20261213-divisoria-datas",
+  "./core/ocr-print.js?v=20261213-divisoria-datas",
+  "./core/levantamento-app.js?v=20261213-divisoria-datas",
+  "./core/levantamento.css?v=20261213-divisoria-datas",
+  "./core/levantamento.html?v=20261213-divisoria-datas",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261213-total-espaco",
+  "./host/pages/pages-bootstrap.js?v=20261213-divisoria-datas",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

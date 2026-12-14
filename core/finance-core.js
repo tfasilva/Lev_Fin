@@ -690,6 +690,10 @@
      no secundário (banco/conta, dia sem lançamento), citação (>) nos
      alertas e lista com • nos lançamentos — tudo copia e cola igual. */
   const WHATSAPP_REPORT_SEPARATOR = "───────────────────────────";
+  /* Divisória leve entre as datas da Descrição por Data (pedido do
+     Thiago): pontilhada, sem competir com os separadores principais
+     dos blocos, para cada dia ficar individual. */
+  const WHATSAPP_DAY_DIVIDER = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
 
   function whatsappBalanceObservationLines(days) {
     const list = Array.isArray(days) ? days : [];
@@ -746,9 +750,10 @@
       lines.push("_Sem movimentação no período._");
     }
     days.forEach((day, dayIndex) => {
-      /* Linha em branco entre um dia e outro, para os blocos de
-         vencimento não ficarem colados (pedido do Thiago). */
-      if (dayIndex > 0) lines.push("");
+      /* Linha em branco e divisória leve entre um dia e outro,
+         inclusive dia sem lançamento, para as informações ficarem
+         individuais por data (pedido do Thiago). */
+      if (dayIndex > 0) { lines.push(""); lines.push(WHATSAPP_DAY_DIVIDER); }
       lines.push(`➡️ *Vencimentos de ${dateBR(day.date)}*`);
       if (!day.hasMovement) {
         lines.push("🆗 _Sem lançamento para o dia._");
