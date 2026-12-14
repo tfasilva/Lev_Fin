@@ -3150,8 +3150,9 @@
         return list;
       }
 
-      /* Formatação WhatsApp 100% Fiel ao Modelo Padrão */
-      const WHATSAPP_SEPARATOR = "────────────────────";
+      /* Divisória única do relatório, a mesma do núcleo (modelo do
+         Thiago): cheia, 27 caracteres, sem quebrar no celular. */
+      const WHATSAPP_SEPARATOR = Core.WHATSAPP_SEPARATOR;
 
       function formatNoMovementLine(date) {
         return `➡️ *PARA ${dateBR(date)}:* Sem movimentação.`;
@@ -3523,9 +3524,7 @@
           lines.push(...formatWhatsAppPeriodHeader(company));
           lines.push("");
           lines.push(...formatCompanyWhatsApp(company, index));
-          lines.push("");
           lines.push(WHATSAPP_SEPARATOR);
-          lines.push("");
         });
 
         return lines.join("\n").trim();

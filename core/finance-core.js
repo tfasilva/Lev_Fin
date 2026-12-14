@@ -689,11 +689,14 @@
      Formatação nativa do WhatsApp: *negrito* nos destaques, _itálico_
      no secundário (banco/conta, dia sem lançamento), citação (>) nos
      alertas e lista com • nos lançamentos — tudo copia e cola igual. */
-  const WHATSAPP_REPORT_SEPARATOR = "───────────────────────────";
-  /* Divisória leve entre as datas da Descrição por Data (pedido do
-     Thiago): pontilhada, sem competir com os separadores principais
-     dos blocos, para cada dia ficar individual. */
-  const WHATSAPP_DAY_DIVIDER = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄";
+  /* Divisória única do relatório (modelo do Thiago, 13/12/2026):
+     a mesma linha cheia de 27 caracteres nos separadores principais
+     e entre as datas, sem misturar pontilhada com cheia. No print
+     dele no celular, a pontilhada de 27 quebrava para a linha de
+     baixo e a cheia de 27 coube com folga — o caractere cheio é
+     mais estreito — então 27 é o comprimento padrão seguro para a
+     largura típica do WhatsApp mobile. */
+  const WHATSAPP_SEPARATOR = "───────────────────────────";
 
   function whatsappBalanceObservationLines(days) {
     const list = Array.isArray(days) ? days : [];
@@ -715,7 +718,7 @@
     const days = Array.isArray(data.days) ? data.days : [];
     const lines = [];
     lines.push(`${(data.index || 0) + 1}️⃣ *${data.name || "Empresa"}*`);
-    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    lines.push(WHATSAPP_SEPARATOR);
     if (data.bank) lines.push(`_· ${data.bank}_`);
     lines.push(`💵 Saldo Atual: *${formatCentsBR(data.balanceCents)}*`);
     lines.push(`${data.finalCents >= 0 ? "🟢" : "🔴"} Saldo Final: *${formatCentsBR(data.finalCents)}*`);
@@ -738,22 +741,23 @@
         ? "> ⚠️ 1 lançamento fora do período não entra nestes totais."
         : `> ⚠️ ${data.outOfPeriodCount} lançamentos fora do período não entram nestes totais.`);
     }
-    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    lines.push(WHATSAPP_SEPARATOR);
     lines.push("🏢 *Lançamentos Geral:*");
     lines.push(`🧾 Total Geral: *${formatCentsBR(data.totalGeneralCents)}*`);
     lines.push(`✳️ Total Autorizado: *${formatCentsBR(data.totalAuthorizedCents)}*`);
     lines.push(`✴️ Total a Autorizar: *${formatCentsBR(data.totalPendingCents)}*`);
     lines.push(`✅ Total Pago: *${formatCentsBR(data.totalPaidCents)}*`);
-    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    lines.push(WHATSAPP_SEPARATOR);
     lines.push("📅 *Descrição por Data:*");
     if (!days.length) {
       lines.push("_Sem movimentação no período._");
     }
-    days.forEach((day, dayIndex) => {
-      /* Linha em branco e divisória leve entre um dia e outro,
-         inclusive dia sem lançamento, para as informações ficarem
-         individuais por data (pedido do Thiago). */
-      if (dayIndex > 0) { lines.push(""); lines.push(WHATSAPP_DAY_DIVIDER); }
+    days.forEach((day) => {
+      /* Divisória padrão colada antes de cada data, sem linha em
+         branco ao redor, para as informações ficarem individuais
+         por data no modelo do Thiago; a divisória antes da
+         Observação do saldo fecha o último dia. */
+      lines.push(WHATSAPP_SEPARATOR);
       lines.push(`➡️ *Vencimentos de ${dateBR(day.date)}*`);
       if (!day.hasMovement) {
         lines.push("🆗 _Sem lançamento para o dia._");
@@ -809,10 +813,9 @@
         lines.push(`✴️ A Autorizar: *${formatCentsBR(day.pendingCents)}*`);
       }
     });
-    lines.push(WHATSAPP_REPORT_SEPARATOR);
+    lines.push(WHATSAPP_SEPARATOR);
     lines.push("💰 *Observação do saldo:*");
     lines.push(...whatsappBalanceObservationLines(days));
-    lines.push("");
     return lines;
   }
 
@@ -861,6 +864,7 @@
     dedupeImportRows,
     externalOriginKey,
     mergeExternalSeed,
+    WHATSAPP_SEPARATOR,
     whatsappBalanceObservationLines,
     whatsappCompanyReportLines,
     cleanBarcode
