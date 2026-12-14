@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v26-20261213-ocr-agrupado";
+const CACHE_NAME = "levfin-v27-20261213-ocr-valores";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261213-ocr-agrupado",
-  "./core/ocr-print.js?v=20261213-ocr-agrupado",
-  "./core/levantamento-app.js?v=20261213-ocr-agrupado",
-  "./core/levantamento.css?v=20261213-ocr-agrupado",
-  "./core/levantamento.html?v=20261213-ocr-agrupado",
+  "./core/finance-core.js?v=20261213-ocr-valores",
+  "./core/ocr-print.js?v=20261213-ocr-valores",
+  "./core/levantamento-app.js?v=20261213-ocr-valores",
+  "./core/levantamento.css?v=20261213-ocr-valores",
+  "./core/levantamento.html?v=20261213-ocr-valores",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261213-ocr-agrupado",
+  "./host/pages/pages-bootstrap.js?v=20261213-ocr-valores",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

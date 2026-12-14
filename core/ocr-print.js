@@ -906,6 +906,11 @@
     if (!/^-?[\d.,]+$/.test(text)) return null;
     var negative = text.charAt(0) === "-";
     var body = negative ? text.slice(1) : text;
+    if (/^\d{1,3}(?:\.\d{3})+\.\d{1,2}$/.test(body)) {
+      var lastDotAt = body.lastIndexOf(".");
+      body = body.slice(0, lastDotAt).replace(/\./g, "") + "," +
+        body.slice(lastDotAt + 1);
+    }
     var cents = null;
     if (body.indexOf(",") >= 0) {
       var parts = body.split(",");
@@ -960,6 +965,16 @@
       }
     }
     if (!/^-?[\d.,]+$/.test(text)) return null;
+    /* Vírgula dos centavos lida como ponto numa tela que já usa
+       ponto de milhar: "1.636,40" vira "1.636.40" (e "91.500,00"
+       vira "91.500.00"). Com dois ou mais pontos e grupo final de
+       1-2 dígitos, o último ponto é o decimal e os anteriores são
+       milhar — sem isso o valor nem era lido. */
+    if (/^-?\d{1,3}(?:\.\d{3})+\.\d{1,2}$/.test(text)) {
+      var lastDot = text.lastIndexOf(".");
+      text = text.slice(0, lastDot).replace(/\./g, "") + "," +
+        text.slice(lastDot + 1);
+    }
     var cents = null;
     var external = options && options.parseMoneyToCents;
     if (typeof external === "function") {
@@ -1094,19 +1109,20 @@
     /* "Agrupado" é o mesmo que "A pagar" (Thiago, 13/12/2026):
        entra A Autorizar, sem pedir confirmação. Aceita também
        "Agrupada" e o selo cortado "Agrupa" da tela de origem. */
-    if (/\b(a autorizar|autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|pagar|a vencer|vencido|vencida|previsto|prevista|agrupado|agrupada|agrupados|agrupadas|agrupa)\b/.test(norm)) {
+    if (/\b(a autorizar|autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|apagar|a paga|pagar|a vencer|vencido|vencida|previsto|prevista|agrupado|agrupada|agrupados|agrupadas|agrupa)\b/.test(norm)) {
       mark("pending");
     }
     if (!found.length && !confirmed) {
       /* erro leve de OCR numa palavra de situação */
       var keywords = {
         autorizado: "authorized", pendente: "pending", agrupado: "pending",
+        agrupa: "pending", pagar: "pending",
         quitado: "paid",
         confirmacao: "confirmation"
       };
       tokensOf(norm).forEach(function (token) {
         Object.keys(keywords).forEach(function (keyword) {
-          if (similarity(token, keyword) >= 0.85) mark(keywords[keyword]);
+          if (similarity(token, keyword) >= 0.8) mark(keywords[keyword]);
         });
       });
     }
@@ -1394,7 +1410,8 @@
    "conta nota fiscal doacao associacao amigos criancas loja papelaria " +
    "central energia eletrica agua aluguel internet telefone parcela " +
    "boleto pix transferencia deposito saque tarifa juros multa desconto " +
-   "diversos diversas pintura impermeabilizantes betoneira periodo")
+   "diversos diversas pintura impermeabilizantes betoneira periodo " +
+   "mineracao bispo vivo")
     .split(" ").forEach(function (word) { GLUED_VOCAB[word] = true; });
 
   function splitGluedToken(core) {
@@ -1436,11 +1453,60 @@
      quebra): aceita também a palavra conhecida quase igual
      (similaridade alta e única), devolvendo a grafia do
      vocabulário na caixa dos pedaços. */
+  /* Palavra conhecida quase igual, única no vocabulário, na caixa
+     do texto original — ou null. */
+  function vocabNearMatch(norm, original, minSim) {
+    var best = null;
+    var bestSim = 0;
+    var secondSim = 0;
+    Object.keys(GLUED_VOCAB).forEach(function (word) {
+      if (word.length < 4) return;
+      var sim = similarity(norm, word);
+      if (sim > bestSim) {
+        secondSim = bestSim;
+        bestSim = sim;
+        best = word;
+      } else if (sim > secondSim) {
+        secondSim = sim;
+      }
+    });
+    if (!best || bestSim < (minSim || 0.85) || bestSim <= secondSim) return null;
+    var result = original === original.toUpperCase() ? best.toUpperCase() : best;
+    /* acento do texto original não se perde na remontagem:
+       "M NERAÇÃO" volta "MINERAÇÃO", não "MINERACAO" */
+    if (/[ÇÃçã]/.test(original)) {
+      result = result.replace(/CAO$/, "ÇÃO").replace(/cao$/, "ção");
+    }
+    return result;
+  }
+
   function repairBrokenWords(text) {
     var tokens = String(text || "").split(" ").filter(Boolean);
     var out = [];
     for (var i = 0; i < tokens.length; i++) {
       var joined = null;
+      /* Letra solta grudada na palavra seguinte com uma letra
+         perdida: "M NERAÇÃO" por "MINERAÇÃO". Só junta quando o
+         conjunto é palavra conhecida quase igual e única. */
+      if (!joined && i + 1 < tokens.length &&
+          /^[A-Za-zÀ-ÿ]$/.test(tokens[i]) && tokens[i + 1].length >= 4) {
+        var pairNorm = normalizeText(tokens[i] + tokens[i + 1]).replace(/ /g, "");
+        var pairMatch = vocabNearMatch(pairNorm, tokens[i] + tokens[i + 1]);
+        if (pairMatch) joined = pairMatch;
+      }
+      /* Token com dígitos/barra no meio de nome: "8/15SPO" por
+         "BISPO" (8=B, 1=I, 5=S). Só troca quando o resultado é
+         palavra conhecida quase igual e única. */
+      if (!joined && /\d/.test(tokens[i]) && /[A-Za-zÀ-ÿ]/.test(tokens[i])) {
+        var digitFixed = tokens[i].replace(/\//g, "")
+          .replace(/8/g, "B").replace(/1/g, "I").replace(/5/g, "S")
+          .replace(/0/g, "O").replace(/3/g, "E");
+        if (/^[A-Za-zÀ-ÿ]+$/.test(digitFixed)) {
+          var digitMatch = vocabNearMatch(
+            normalizeText(digitFixed).replace(/ /g, ""), tokens[i], 0.8);
+          if (digitMatch) joined = digitMatch;
+        }
+      }
       if (i + 2 < tokens.length && /^[A-Za-zÀ-ÿ]$/.test(tokens[i + 1])) {
         var triple = tokens[i] + tokens[i + 1] + tokens[i + 2];
         var tripleNorm = normalizeText(triple).replace(/ /g, "");
@@ -1474,7 +1540,24 @@
       }
       if (joined) {
         out.push(joined);
-        i += joined === tokens[i] + tokens[i + 1] ? 1 : 2;
+        /* avanço conforme quantos tokens a remontagem consumiu:
+           triple (letra no meio) consome 3, par consome 2 e o
+           token único com dígitos consome 1 */
+        if (i + 2 < tokens.length &&
+            /^[A-Za-zÀ-ÿ]$/.test(tokens[i + 1]) &&
+            joined.length >= tokens[i].length + tokens[i + 2].length - 2 &&
+            normalizeText(joined).replace(/ /g, "") ===
+              normalizeText(tokens[i] + tokens[i + 1] + tokens[i + 2]).replace(/ /g, "") ||
+            (i + 2 < tokens.length && /^[A-Za-zÀ-ÿ]$/.test(tokens[i + 1]) &&
+             similarity(normalizeText(joined).replace(/ /g, ""),
+               normalizeText(tokens[i] + tokens[i + 1] + tokens[i + 2]).replace(/ /g, "")) >= 0.85 &&
+             tokens[i].length >= 4)) {
+          i += 2;
+        } else if (i + 1 < tokens.length &&
+                   (/^[A-Za-zÀ-ÿ]$/.test(tokens[i]) ||
+                    joined === tokens[i] + tokens[i + 1])) {
+          i += 1;
+        }
       } else {
         out.push(tokens[i]);
       }
@@ -1539,6 +1622,19 @@
     var dueDate = best.dueDate || other.dueDate || "";
     var amount = best.amount !== "" && best.amount !== null && best.amount !== undefined
       ? best.amount : other.amount;
+    /* Valor cem vezes o outro: quem traz separador decimal
+       explícito ("1.854,40"/"1.854.40") vence o agrupado sem
+       decimal ("185.440"), que é separador perdido. */
+    if (first.amount !== "" && first.amount !== null &&
+        second.amount !== "" && second.amount !== null &&
+        Number(first.amount) > 0 && Number(second.amount) > 0 &&
+        (Math.abs(Number(first.amount) - Number(second.amount) * 100) <= 0.01 ||
+         Math.abs(Number(second.amount) - Number(first.amount) * 100) <= 0.01)) {
+      var firstExplicit = /[.,]\d{2}$/.test(String(first.ocrAmountText || "").trim());
+      var secondExplicit = /[.,]\d{2}$/.test(String(second.ocrAmountText || "").trim());
+      if (firstExplicit && !secondExplicit) amount = first.amount;
+      if (secondExplicit && !firstExplicit) amount = second.amount;
+    }
     var status = best.status || other.status || "";
     /* DEB. AUT. em qualquer passada vale na linha fundida */
     var statusFromDebAut = Boolean(first.statusFromDebAut || second.statusFromDebAut) ||
@@ -1571,9 +1667,16 @@
       history: history,
       description: [supplier, history].filter(Boolean).join(" | "),
       status: status,
-      statusAssumed: !statusFromDebAut && Boolean(status &&
-        ((first.status === status && first.statusAssumed) ||
-         (second.status === status && second.statusAssumed))),
+      /* Assumido só quando nenhuma passada reconheceu o selo:
+         se uma passada leu "A pagar"/"Agrupa" de verdade, a nota
+         "Assumido" não aparece na prévia. */
+      statusAssumed: !statusFromDebAut && Boolean(status) &&
+        ![first, second].some(function (row) {
+          return row.status === status && !row.statusAssumed;
+        }) &&
+        [first, second].some(function (row) {
+          return row.status === status && row.statusAssumed;
+        }),
       statusFromDebAut: statusFromDebAut,
       confirmed: Boolean(first.confirmed || second.confirmed),
       issues: issues,
@@ -2172,29 +2275,55 @@
       });
     }
 
-    /* Valor com separadores perdidos pelo OCR: "2.483,00" lido
-       como "248300" (ou "248.300") vira cem vezes o valor. Quando
-       a coluna inteira traz centavos com separador e esta linha
-       veio sem separador decimal terminando em "00", o separador
-       foi perdido na leitura — divide por cem e avisa. Valor
-       inteiro legítimo numa coluna sem centavos não é mexido.
-       No print largo a vírgula dos centavos também pode vir lida
-       como ponto ("350.00"), então o padrão da coluna aceita os
-       dois separadores — "248.300" não conta como centavos. */
+    /* Valor com separador de centavos perdido pelo OCR vira cem
+       vezes o valor: "2.483,00" lido como "248300"/"248.300",
+       "99,95" como "9.995", "1.854,40" como "185.440". A tela de
+       origem mostra centavos em todas as linhas ("185,00",
+       "91.500,00", "99,95", "1.636,40"), então o padrão da coluna
+       inteira decide: quando pelo menos metade das linhas traz
+       separador decimal com 2 casas (vírgula, ou a vírgula lida
+       como ponto, "350.00"), linha sem separador decimal cujos
+       dígitos são os centavos (4+ dígitos, puros ou agrupados com
+       ponto de milhar) é dividida por cem e avisada. Quem já traz
+       separador decimal ("91.500,00", "99.95", "1.636.40") está
+       certo e não é mexido; valor curto sem separador ("250")
+       também não, pois pode ser o inteiro com ",00" perdido.
+       Numa coluna sem centavos, nada é dividido. */
     var decimalRows = rows.filter(function (row) {
-      return /[.,]\d{1,2}\b/.test(String(row.ocrAmountText || ""));
+      return /[.,]\d{2}$/.test(String(row.ocrAmountText || "").trim());
     });
     if (decimalRows.length >= Math.max(2, Math.ceil(rows.length / 2))) {
       rows.forEach(function (row) {
         var rawAmount = String(row.ocrAmountText || "").trim();
-        /* quem já traz separador de centavos ("350,00" ou a vírgula
-           lida como ponto, "350.00") está certo — não divide */
         if (row.amountCents === null || /[.,]\d{1,2}$/.test(rawAmount)) return;
-        if (!/^\d{5,}$/.test(rawAmount.replace(/\./g, "")) ||
-            !/00$/.test(rawAmount.replace(/\./g, ""))) return;
+        var digitsOnly = rawAmount.replace(/\./g, "");
+        if (!/^\d{4,}$/.test(digitsOnly)) return;
+        if (!/^\d+$/.test(rawAmount) &&
+            !/^\d{1,3}(?:\.\d{3})+$/.test(rawAmount)) return;
         row.amountCents = Math.round(row.amountCents / 100);
         row.amount = row.amountCents / 100;
         row.issues.push("Valor lido sem separador de centavos — confira");
+      });
+    }
+
+    /* Caixa do fornecedor consistente com a coluna: se a maioria
+       dos fornecedores vem toda em maiúsculas (padrão da tela de
+       origem) e um veio todo em minúsculas ("vivo" por "VIVO"),
+       sobe para maiúsculas. Nome misto não é mexido. */
+    var supplierRows = rows.filter(function (row) {
+      return /[A-Za-zÀ-ÿ]/.test(row.supplier || "");
+    });
+    var upperSuppliers = supplierRows.filter(function (row) {
+      return row.supplier === row.supplier.toUpperCase();
+    });
+    if (supplierRows.length >= 3 &&
+        upperSuppliers.length >= Math.ceil(supplierRows.length * 0.6)) {
+      rows.forEach(function (row) {
+        if (row.supplier && row.supplier === row.supplier.toLowerCase()) {
+          row.supplier = row.supplier.toUpperCase();
+          row.description = [row.supplier, row.history]
+            .filter(Boolean).join(" | ");
+        }
       });
     }
 

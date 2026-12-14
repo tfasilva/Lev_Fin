@@ -82,13 +82,16 @@
      digita, sem travar — "1000" vira "1.000", "1000,5" vira
      "1.000,5" e o fechamento (blur) completa "1.000,50" pelo
      formatCentsBR. Ponto digitado como decimal ("1000.50") vira
-     vírgula; ponto de milhar é refeito pela máscara. */
-  function formatMoneyTyping(value) {
+     vírgula; ponto de milhar é refeito pela máscara. Com
+     { prefix: true }, mostra "R$ 1.000" enquanto digita e o
+     fechamento completa "R$ 1.000,00" (padrão do Thiago). */
+  function formatMoneyTyping(value, options) {
+    const prefix = options && options.prefix ? "R$ " : "";
     let text = String(value ?? "").replace(/R\$/gi, "").replace(/\s/g, "");
     if (!text) return "";
     const negative = text.startsWith("-");
     text = text.replace(/[^\d.,]/g, "");
-    if (!text) return negative ? "-" : "";
+    if (!text) return negative ? prefix + "-" : "";
     if (!text.includes(",") && /^\d+\.\d{1,2}$/.test(text)) {
       text = text.replace(".", ",");
     }
@@ -103,7 +106,7 @@
     }
     intDigits = intDigits.replace(/^0+(?=\d)/, "") || "0";
     const intFormatted = intDigits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-    return (negative ? "-" : "") + intFormatted + (decDigits === null ? "" : "," + decDigits);
+    return prefix + (negative ? "-" : "") + intFormatted + (decDigits === null ? "" : "," + decDigits);
   }
 
   function formatMoneyBR(valueReais) {
