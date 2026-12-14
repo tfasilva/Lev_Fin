@@ -1018,3 +1018,78 @@ test("selo A pagar ilegível em todas as linhas: assume A Autorizar sem confirma
   assert.ok(rows.every((r) => !r.issues.some((i) =>
     /Confirme|não reconhecida|não lida/.test(i))));
 });
+
+test("print largo novo: milhar certo, fornecedor inteiro e situação sem confirmar", () => {
+  /* Novo teste real do Thiago (13/12/2026, noite): print largo da
+     tela Pagamentos (Situação | Vencimento | Fornecedor | Histórico
+     | Valor | Correntista | Conta | Plano de Conta | Centro de
+     Custo). Retorno da versão anterior: 2.483,00 lido como
+     248.300,00, 1.300,00 como 130.000,00, "HIDROIMPER IMPERM E
+     ABSILIZANTES" e linha 3 com "Confirme a situação"
+     ("| EXT O" não reconhecida). Aqui os valores bons vêm com a
+     vírgula dos centavos lida como ponto ("350.00") e os de milhar
+     sem o separador decimal ("248.300", "130.000"). */
+  const word = (text, x, y, w) => ({
+    text, confidence: 88,
+    bbox: { x0: x, y0: y, x1: x + (w || Math.max(14, text.length * 5.5)), y1: y + 14 }
+  });
+  const cell = (text, x, y) => {
+    const out = [];
+    let cursor = x;
+    String(text).split(/\s+/).filter(Boolean).forEach((token) => {
+      const w = Math.max(14, token.length * 5.5);
+      out.push(word(token, cursor, y, w));
+      cursor += w + 6;
+    });
+    return out;
+  };
+  const cols = [15, 110, 190, 470, 790, 850, 950, 1020, 1130, 1210];
+  const headers = ["Situação ..", "Vencimento ..", "Fornecedor", "Histórico", "Valor",
+    "Correntista", "Conta", "Plano de Conta", "Centro de Custo ..", "Anexo(s) .."];
+  const words = [
+    ...cell("Pagamentos", 15, 10),
+    ...cell("Adicionar Editar Deletar", 15, 45),
+    ...cell("Limpar filtros", 15, 80),
+    ...cell("Data de vencimento: 14/12/2026 - 14/12/2026", 130, 80),
+    ...cell("Registros por página: 100", 470, 80)
+  ];
+  headers.forEach((header, index) => words.push(...cell(header, cols[index], 120)));
+  const data = [
+    ["A pagar", "14/12/2026", "SAKUMA E CARAMELAC LTDA", "FL 60672 BETONEIRA - PERÍODO 12/11/2026 A 12/12/2026", "350.00", "KRISTIANE OBRA", "BANCO BRA...", "DESPESAS COM FA...", "REFORMA CASA 4...", "Sim"],
+    ["A pagar", "14/12/2026", "HIDROIMPER IMPERM E ABSILIZANTES", "NF 32936 BROXA/MC-PROOF 100", "250.00", "KRISTIANE OBRA", "BANCO BRA...", "DESPESAS COM FA...", "REFORMA CASA 4...", "Sim"],
+    ["| EXT O", "14/12/2026", "CASA DAS CORES COMERCIO DE TINTAS LTDA", "2/6 NF 373878 COMPRA DE TINTAS DIVERSOS", "248.300", "KRISTIANE OBRA", "BANCO BRA...", "DESPESAS COM FA...", "REFORMA CASA 4...", "Sim"],
+    ["A pagar", "14/12/2026", "ASSOCIAÇÃO DOS AMIGOS DAS CRIANÇAS COM CÂN...", "12/12 DOAÇÃO AACC", "500.00", "ELEANOR CRISTI...", "BANCO BRA...", "DOAÇÕES", "DESPESAS COM F...", "Sim"],
+    ["A pagar", "14/12/2026", "CASA DAS CORES COMERCIO DE TINTAS LTDA", "6/6 NF 365865 MAT PINTURA - DEB. AUT.", "130.000", "KRISTIANE OBRA", "BANCO BRA...", "DESPESAS COM FA...", "REFORMA CASA 4...", "Sim"]
+  ];
+  data.forEach((row, rowIndex) => {
+    const y = 155 + rowIndex * 34;
+    row.forEach((text, colIndex) => {
+      if (text) words.push(...cell(text, cols[colIndex], y));
+    });
+  });
+
+  const { rows, diagnostics } = OcrPrint.parsePrintWords(words, {
+    mode: "payments", imageWidth: 1400, imageHeight: 420,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents
+  });
+  assert.equal(diagnostics.found, true);
+  assert.equal(rows.length, 5);
+  /* valores com milhar certos, sem multiplicar por cem */
+  assert.deepEqual(rows.map((r) => r.amountCents),
+    [35000, 25000, 248300, 50000, 130000]);
+  /* fornecedor inteiro, sem quebra nem letra trocada */
+  assert.equal(rows[1].supplier, "HIDROIMPER IMPERMEABILIZANTES");
+  /* situação A Autorizar nas 5, sem pedir confirmação */
+  assert.deepEqual(rows.map((r) => r.status), Array(5).fill("pending"));
+  assert.ok(rows.every((r) => !r.issues.some((i) =>
+    /Confirme|não reconhecida|não lida/.test(i))));
+  assert.deepEqual(rows.map((r) => r.dueDate), Array(5).fill("2026-12-14"));
+  /* colunas extras ignoradas, sem contaminar */
+  const ignored = diagnostics.ignoredColumns.map((c) => c.label);
+  ["Correntista", "Conta", "Plano de Conta", "Centro de Custo"]
+    .forEach((label) => assert.ok(ignored.includes(label), `ignorou ${label}`));
+  assert.ok(ignored.some((label) => /Anexo/.test(label)), "ignorou Anexo(s)");
+  const extracted = rows.map((r) => r.description).join(" ");
+  ["KRISTIANE", "ELEANOR", "BANCO BRA", "DESPESAS", "REFORMA", "DOAÇÕES"]
+    .forEach((extra) => assert.ok(!extracted.includes(extra), `sem contaminar com ${extra}`));
+});

@@ -1091,7 +1091,7 @@
     if (/\b(autorizado|autorizada|aprovado|aprovada|liberado|liberada)\b/.test(norm)) {
       mark("authorized");
     }
-    if (/\b(a autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|a vencer|vencido|vencida|previsto|prevista)\b/.test(norm)) {
+    if (/\b(a autorizar|autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|pagar|a vencer|vencido|vencida|previsto|prevista)\b/.test(norm)) {
       mark("pending");
     }
     if (!found.length && !confirmed) {
@@ -1413,7 +1413,11 @@
   /* Palavra quebrada pelo OCR com letra solta no meio
      ("IMPERM E ABILIZANTES" por "IMPERMEABILIZANTES"): só junta
      quando os pedaços formam palavra conhecida do vocabulário —
-     nome próprio fora dele não é mexido. */
+     nome próprio fora dele não é mexido. No print largo a mesma
+     palavra veio "IMPERM E ABSILIZANTES" (letra trocada além da
+     quebra): aceita também a palavra conhecida quase igual
+     (similaridade alta e única), devolvendo a grafia do
+     vocabulário na caixa dos pedaços. */
   function repairBrokenWords(text) {
     var tokens = String(text || "").split(" ").filter(Boolean);
     var out = [];
@@ -1421,7 +1425,29 @@
       var joined = null;
       if (i + 2 < tokens.length && /^[A-Za-zÀ-ÿ]$/.test(tokens[i + 1])) {
         var triple = tokens[i] + tokens[i + 1] + tokens[i + 2];
-        if (GLUED_VOCAB[normalizeText(triple).replace(/ /g, "")]) joined = triple;
+        var tripleNorm = normalizeText(triple).replace(/ /g, "");
+        if (GLUED_VOCAB[tripleNorm]) {
+          joined = triple;
+        } else if (tripleNorm.length >= 10) {
+          var best = null;
+          var bestSim = 0;
+          var secondSim = 0;
+          Object.keys(GLUED_VOCAB).forEach(function (word) {
+            if (word.length < 8) return;
+            var sim = similarity(tripleNorm, word);
+            if (sim > bestSim) {
+              secondSim = bestSim;
+              bestSim = sim;
+              best = word;
+            } else if (sim > secondSim) {
+              secondSim = sim;
+            }
+          });
+          if (best && bestSim >= 0.85 && bestSim > secondSim) {
+            joined = triple === triple.toUpperCase()
+              ? best.toUpperCase() : best;
+          }
+        }
       }
       if (!joined && i + 1 < tokens.length) {
         var pair = tokens[i] + tokens[i + 1];
@@ -2122,14 +2148,19 @@
        a coluna inteira traz centavos com separador e esta linha
        veio sem separador decimal terminando em "00", o separador
        foi perdido na leitura — divide por cem e avisa. Valor
-       inteiro legítimo numa coluna sem centavos não é mexido. */
+       inteiro legítimo numa coluna sem centavos não é mexido.
+       No print largo a vírgula dos centavos também pode vir lida
+       como ponto ("350.00"), então o padrão da coluna aceita os
+       dois separadores — "248.300" não conta como centavos. */
     var decimalRows = rows.filter(function (row) {
-      return /,\d{1,2}\b/.test(String(row.ocrAmountText || ""));
+      return /[.,]\d{1,2}\b/.test(String(row.ocrAmountText || ""));
     });
     if (decimalRows.length >= Math.max(2, Math.ceil(rows.length / 2))) {
       rows.forEach(function (row) {
         var rawAmount = String(row.ocrAmountText || "").trim();
-        if (row.amountCents === null || /,/.test(rawAmount)) return;
+        /* quem já traz separador de centavos ("350,00" ou a vírgula
+           lida como ponto, "350.00") está certo — não divide */
+        if (row.amountCents === null || /[.,]\d{1,2}$/.test(rawAmount)) return;
         if (!/^\d{5,}$/.test(rawAmount.replace(/\./g, "")) ||
             !/00$/.test(rawAmount.replace(/\./g, ""))) return;
         row.amountCents = Math.round(row.amountCents / 100);
@@ -2140,7 +2171,7 @@
 
     /* Situação padrão do levantamento: "A pagar" já entra como
        A Autorizar; coluna ausente ou selo ilegível/ruído curto
-       ("CE", "EF", "ET") também assume A Autorizar, sem bloquear
+       ("CE", "EF", "ET", "| EXT O") também assume A Autorizar, sem bloquear
        a prévia nem baixar a confiança só por isso — fica marcado
        como assumido e pode trocar na tabela. Situação legível
        diferente (pago, autorizado, ambígua) nunca é trocada. */
@@ -2150,7 +2181,7 @@
         if (row.status) return;
         var rawStatus = String(row.ocrStatusText || "").trim();
         var illegible = !mapping.used.status || !rawStatus ||
-          rawStatus.replace(/[^A-Za-zÀ-ÿ]/g, "").length <= 4;
+          rawStatus.replace(/[^A-Za-zÀ-ÿ]/g, "").length <= 6;
         if (!illegible) return;
         row.status = "pending";
         row.statusAssumed = true;
