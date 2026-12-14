@@ -27,3 +27,20 @@ test("máscara de reais com digitação livre (Nova Parcela e demais campos de v
   assert.equal(Core.parseMoneyToCents(Core.formatMoneyTyping("1000")), 100000);
   assert.equal(Core.parseMoneyToCents(Core.formatMoneyTyping("1000,5")), 100050);
 });
+
+test("máscara com R$ na prévia e nos demais campos de valor", async () => {
+  const { readFileSync } = await import("node:fs");
+  // Digitar mostra R$ junto, sem travar; blur fecha duas casas.
+  assert.equal(Core.formatMoneyTyping("1000", { prefix: true }), "R$ 1.000");
+  assert.equal(Core.formatMoneyTyping("1000,5", { prefix: true }), "R$ 1.000,5");
+  assert.equal(Core.formatMoneyTyping("", { prefix: true }), "");
+  assert.equal(Core.formatCentsBR(Core.parseMoneyToCents("R$ 1.000")), "R$ 1.000,00");
+  // A prévia da leitura e todos os campos de valor usam a mesma
+  // máscara: Nova Parcela, saldo, linhas e prévia do print.
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  assert.ok(app.includes(
+    "'#newPaymentAmountInput, #balanceInput, [data-field=\"amount\"], [data-import-field=\"amount\"]'"));
+  assert.ok(app.includes("formatMoneyTyping(input.value, { prefix: true })"));
+  assert.ok(app.includes('placeholder="R$ 0,00" class="${row.amount === ""'));
+  assert.ok(app.includes("return Core.formatMoneyBR(Number(value));"));
+});

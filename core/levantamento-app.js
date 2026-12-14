@@ -1070,7 +1070,14 @@
       }
 
       function parseBrazilianAmount(value) {
-        const cents = Core.parseMoneyToCents(value, { ocr: true });
+        let text = String(value || "").trim();
+        /* Vírgula dos centavos lida como ponto: "1.636,40" vira
+           "1.636.40" — o último ponto é o decimal. */
+        if (/^-?\d{1,3}(?:\.\d{3})+\.\d{1,2}$/.test(text)) {
+          const lastDot = text.lastIndexOf(".");
+          text = text.slice(0, lastDot).replace(/\./g, "") + "," + text.slice(lastDot + 1);
+        }
+        const cents = Core.parseMoneyToCents(text, { ocr: true });
         return cents === null ? null : cents / 100;
       }
 
@@ -1132,7 +1139,9 @@
 
       function formatReviewAmount(value) {
         if (value === '' || value === null || !Number.isFinite(Number(value))) return '';
-        return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value));
+        /* Padrão do Thiago: valor sempre com R$ e duas casas,
+           "R$ 1.000,00", inclusive na prévia da leitura. */
+        return Core.formatMoneyBR(Number(value));
       }
 
       /* Leitura de print: motor puro do núcleo (core/ocr-print.js).
@@ -1246,11 +1255,22 @@
             if (confidence < 40) continue;
             const previous = Number(row.amount);
             /* Releitura cem vezes maior/menor que a tabela é
-               separador de centavos perdido ("2.483,00" relido
-               como "248300"): fica o valor da tabela. */
+               separador de centavos perdido numa das leituras.
+               Quem traz o separador decimal explícito ("1.854,40"
+               ou "1.854.40") vence quem veio agrupado sem decimal
+               ("185.440"); sem essa diferença, fica a tabela. */
             if (row.amount !== "" && Number.isFinite(previous) && previous > 0 &&
                 (Math.abs(candidate - previous * 100) <= 0.01 ||
                  Math.abs(candidate * 100 - previous) <= 0.01)) {
+              const candidateExplicit = /[.,]\d{2}$/.test(amountText.trim());
+              const tableExplicit = /[.,]\d{2}$/.test(String(row.ocrAmountText || "").trim());
+              if (candidateExplicit && !tableExplicit) {
+                row.amount = Math.round(candidate * 100) / 100;
+                row.amountCents = Math.round(candidate * 100);
+                row.ocrAmountMissing = false;
+                row.issues = (row.issues || []).filter((issue) =>
+                  !/sem separador de centavos/.test(issue));
+              }
               continue;
             }
             if (row.amount === "" || !Number.isFinite(previous)) {
@@ -1442,7 +1462,7 @@
               <div class="import-field import-field-amount">
                 <label>Valor (R$)</label>
                 ${row.amountConflict ? `<small class="import-conflict-hint">Tabela: ${escapeHTML(formatReviewAmount(row.ocrAmountOriginal))} | releitura: ${escapeHTML(formatReviewAmount(row.ocrAmountSuggestion))}</small>` : ""}
-                <input type="text" inputmode="decimal" class="${row.amount === "" ? "ocr-field-missing" : ""}" data-import-field="amount" value="${escapeHTML(formatReviewAmount(row.amount))}">
+                <input type="text" inputmode="decimal" placeholder="R$ 0,00" class="${row.amount === "" ? "ocr-field-missing" : ""}" data-import-field="amount" value="${escapeHTML(formatReviewAmount(row.amount))}">
               </div>
               <div class="import-field import-field-supplier">
                 <label>${isReceiptImport ? "Cliente / Origem" : "Fornecedor"}</label>
@@ -4427,13 +4447,13 @@
         /* Máscara de reais com digitação livre em todos os campos de
            valor do mesmo modelo: Nova Parcela, saldo bancário, linhas
            de lançamentos/recebimentos e prévia da leitura de print.
-           Digitar "1000" mostra "1.000" na hora e, ao sair do campo,
-           fecha "1.000,00" (com R$ onde a tela já mostra R$). */
+           Digitar "1000" mostra "R$ 1.000" na hora e, ao sair do
+           campo, fecha "R$ 1.000,00" em todos eles. */
         const moneyMaskSelector = '#newPaymentAmountInput, #balanceInput, [data-field="amount"], [data-import-field="amount"]';
         document.addEventListener("input", (e) => {
           const input = e.target;
           if (!input.matches || !input.matches(moneyMaskSelector) || input.readOnly) return;
-          const formatted = Core.formatMoneyTyping(input.value);
+          const formatted = Core.formatMoneyTyping(input.value, { prefix: true });
           if (formatted === input.value) return;
           const fromEnd = input.value.length - (input.selectionStart ?? input.value.length);
           input.value = formatted;
@@ -4445,8 +4465,7 @@
           if (!input.matches || !input.matches(moneyMaskSelector) || input.readOnly) return;
           const cents = Core.parseMoneyToCents(input.value);
           if (cents === null) return;
-          const plain = input.id === "newPaymentAmountInput" || input.hasAttribute("data-import-field");
-          input.value = plain ? Core.formatCentsBR(cents).replace(/^R\$ /, "") : Core.formatCentsBR(cents);
+          input.value = Core.formatCentsBR(cents);
         });
         /* Event Listeners */
         $("balanceInput").addEventListener("input", () => {

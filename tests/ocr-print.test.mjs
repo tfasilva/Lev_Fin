@@ -1238,3 +1238,109 @@ test("situação Agrupado é o mesmo que A pagar: entra A Autorizar", () => {
   ["KRISTIANE", "KENNETH", "MARKA", "ELEANOR", "BANCO BRA", "DESPESAS", "LOTEAMENTOS"]
     .forEach((extra) => assert.ok(!extracted.includes(extra), `sem contaminar com ${extra}`));
 });
+
+test("print 15/12: separador perdido não multiplica por cem", () => {
+  /* Teste real do Thiago (13/12/2026, noite) após o PR #14: a
+     tela de origem mostra centavos com vírgula ("185,00",
+     "91.500,00", "99,95", "1.636,40"...), mas o retorno veio com
+     valores cem vezes maiores ("99,95" como 9.995,00, "1.854,40"
+     como 185.440,00), o valor da linha 4 não lido ("1.636.40",
+     vírgula lida como ponto), fornecedor quebrado ("M NERAÇÃO",
+     "JOAQUIM DIAS 8/15SPO", "vivo" minúsculo) e nota "Assumido"
+     em todas as linhas. Aqui os tokens crus reproduzem esses
+     erros: separador perdido/agrupado sem decimal nas linhas
+     multiplicadas e decimal explícito nas que vieram certas. */
+  const word = (text, x, y, w) => ({
+    text, confidence: 90,
+    bbox: { x0: x, y0: y, x1: x + (w || Math.max(14, text.length * 5.5)), y1: y + 14 }
+  });
+  const cell = (text, x, y) => {
+    const out = [];
+    let cursor = x;
+    String(text).split(/\s+/).filter(Boolean).forEach((token) => {
+      const w = Math.max(14, token.length * 5.5);
+      out.push(word(token, cursor, y, w));
+      cursor += w + 6;
+    });
+    return out;
+  };
+  const cols = [15, 110, 190, 470, 790, 850, 950, 1020];
+  const headers = ["Situação ..", "Vencimento ..", "Fornecedor", "Histórico",
+    "Valor", "Correntista", "Conta", "Plano de Conta"];
+  const words = [...cell("Limpar filtros", 15, 80),
+    ...cell("Data de vencimento: 15/12/2026 - 15/12/2026", 130, 80),
+    ...cell("Registros por página: 100", 470, 80)];
+  headers.forEach((header, index) => words.push(...cell(header, cols[index], 120)));
+  const data = [
+    ["A pagar", "15/12/2026", "METTA HIDRAULICA E ELETRICA LTDA", "NF 369196 JOELHO/LUVA/LAMINA SERRA/ADESIVO", "185.00", "KRISTIANE OBRA", "BANCO BRA...", "DESPESAS COM FA..."],
+    ["A pagar", "15/12/2026", "JOAQUIM DIAS 8/15SPO", "NF 58 SUPRESSÃO ARBÓREA, 157 ARVORES", "91.500,00", "KRISTIANE OBRA", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["A pagar", "15/12/2026", "vivo", "INTERNET CASA 128 - PERÍODO 27/10/2026 A 26/11/2026", "9.995", "KENNETH COELH...", "BANCO BRA...", "DESPESAS COM FA..."],
+    ["Agrupa", "15/12/2026", "M NERAÇÃO CAMPO GRANDE LTDA", "7/7 NF 208008 BICA CORRIDA (DE 1/11 A 15/11)", "1.636.40", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupa", "15/12/2026", "M NERAÇÃO CAMPO GRANDE LTDA", "6/7 NF 208001 BICA CORRIDA (DE 1/11 A 15/11)", "1.580,00", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupa", "15/12/2026", "M NERAÇÃO CAMPO GRANDE LTDA", "5/7 NF 208007 BICA CORRIDA (DE 1/11 A 15/11)", "185.440", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupa", "15/12/2026", "M NERAÇÃO CAMPO GRANDE LTDA", "4/7 NF 208006 BICA CORRIDA (DE 1/11 A 15/11)", "1.554,00", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupa", "15/12/2026", "M NERAÇÃO CAMPO GRANDE LTDA", "3/7 NF 208005 BICA CORRIDA (DE 1/11 A 15/11)", "151.960", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupa", "15/12/2026", "M NERAÇÃO CAMPO GRANDE LTDA", "2/7 NF 208004 BICA CORRIDA (DE 1/11 A 15/11)", "146.240", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["Agrupa", "15/12/2026", "M NERAÇÃO CAMPO GRANDE LTDA", "1/7 NF 208003 BICA CORRIDA (DE 1/11 A 15/11)", "1.551,20", "MARKA EMPREEN...", "BANCO BRA...", "LOTEAMENTOS EXE..."],
+    ["A pagar", "15/12/2026", "VASCON MATERIAIS PARA CONSTRUCAO", "NF 89080 ARGAMASSA COLANTE ACIII CINZA", "139.350", "KRISTIANE OBRA", "BANCO BRA...", "DESPESAS COM FA..."],
+    ["A pagar", "15/12/2026", "vivo", "INTERNET CASA 211 - PERÍODO 27/10/2026 A 26/11/2026", "9.976", "ELEANOR CRISTI...", "BANCO BRA...", "DESPESAS COM FA..."],
+    ["A pagar", "15/12/2026", "PREFEITURA MUNICIPAL DE CAMPO GRANDE", "DARF 2511416 ISSQN", "250.00", "KRISTIANE OBRA", "BANCO BRA...", "ISS RETIDO"]
+  ];
+  data.forEach((row, rowIndex) => {
+    const y = 155 + rowIndex * 34;
+    row.forEach((text, colIndex) => words.push(...cell(text, cols[colIndex], y)));
+  });
+
+  const { rows, diagnostics } = OcrPrint.parsePrintWords(words, {
+    mode: "payments", imageWidth: 1200, imageHeight: 700,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents
+  });
+  assert.equal(diagnostics.found, true);
+  assert.equal(rows.length, 13);
+  /* os 13 valores certos, sem multiplicar por cem e sem perder
+     o da linha 4; 91.500,00 explícito continua 91.500,00 */
+  assert.deepEqual(rows.map((r) => r.amountCents),
+    [18500, 9150000, 9995, 163640, 158000, 185440, 155400, 151960,
+     146240, 155120, 139350, 9976, 25000]);
+  /* fornecedor inteiro e caixa consistente com a coluna */
+  assert.equal(rows[1].supplier, "JOAQUIM DIAS BISPO");
+  assert.equal(rows[2].supplier, "VIVO");
+  assert.equal(rows[11].supplier, "VIVO");
+  assert.ok(rows.slice(3, 10).every(
+    (r) => r.supplier === "MINERAÇÃO CAMPO GRANDE LTDA"));
+  /* selo reconhecido: A Autorizar sem nota de assumido */
+  assert.deepEqual(rows.map((r) => r.status), Array(13).fill("pending"));
+  assert.ok(rows.every((r) => !r.statusAssumed));
+  assert.deepEqual(rows.map((r) => r.dueDate), Array(13).fill("2026-12-15"));
+
+  /* token com dois pontos: último é o decimal */
+  assert.equal(
+    OcrPrint._internals.parseAmountCell("1.636.40",
+      { parseMoneyToCents: FinanceCore.parseMoneyToCents }).cents, 163640);
+  assert.equal(
+    OcrPrint._internals.parseAmountCell("91.500.00",
+      { parseMoneyToCents: FinanceCore.parseMoneyToCents }).cents, 9150000);
+  /* caso anterior com vírgula continua igual */
+  assert.equal(
+    OcrPrint._internals.parseAmountCell("2.483,00",
+      { parseMoneyToCents: FinanceCore.parseMoneyToCents }).cents, 248300);
+});
+
+test("fusão: selo reconhecido numa passada tira a nota Assumido", () => {
+  const base = {
+    dueDate: "2026-12-15", amount: 99.95, amountCents: 9995,
+    supplier: "VIVO", history: "INTERNET", description: "VIVO | INTERNET",
+    status: "pending", confidence: 90, issues: [], ocrAmountText: "99,95"
+  };
+  const assumed = { ...base, statusAssumed: true, confidence: 95 };
+  const recognized = { ...base, statusAssumed: false, confidence: 80 };
+  const merged = OcrPrint.mergeOcrRows([assumed], [recognized]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].status, "pending");
+  assert.ok(!merged[0].statusAssumed);
+  /* valor explícito vence o agrupado cem vezes maior */
+  const grouped = { ...base, amount: 9995, amountCents: 999500, ocrAmountText: "9.995", confidence: 95 };
+  const explicit = { ...base, confidence: 80 };
+  const mergedAmount = OcrPrint.mergeOcrRows([grouped], [explicit]);
+  assert.equal(mergedAmount[0].amountCents, 9995);
+});
