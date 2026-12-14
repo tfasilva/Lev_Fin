@@ -1157,6 +1157,8 @@
           dueDate: receipts ? "Data do recebimento" : "Vencimento",
           amount: receipts ? "Valor a receber" : "Valor",
           description: receipts ? "Cliente / Origem" : "Fornecedor / Histórico",
+          supplier: receipts ? "Cliente / Origem" : "Fornecedor",
+          history: "Histórico",
           status: "Situação"
         }[field] || field;
       }
@@ -1173,7 +1175,7 @@
         const options = diag.mappingOptions || {};
         const mappingFields = ["dueDate", "amount", "description", "status"]
           .filter((field) => state.importMode !== "receipts" || field !== "status")
-          .filter((field) => Array.isArray(options[field]) && options[field].length > 1);
+          .filter((field) => Array.isArray(options[field]) && options[field].length >= 1);
         const mappingHtml = mappingFields.length ? `
           <div class="ocr-mapping" aria-label="Colunas usadas na leitura">
             <span>Colunas usadas (trocar recalcula a leitura, sem gravar nada):</span>
@@ -1356,7 +1358,20 @@
           const needsSecondPass = !state.importRows.length || state.importRows.some((row) => !row.dueDate || row.amount === "" || !row.description || (state.importMode !== "receipts" && !row.status) || row.confidence < 80);
           if (needsSecondPass) {
             $("ocrStatus").textContent = "Conferindo campos não reconhecidos…";
-            const secondPass = await worker.recognize(canvas, { tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" }, { blocks: true });
+            /* Segunda passada em tons de cinza com contraste forte:
+               selo de situação branco em caixa colorida ("A pagar"
+               no azul) lê melhor assim; a fusão campo a campo fica
+               com a melhor leitura de cada passada. */
+            const grayCanvas = document.createElement("canvas");
+            grayCanvas.width = canvas.width;
+            grayCanvas.height = canvas.height;
+            const grayContext = grayCanvas.getContext("2d");
+            grayContext.fillStyle = "#fff";
+            grayContext.fillRect(0, 0, grayCanvas.width, grayCanvas.height);
+            grayContext.filter = "grayscale(1) contrast(1.45)";
+            grayContext.drawImage(canvas, 0, 0);
+            grayContext.filter = "none";
+            const secondPass = await worker.recognize(grayCanvas, { tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" }, { blocks: true });
             const secondWords = secondPass.data.words || [];
             const secondParsed = parsePrintWords(secondWords, canvas.width, canvas.height, state.importMapping);
             const mergedRows = chooseMoreReliableRows(state.importRows, secondParsed.rows);
@@ -2825,6 +2840,14 @@
           };
           const totalsBy = (list) => list.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0) / 100;
           const byKind = (kind) => payments.filter((p) => statusCountAs(p.status) === kind);
+          /* Total do dia só com mais de um método/grupo, como no
+             WhatsApp: com um único grupo ele só repetiria o subtotal. */
+          const methodGroupCount = new Set(payments.map((payment) => {
+            const needsRemittance = statusRequiresRemittance(payment.status);
+            const type = needsRemittance ? paymentRemittanceType(payment) : "";
+            const remittanceDate = needsRemittance && methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
+            return `${payment.status}_${type}${manualTypeSuffix(payment)}_${remittanceDate}`;
+          })).size;
           const footer = (list, label) => {
             if (!list.length) return "";
             return `<tr class="pdf-subtotal-row"><td colspan="3">${escapeHTML(label)}</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(list))}</td></tr>`;
@@ -2837,7 +2860,7 @@
                 ${footer(byKind("paid"), "✅ Pago")}
                 ${footer(byKind("authorized"), "✳️ Autorizado")}
                 ${footer(byKind("open"), "✴️ A Autorizar")}
-                <tr class="pdf-total-row"><td colspan="3">Total do dia</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(payments))}</td></tr>
+                ${methodGroupCount > 1 ? `<tr class="pdf-total-row"><td colspan="3">Total do dia</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(payments))}</td></tr>` : ""}
               </tfoot>
             </table>`;
         };
@@ -3021,7 +3044,7 @@
           .pdf-status-pill.is-pending { background: #fff4db; color: #92400e; border-color: #f2d7a2; }
           .pdf-status-pill.is-confirmation { background: #fce7f3; color: #9d174d; border-color: #f5bfdc; }
           .pdf-subtotal-row td, .pdf-total-row td { background: #f6faf8; font-weight: 700; border-top: 1px solid #d9e6df; }
-          .pdf-total-row td { background: #edf5f0; color: #12362b; }
+          .pdf-total-row td { background: #edf5f0; color: #12362b; padding-top: 12px; }
           .pdf-empty { padding: 10px; color: #61786d; font-style: italic; }
           .pdf-receipt-note { padding: 5px 10px; font-size: 10.5px; color: #1e40af; background: #eaf2ff; border-bottom: 1px solid #dfe9e3; }
           .pdf-page-footer { position: fixed; left: 0; right: 0; bottom: 0; text-align: center; font-size: 9px; color: #5b7268; border-top: 1px solid #dfe9e3; padding: 4px 10mm 0; background: #fff; }
@@ -3382,7 +3405,7 @@
           if (pendingPayments.length) { ctx.fillText(`Pendências: ${pendingPayments.length} · ${formatCentsBR(summary.pendingCents)}`, 56, y); y += 50; }
           insufficient.slice(0, 2).forEach((day) => {
             ctx.fillStyle = red;
-            ctx.fillText(`Saldo insuficiente em ${dateBR(day.date)}: faltam ${formatCentsBR(-day.balanceAfterCents)}`, 56, y); y += 50;
+            ctx.fillText(`Saldo Insuficiente em ${dateBR(day.date)}: Faltam ${formatCentsBR(-day.balanceAfterCents)}`, 56, y); y += 50;
           });
           y += 8;
         }
