@@ -976,7 +976,8 @@ test("print sem coluna Situação: assume A Autorizar, valor e fornecedor corrig
   /* valor com separadores perdidos volta a 2.483,00 */
   assert.deepEqual(rows.map((r) => r.amountCents),
     [35000, 25000, 248300, 50000, 130000]);
-  assert.ok(rows[2].issues.some((i) => /sem separador de centavos/.test(i)));
+  /* valor corrigido pelo padrão da coluna não leva aviso */
+  assert.ok(!rows[2].issues.some((i) => /sem separador de centavos/.test(i)));
   /* fornecedor quebrado remontado */
   assert.equal(rows[1].supplier, "HIDROIMPER IMPERMEABILIZANTES");
   assert.deepEqual(rows.map((r) => r.dueDate), Array(5).fill("2026-12-14"));
@@ -1343,4 +1344,103 @@ test("fusão: selo reconhecido numa passada tira a nota Assumido", () => {
   const explicit = { ...base, confidence: 80 };
   const mergedAmount = OcrPrint.mergeOcrRows([grouped], [explicit]);
   assert.equal(mergedAmount[0].amountCents, 9995);
+});
+
+test("reteste 15/12: fusão não desfaz a correção nem sobra aviso", () => {
+  /* Reteste real do Thiago após o PR #15: print legível, mas
+     99,76 → R$ 9.976,00, 1.462,40 → R$ 146.240,00 e
+     1.854,40 → R$ 185.440,00 COM o aviso "Valor lido sem
+     separador de centavos", linha 4 (1.636,40) sem valor e nota
+     "Assumido" em todas as linhas. Causas reproduzidas com o
+     Tesseract sobre o print: a vírgula some mantendo o ponto de
+     milhar ("1.63640", "1.85440") ou some de vez ("146240"); o
+     selo "Agrupa" sai como ruído curto ("Em") e "A pagar" lê
+     legível. E na fusão, a passada corrigida pelo padrão da
+     coluna perdia para a cem vezes maior só pela confiança,
+     mantendo o aviso da correção no valor errado. */
+  const word = (text, x, y, w) => ({
+    text, confidence: 88,
+    bbox: { x0: x, y0: y, x1: x + (w || Math.max(14, text.length * 5.5)), y1: y + 14 }
+  });
+  const cell = (text, x, y) => {
+    const out = [];
+    let cursor = x;
+    String(text).split(/\s+/).filter(Boolean).forEach((token) => {
+      const w = Math.max(14, token.length * 5.5);
+      out.push(word(token, cursor, y, w));
+      cursor += w + 6;
+    });
+    return out;
+  };
+  const cols = [15, 110, 190, 470, 790, 850];
+  const headers = ["Situação ..", "Vencimento ..", "Fornecedor",
+    "Histórico", "Valor", "Correntista"];
+  const buildWords = (amounts, badges) => {
+    const words = [];
+    headers.forEach((header, index) =>
+      words.push(...cell(header, cols[index], 120)));
+    amounts.forEach((amount, index) => {
+      const y = 155 + index * 34;
+      words.push(...cell(badges[index], cols[0], y));
+      words.push(...cell("15/12/2026", cols[1], y));
+      words.push(...cell("FORNECEDOR " + (index + 1) + " LTDA", cols[2], y));
+      words.push(...cell("NF " + (1000 + index) + " MATERIAL", cols[3], y));
+      words.push(...cell(amount, cols[4], y));
+      words.push(...cell("KRISTIANE OBRA", cols[5], y));
+    });
+    return words;
+  };
+  const expected = [18500, 9150000, 9995, 163640, 158000, 185440,
+    155400, 151960, 146240, 155120, 139350, 9976, 25000];
+  /* tokens crus reproduzidos do print: vírgula perdida nas
+     linhas 4, 6 e 9; selo Agrupa como "Em" nas linhas 4–10 */
+  const amounts = ["185,00", "91.500,00", "99,95", "1.63640",
+    "1.580,00", "1.85440", "1.554,00", "1.519,60", "146240",
+    "1.551,20", "1.393,50", "99,76", "250,00"];
+  const badges = ["A pagar", "A pagar", "A pagar", "Em", "Em", "Em",
+    "Em", "Em", "Em", "Em", "A pagar", "A pagar", "A pagar"];
+  const parsed = OcrPrint.parsePrintWords(buildWords(amounts, badges), {
+    mode: "payments", imageWidth: 1000, imageHeight: 700,
+    parseMoneyToCents: FinanceCore.parseMoneyToCents
+  });
+  assert.equal(parsed.rows.length, 13);
+  assert.deepEqual(parsed.rows.map((r) => r.amountCents), expected);
+  assert.ok(parsed.rows.every((r) => !r.issues.length),
+    "sem aviso indevido: " + JSON.stringify(parsed.rows.map((r) => r.issues)));
+  assert.deepEqual(parsed.rows.map((r) => r.status),
+    Array(13).fill("pending"));
+  assert.ok(parsed.rows.every((r) => !r.statusAssumed),
+    "selo legível/consenso da coluna: sem nota de assumido");
+
+  /* fusão: passada corrigida (confiança menor, com o aviso
+     legado) contra passada cem vezes maior (confiança maior) —
+     o valor corrigido vence e o aviso não sobra */
+  const corrected = parsed.rows.map((row) => ({
+    ...row, confidence: 80,
+    issues: ["Valor lido sem separador de centavos — confira"]
+  }));
+  const multiplied = parsed.rows.map((row, index) => ({
+    ...row, confidence: 96,
+    amount: [3, 5, 8, 11].includes(index) ? row.amount * 100 : row.amount,
+    amountCents: [3, 5, 8, 11].includes(index)
+      ? row.amountCents * 100 : row.amountCents,
+    amountSeparatorCorrected: false,
+    ocrAmountText: ["163.640", "185.440", "146.240", "9.976"][
+      [3, 5, 8, 11].indexOf(index)] || row.ocrAmountText,
+    issues: []
+  }));
+  const merged = OcrPrint.mergeOcrRows(corrected, multiplied);
+  assert.equal(merged.length, 13);
+  assert.deepEqual(merged.map((r) => r.amountCents), expected);
+  assert.ok(merged.every((r) =>
+    !r.issues.some((i) => /sem separador de centavos/.test(i))));
+  assert.ok(merged.every((r) => !r.statusAssumed));
+
+  /* forma com vírgula perdida e ponto de milhar mantido */
+  assert.equal(
+    OcrPrint._internals.parseAmountCell("1.63640",
+      { parseMoneyToCents: FinanceCore.parseMoneyToCents }).cents, 163640);
+  assert.equal(
+    OcrPrint._internals.parseAmountCell("1.85440",
+      { parseMoneyToCents: FinanceCore.parseMoneyToCents }).cents, 185440);
 });
