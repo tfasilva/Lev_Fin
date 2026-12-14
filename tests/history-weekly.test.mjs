@@ -145,6 +145,6 @@ test("identidade LevvFinn no cabeçalho, trava, favicon e PWA", () => {
   assert.match(index, /rel="apple-touch-icon" href="icons\/apple-touch-icon\.svg/);
   assert.deepEqual(manifest.icons.map((icon) => icon.sizes), ["192x192", "512x512", "512x512"]);
   assert.ok(manifest.icons.every((icon) => icon.type === "image/svg+xml" && icon.src.endsWith("20261212-layout-ocr")));
-  assert.match(sw, /levfin-v31-20261214-metodo-pendente/);
+  assert.match(sw, /levfin-v32-20261214-valor-mascara/);
   assert.match(sw, /assets\/logo-levvfinn\.svg/);
 });

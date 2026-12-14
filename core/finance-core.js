@@ -39,7 +39,16 @@
       const decPart = parts[1];
       if (!/^\d+$/.test(intPart) || !/^\d+$/.test(decPart)) return null;
       cents = Number(intPart) * 100 + roundHalfUp(Number("0." + decPart) * 100);
+    } else if (/^\d{1,3}(?:\.\d{3})+\.\d{1,2}$/.test(body)) {
+      // Milhar já formatado + ponto decimal: "44.806.71" = 44.806,71.
+      const at = body.lastIndexOf(".");
+      cents = Number(body.slice(0, at).replace(/\./g, "")) * 100 +
+        Number(body.slice(at + 1).padEnd(2, "0"));
     } else if (/^\d{1,3}(?:\.\d{3})+$/.test(body)) {
+      cents = Number(body.replace(/\./g, "")) * 100;
+    } else if (/^\d[\d.]*\.$/.test(body)) {
+      // Ponto decimal digitado e ainda sem centavos: "44.806." é o
+      // inteiro 44.806 (a máscara mantém o ponto enquanto digita).
       cents = Number(body.replace(/\./g, "")) * 100;
     } else if (/^\d+\.\d{1,2}$/.test(body)) {
       const [intPart, decPart] = body.split(".");
@@ -92,8 +101,29 @@
     const negative = text.startsWith("-");
     text = text.replace(/[^\d.,]/g, "");
     if (!text) return negative ? prefix + "-" : "";
-    if (!text.includes(",") && /^\d+\.\d{1,2}$/.test(text)) {
+    if (!text.includes(",") && /^\d{1,3}(?:\.\d{3})+\.\d{1,2}$/.test(text)) {
+      // A máscara já pôs o milhar e ele digitou o ponto decimal:
+      // "44.806.71" é 44.806,71 — o último ponto é o decimal, não
+      // pode sumir e empurrar os centavos para o milhar (virava
+      // 4.480.671,00).
+      const at = text.lastIndexOf(".");
+      text = text.slice(0, at) + "," + text.slice(at + 1);
+    } else if (!text.includes(",") && /^\d{1,3}\.\d{1,2}$/.test(text)) {
+      // "44.8"/"44.80" pode ser milhar sendo digitado na mão
+      // (44.806) ou decimal (44,80): mantém o ponto visível — se
+      // vier o 3º dígito vira milhar, se sair do campo o parser
+      // lê como decimal. Converter já para vírgula truncava o
+      // milhar digitado (44.806,71 virava 44,80).
+      return prefix + (negative ? "-" : "") + text;
+    } else if (!text.includes(",") && /^\d+\.\d{1,2}$/.test(text)) {
       text = text.replace(".", ",");
+    }
+    if (!text.includes(",") && /^\d[\d.]*\.$/.test(text)) {
+      // Ponto decimal recém-digitado ("44.806."): mantém o ponto
+      // visível esperando os centavos, em vez de apagá-lo.
+      const intOnly = text.slice(0, -1).replace(/\D/g, "").replace(/^0+(?=\d)/, "") || "0";
+      return prefix + (negative ? "-" : "") +
+        intOnly.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + ".";
     }
     const commaAt = text.indexOf(",");
     let intDigits;

@@ -730,11 +730,18 @@
     }
     .payment-subtotal-method-content {
       display: flex;
+      flex-wrap: wrap;
       justify-content: flex-end;
       align-items: center;
-      gap: 14px;
+      gap: 4px 22px;
       padding: 2px 12px;
       text-align: right;
+    }
+    .payment-subtotal-method-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      white-space: nowrap;
     }
     .payment-subtotal-method-content span {
       font-size: 11px;
@@ -2532,9 +2539,13 @@ select.remittance-type-select.is-pending-method option,
   gap: 6px;
 }
 #paymentRows .remittance-cell select { flex: 1 1 150px; min-width: 148px; }
-#paymentRows .remittance-cell select.manual-type-select { flex: 0 0 100px; min-width: 100px; }
+#paymentRows .remittance-cell select.manual-type-select { flex: 0 0 132px; min-width: 132px; }
 #paymentRows .remittance-cell input[type="date"] { flex: 0 0 132px; width: 132px; }
-#paymentRows .remittance-cell .hidden { display: none; }
+/* Sem data (Pendente/manual): o espaço da data fica reservado e
+   invisível, para a caixa do método ter a mesma largura e alinhar
+   com a das linhas Remessa do mesmo dia. */
+#paymentRows .remittance-cell input[type="date"].hidden { display: block; visibility: hidden; }
+#paymentRows .remittance-cell:has(.manual-type-select) input[type="date"].hidden { display: none; }
 #paymentRows .row-actions,
 #receiptRows .row-actions {
   display: inline-flex;
@@ -2552,6 +2563,8 @@ select.remittance-type-select.is-pending-method option,
   .detail-fields { grid-template-columns: 1fr; gap: 8px; }
   #paymentRows .remittance-cell { flex-wrap: wrap; }
   #paymentRows .remittance-cell input[type="date"] { flex: 1 1 150px; width: auto; }
+  #paymentRows .remittance-cell input[type="date"].hidden { display: none; }
+  .payment-subtotal-method-content { justify-content: flex-start; }
 }
 
 
