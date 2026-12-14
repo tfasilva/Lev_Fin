@@ -1202,16 +1202,28 @@
     .import-fields {
       display: grid;
       grid-template-columns:
-        154px
-        126px
-        minmax(170px, 1.25fr)
-        minmax(190px, 1.55fr)
-        minmax(154px, .85fr);
+        150px
+        132px
+        minmax(170px, 1.2fr)
+        minmax(190px, 1.5fr)
+        168px;
       gap: 7px 9px;
-      align-items: end;
+      /* Alinhado pelo topo: a nota embaixo da situação não pode
+         empurrar as outras caixas para baixo nem desalinhar a
+         linha (pedido do Thiago no reteste). */
+      align-items: start;
     }
     .import-fields .wide { grid-column: auto; }
-    .import-field { min-width: 0; }
+    .import-field { min-width: 0; display: flex; flex-direction: column; }
+    .import-field label { min-height: 14px; }
+    .import-assumed-hint {
+      display: block;
+      margin: 3px 0 0 2px;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.35;
+      font-weight: 500;
+    }
     .import-field input, .import-field select { width: 100%; box-sizing: border-box; }
     .import-fields label {
       display: block;
@@ -1220,7 +1232,7 @@
       font-size: 11px;
       font-weight: 700;
     }
-    .import-conflict-hint { display: block; margin: 0 0 4px 2px; color: var(--red); font-size: 11px; font-weight: 700; }
+    .import-conflict-hint { display: block; margin: 3px 0 0 2px; color: var(--red); font-size: 10px; line-height: 1.35; font-weight: 700; }
     .import-fields .ocr-field-missing { border-color: var(--amber); background-color: var(--amber-pale); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 25%, transparent); }
     .import-fields input, .import-fields select {
       height: var(--control-height);

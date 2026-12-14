@@ -1076,6 +1076,12 @@
         if (/^-?\d{1,3}(?:\.\d{3})+\.\d{1,2}$/.test(text)) {
           const lastDot = text.lastIndexOf(".");
           text = text.slice(0, lastDot).replace(/\./g, "") + "," + text.slice(lastDot + 1);
+        } else if (/^-?\d{1,3}(?:\.\d{3})+\d{2}$/.test(text)) {
+          /* Vírgula perdida, ponto de milhar mantido: "1.63640"
+             é 1.636,40 — os dois últimos dígitos são os centavos. */
+          const sign = text.startsWith("-") ? "-" : "";
+          const digits = text.replace(/[-.]/g, "");
+          text = sign + digits.slice(0, -2) + "," + digits.slice(-2);
         }
         const cents = Core.parseMoneyToCents(text, { ocr: true });
         return cents === null ? null : cents / 100;
@@ -1262,8 +1268,10 @@
             if (row.amount !== "" && Number.isFinite(previous) && previous > 0 &&
                 (Math.abs(candidate - previous * 100) <= 0.01 ||
                  Math.abs(candidate * 100 - previous) <= 0.01)) {
-              const candidateExplicit = /[.,]\d{2}$/.test(amountText.trim());
-              const tableExplicit = /[.,]\d{2}$/.test(String(row.ocrAmountText || "").trim());
+              const candidateExplicit = /[.,]\d{2}$/.test(amountText.trim()) ||
+                /^-?\d{1,3}(?:\.\d{3})+\d{2}$/.test(amountText.trim());
+              const tableExplicit = /[.,]\d{2}$/.test(String(row.ocrAmountText || "").trim()) ||
+                Boolean(row.amountSeparatorCorrected);
               if (candidateExplicit && !tableExplicit) {
                 row.amount = Math.round(candidate * 100) / 100;
                 row.amountCents = Math.round(candidate * 100);
@@ -1274,7 +1282,20 @@
               continue;
             }
             if (row.amount === "" || !Number.isFinite(previous)) {
-              row.amount = Math.round(candidate * 100) / 100;
+              /* Releitura agrupada sem separador ("163640") numa
+                 coluna em que a maioria traz centavos explícitos:
+                 os dígitos são os centavos, não o valor cem vezes
+                 maior. */
+              const groupedCandidate = /^\d{4,}$/.test(amountText.trim()) ||
+                /^\d{1,3}(?:\.\d{3})+$/.test(amountText.trim());
+              const explicitRows = rows.filter((item) =>
+                /[.,]\d{2}$/.test(String(item.ocrAmountText || "").trim()) ||
+                item.amountSeparatorCorrected).length;
+              const filled = groupedCandidate &&
+                explicitRows >= Math.max(2, Math.ceil(rows.length / 2))
+                ? candidate / 100 : candidate;
+              row.amount = Math.round(filled * 100) / 100;
+              row.amountCents = Math.round(filled * 100);
               row.confidence = Math.min(100, row.confidence + (row.ocrAmountMissing ? 25 : 0));
               row.ocrAmountMissing = false;
             } else if (Math.abs(previous - candidate) <= 0.01) {
@@ -1461,8 +1482,8 @@
               </div>
               <div class="import-field import-field-amount">
                 <label>Valor (R$)</label>
-                ${row.amountConflict ? `<small class="import-conflict-hint">Tabela: ${escapeHTML(formatReviewAmount(row.ocrAmountOriginal))} | releitura: ${escapeHTML(formatReviewAmount(row.ocrAmountSuggestion))}</small>` : ""}
                 <input type="text" inputmode="decimal" placeholder="R$ 0,00" class="${row.amount === "" ? "ocr-field-missing" : ""}" data-import-field="amount" value="${escapeHTML(formatReviewAmount(row.amount))}">
+                ${row.amountConflict ? `<small class="import-conflict-hint">Tabela: ${escapeHTML(formatReviewAmount(row.ocrAmountOriginal))} | releitura: ${escapeHTML(formatReviewAmount(row.ocrAmountSuggestion))}</small>` : ""}
               </div>
               <div class="import-field import-field-supplier">
                 <label>${isReceiptImport ? "Cliente / Origem" : "Fornecedor"}</label>

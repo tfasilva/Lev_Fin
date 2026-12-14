@@ -175,7 +175,9 @@ test("prévia da leitura: caixas ao conteúdo, mesma linha no desktop e legível
   assert.match(app, /import-field import-field-supplier/);
   assert.match(app, /import-field import-field-history/);
   assert.match(app, /import-field import-field-status/);
-  assert.match(css, /\.import-fields \{[\s\S]*?grid-template-columns:\s*154px\s*126px\s*minmax\(170px, 1\.25fr\)\s*minmax\(190px, 1\.55fr\)\s*minmax\(154px, \.85fr\)/);
+  assert.match(css, /\.import-fields \{[\s\S]*?grid-template-columns:\s*150px\s*132px\s*minmax\(170px, 1\.2fr\)\s*minmax\(190px, 1\.5fr\)\s*168px;[\s\S]*?align-items: start;/);
+  /* nota de assumido com letra menor, sem desalinhar as caixas */
+  assert.match(css, /\.import-assumed-hint \{[\s\S]*?font-size: 10px;/);
   assert.match(css, /@media \(max-width: 600px\)[\s\S]*?\.import-fields \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\); \}/);
   assert.match(css, /\.import-field-supplier, \.import-field-history, \.import-field-status \{ grid-column: 1 \/ -1; \}/);
 });

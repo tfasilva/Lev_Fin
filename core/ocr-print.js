@@ -910,6 +910,11 @@
       var lastDotAt = body.lastIndexOf(".");
       body = body.slice(0, lastDotAt).replace(/\./g, "") + "," +
         body.slice(lastDotAt + 1);
+    } else if (/^\d{1,3}(?:\.\d{3})+\d{2}$/.test(body)) {
+      /* Vírgula perdida mantendo o ponto de milhar: "1.636,40"
+         vira "1.63640" — os dois últimos dígitos são os centavos. */
+      var digits = body.replace(/\./g, "");
+      body = digits.slice(0, -2) + "," + digits.slice(-2);
     }
     var cents = null;
     if (body.indexOf(",") >= 0) {
@@ -974,6 +979,16 @@
       var lastDot = text.lastIndexOf(".");
       text = text.slice(0, lastDot).replace(/\./g, "") + "," +
         text.slice(lastDot + 1);
+    } else if (/^-?\d{1,3}(?:\.\d{3})+\d{2}$/.test(text)) {
+      /* Vírgula dos centavos perdida, ponto de milhar mantido:
+         "1.636,40" vira "1.63640" e "1.854,40" vira "1.85440" —
+         sem isso o valor nem era lido (linha 4 do reteste) ou
+         entrava cem vezes maior. Os dois últimos dígitos são os
+         centavos; o restante, com os pontos removidos, é a parte
+         inteira. Forma inequívoca em coluna de dinheiro. */
+      var sign = text.charAt(0) === "-" ? "-" : "";
+      var onlyDigits = text.replace(/[-.]/g, "");
+      text = sign + onlyDigits.slice(0, -2) + "," + onlyDigits.slice(-2);
     }
     var cents = null;
     var external = options && options.parseMoneyToCents;
@@ -1573,6 +1588,83 @@
     }).join(" ");
   }
 
+
+  /* Valor com separador de centavos perdido pelo OCR vira cem
+     vezes o valor: "99,76" lido como "9.976", "1.462,40" como
+     "146240"/"146.240". A tela de origem mostra centavos em
+     todas as linhas, então o padrão da coluna inteira decide:
+     quando pelo menos metade das linhas traz separador decimal
+     com 2 casas (vírgula, a vírgula lida como ponto "350.00" ou
+     a forma recuperada "1.63640"), linha sem separador decimal
+     cujos dígitos são os centavos (4+ dígitos, puros ou
+     agrupados com ponto de milhar) é dividida por cem. Quem já
+     traz separador decimal ("91.500,00", "99.95") está certo e
+     não é mexido; valor curto sem separador ("250") também não.
+     Numa coluna sem centavos, nada é dividido.
+     A correção marca a linha (amountSeparatorCorrected) para a
+     fusão das passadas não desfazê-la: no reteste, uma passada
+     corrigia e avisava, a outra não, e a fusão escolhia pela
+     confiança o valor cem vezes maior mantendo o aviso. Valor
+     corrigido pelo padrão da coluna não leva aviso — o aviso
+     só polui a prévia quando o valor já está certo. */
+  function hasExplicitCents(text) {
+    var raw = String(text || "").trim();
+    return /[.,]\d{2}$/.test(raw) ||
+      /^-?\d{1,3}(?:\.\d{3})+\d{2}$/.test(raw);
+  }
+
+  function applyLostCentSeparatorCorrection(rows) {
+    var decimalRows = rows.filter(function (row) {
+      return hasExplicitCents(row.ocrAmountText);
+    });
+    if (decimalRows.length < Math.max(2, Math.ceil(rows.length / 2))) {
+      return rows;
+    }
+    rows.forEach(function (row) {
+      if (row.amountSeparatorCorrected) return;
+      var rawAmount = String(row.ocrAmountText || "").trim();
+      if (row.amountCents === null || row.amountCents === undefined ||
+          /[.,]\d{1,2}$/.test(rawAmount)) return;
+      var digitsOnly = rawAmount.replace(/\./g, "");
+      if (!/^\d{4,}$/.test(digitsOnly)) return;
+      if (!/^\d+$/.test(rawAmount) &&
+          !/^\d{1,3}(?:\.\d{3})+$/.test(rawAmount)) return;
+      row.amountCents = Math.round(row.amountCents / 100);
+      row.amount = row.amountCents / 100;
+      row.amountSeparatorCorrected = true;
+      row.issues = (row.issues || []).filter(function (issue) {
+        return !/sem separador de centavos/.test(issue);
+      });
+    });
+    return rows;
+  }
+
+  /* Consenso da coluna de situação: selo "Agrupa" branco em
+     caixa colorida costuma sair como ruído curto ("Em", "CE")
+     enquanto "A pagar" lê legível nas outras linhas. Quando
+     pelo menos duas linhas reconheceram a mesma situação do
+     selo e nenhuma reconheceu situação diferente, a linha de
+     selo ilegível assume essa situação SEM a nota de assumido
+     — a coluna inteira diz o mesmo. Se a coluna mistura
+     situações reconhecidas (pago + a pagar), a nota fica. */
+  function applyStatusColumnConsensus(rows) {
+    var recognized = rows.filter(function (row) {
+      return row.status && !row.statusAssumed && !row.statusFromDebAut;
+    });
+    if (recognized.length < 2) return rows;
+    var status = recognized[0].status;
+    if (!recognized.every(function (row) { return row.status === status; })) {
+      return rows;
+    }
+    rows.forEach(function (row) {
+      if (!row.statusAssumed || row.status !== status) return;
+      var rawStatus = String(row.ocrStatusText || "").trim();
+      if (rawStatus.replace(/[^A-Za-zÀ-ÿ]/g, "").length > 6) return;
+      row.statusAssumed = false;
+    });
+    return rows;
+  }
+
   /* ---------------- fusão das duas passadas de OCR ----------------
      A segunda passada (PSM 6) pode ler melhor um campo e pior
      outro. Fundir linha inteira pela confiança descartava a
@@ -1622,6 +1714,7 @@
     var dueDate = best.dueDate || other.dueDate || "";
     var amount = best.amount !== "" && best.amount !== null && best.amount !== undefined
       ? best.amount : other.amount;
+    var amountRow = amount === best.amount ? best : other;
     /* Valor cem vezes o outro: quem traz separador decimal
        explícito ("1.854,40"/"1.854.40") vence o agrupado sem
        decimal ("185.440"), que é separador perdido. */
@@ -1630,10 +1723,16 @@
         Number(first.amount) > 0 && Number(second.amount) > 0 &&
         (Math.abs(Number(first.amount) - Number(second.amount) * 100) <= 0.01 ||
          Math.abs(Number(second.amount) - Number(first.amount) * 100) <= 0.01)) {
-      var firstExplicit = /[.,]\d{2}$/.test(String(first.ocrAmountText || "").trim());
-      var secondExplicit = /[.,]\d{2}$/.test(String(second.ocrAmountText || "").trim());
-      if (firstExplicit && !secondExplicit) amount = first.amount;
-      if (secondExplicit && !firstExplicit) amount = second.amount;
+      var firstExplicit = hasExplicitCents(first.ocrAmountText) ||
+        Boolean(first.amountSeparatorCorrected);
+      var secondExplicit = hasExplicitCents(second.ocrAmountText) ||
+        Boolean(second.amountSeparatorCorrected);
+      /* Quem foi corrigido pelo padrão da coluna (separador
+         perdido dividido por cem) também vence: no reteste a
+         passada corrigida perdia para a cem vezes maior só pela
+         confiança, e o aviso da correção sobrava no valor errado. */
+      if (firstExplicit && !secondExplicit) { amount = first.amount; amountRow = first; }
+      if (secondExplicit && !firstExplicit) { amount = second.amount; amountRow = second; }
     }
     var status = best.status || other.status || "";
     /* DEB. AUT. em qualquer passada vale na linha fundida */
@@ -1655,6 +1754,9 @@
       if (dueDate && /Vencimento não lido|Data não lida|Data inválida|Duas datas/.test(issue)) return;
       if (status && /Situação não lida|Situação lida não reconhecida|Situação ambígua/.test(issue)) return;
       if (amount !== "" && amount !== null && /Valor não lido|Dois valores/.test(issue)) return;
+      if (amountRow && (amountRow.amountSeparatorCorrected ||
+          hasExplicitCents(amountRow.ocrAmountText)) &&
+          /sem separador de centavos/.test(issue)) return;
       if ((supplier || history) && /Descrição não lida/.test(issue)) return;
       if (issues.indexOf(issue) < 0) issues.push(issue);
     });
@@ -1663,6 +1765,9 @@
       amount: amount,
       amountCents: amount === "" || amount === null
         ? null : Math.round(Number(amount) * 100),
+      ocrAmountText: amountRow ? (amountRow.ocrAmountText || "") : "",
+      amountSeparatorCorrected: Boolean(
+        amountRow && amountRow.amountSeparatorCorrected),
       supplier: supplier,
       history: history,
       description: [supplier, history].filter(Boolean).join(" | "),
@@ -1725,6 +1830,12 @@
       });
       if (!duplicate && (row.amountCents !== null || row.dueDate)) merged.push(row);
     });
+    /* O padrão da coluna vale sobre o conjunto fundido: uma
+       passada sozinha pode não ter linhas explícitas suficientes
+       para corrigir, mas as duas juntas têm. Idempotente pela
+       marca amountSeparatorCorrected. */
+    applyLostCentSeparatorCorrection(merged);
+    applyStatusColumnConsensus(merged);
     return merged;
   }
 
@@ -2029,10 +2140,21 @@
          reconhecida — nada de outra coluna entra. */
       if (mapping.used.status && !statusResult.status) {
         var statusCell = mapping.used.status;
+        /* O selo é uma caixinha colorida que pode começar antes
+           do rótulo "Situação" ou terminar depois da fronteira
+           calculada: a releitura cobre da esquerda da coluna até
+           o início da coluna de vencimento (o selo fica antes da
+           data), sem alcançar fornecedor/histórico. */
+        var statusRight = statusCell.zoneRight + medianHeight;
+        if (mapping.used.dueDate &&
+            mapping.used.dueDate.zoneLeft > statusCell.zoneLeft) {
+          statusRight = Math.max(statusRight,
+            mapping.used.dueDate.zoneLeft);
+        }
         var statusZoneText = line.words.filter(function (word) {
           var center = wordCenterX(word);
-          return center >= statusCell.zoneLeft - medianHeight &&
-            center < statusCell.zoneRight + medianHeight;
+          return center >= statusCell.zoneLeft - medianHeight * 3 &&
+            center < statusRight;
         }).sort(function (a, b) { return a.bbox.x0 - b.bbox.x0; })
           .map(function (word) { return word.text; }).join(" ");
         var statusRetry = parseStatusText(statusZoneText, mode);
@@ -2275,36 +2397,7 @@
       });
     }
 
-    /* Valor com separador de centavos perdido pelo OCR vira cem
-       vezes o valor: "2.483,00" lido como "248300"/"248.300",
-       "99,95" como "9.995", "1.854,40" como "185.440". A tela de
-       origem mostra centavos em todas as linhas ("185,00",
-       "91.500,00", "99,95", "1.636,40"), então o padrão da coluna
-       inteira decide: quando pelo menos metade das linhas traz
-       separador decimal com 2 casas (vírgula, ou a vírgula lida
-       como ponto, "350.00"), linha sem separador decimal cujos
-       dígitos são os centavos (4+ dígitos, puros ou agrupados com
-       ponto de milhar) é dividida por cem e avisada. Quem já traz
-       separador decimal ("91.500,00", "99.95", "1.636.40") está
-       certo e não é mexido; valor curto sem separador ("250")
-       também não, pois pode ser o inteiro com ",00" perdido.
-       Numa coluna sem centavos, nada é dividido. */
-    var decimalRows = rows.filter(function (row) {
-      return /[.,]\d{2}$/.test(String(row.ocrAmountText || "").trim());
-    });
-    if (decimalRows.length >= Math.max(2, Math.ceil(rows.length / 2))) {
-      rows.forEach(function (row) {
-        var rawAmount = String(row.ocrAmountText || "").trim();
-        if (row.amountCents === null || /[.,]\d{1,2}$/.test(rawAmount)) return;
-        var digitsOnly = rawAmount.replace(/\./g, "");
-        if (!/^\d{4,}$/.test(digitsOnly)) return;
-        if (!/^\d+$/.test(rawAmount) &&
-            !/^\d{1,3}(?:\.\d{3})+$/.test(rawAmount)) return;
-        row.amountCents = Math.round(row.amountCents / 100);
-        row.amount = row.amountCents / 100;
-        row.issues.push("Valor lido sem separador de centavos — confira");
-      });
-    }
+    applyLostCentSeparatorCorrection(rows);
 
     /* Caixa do fornecedor consistente com a coluna: se a maioria
        dos fornecedores vem toda em maiúsculas (padrão da tela de
@@ -2379,6 +2472,8 @@
           "o padrão do levantamento — pode trocar na prévia.");
       }
     }
+
+    applyStatusColumnConsensus(rows);
 
     /* explicação em linguagem simples */
     var usedLabels = diagnostics.usedColumns.map(function (column) {
