@@ -36,3 +36,21 @@ test("temas claro/escuro: tokens reforçados e foco visível", () => {
   assert.match(css, /--focus-ring: #8fe3b8;/);
   assert.match(css, /var\(--tone, var\(--ink-secondary\)\) 16%, var\(--paper\)/);
 });
+
+test("PDF: linhas/bordas um pouco mais escuras, consistentes no Ctrl+P", () => {
+  assert.match(app, /\.pdf-table th, \.pdf-table td \{ border-bottom: 1px solid #b8cabd;/);
+  assert.match(app, /\.pdf-date-group \{[^}]*border: 1px solid #aec4b7;/);
+  assert.match(app, /\.pdf-kpi-card \{[^}]*border: 1px solid #a9bfb3;/);
+  assert.doesNotMatch(app, /border[^;]*#e6ece8|border[^;]*#dfe9e3/);
+  assert.match(css, /\.pdf-print-area th, \.pdf-print-area td \{\s*border: 1px solid #9fb4a8;/);
+  assert.match(css, /\.pdf-observation \{[^}]*border: 1px solid #aec4b7;/);
+});
+
+test("PDF e Excel: Fornecedor e Histórico em colunas próprias", () => {
+  assert.match(app, /<th class="pdf-col-supplier">Fornecedor<\/th><th class="pdf-col-history">Histórico<\/th>/);
+  assert.doesNotMatch(app, /<th>Fornecedor \| Histórico<\/th>/);
+  assert.match(app, /\.pdf-col-supplier \{ width: 27%;/);
+  assert.match(app, /pdf-subtotal-row"><td colspan="4">/);
+  assert.match(app, /"Situação", "Fornecedor", "Histórico", "Método"/);
+  assert.match(app, /"Cliente \/ Origem", "Histórico", "Confirmado"/);
+});

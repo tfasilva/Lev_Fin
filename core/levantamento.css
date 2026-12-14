@@ -1716,7 +1716,7 @@
     .pdf-print-header p { margin: 6px 0 18px; }
     .pdf-print-overview { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 20px; }
     .pdf-print-overview > div, .pdf-company-summary {
-      border: 1px solid #cbd5d0;
+      border: 1px solid #9fb4a8;
       padding: 10px;
       display: flex;
       flex-direction: column;
@@ -1727,14 +1727,14 @@
     .pdf-company-section h2 { border-bottom: 2px solid #1d8f68; padding-bottom: 5px; }
     .pdf-company-summary { flex-direction: row; flex-wrap: wrap; margin-bottom: 10px; }
     .pdf-company-section table { width: 100%; border-collapse: collapse; font-size: 11px; }
-    .pdf-company-section th, .pdf-company-section td { border: 1px solid #cbd5d0; padding: 6px; text-align: left; }
+    .pdf-company-section th, .pdf-company-section td { border: 1px solid #9fb4a8; padding: 6px; text-align: left; }
     .pdf-date-group { margin: 14px 0; break-inside: avoid; }
     .pdf-date-heading {
       display: flex;
       justify-content: space-between;
       padding: 8px 10px;
       background: #e8f4ee;
-      border: 1px solid #b8d8c6;
+      border: 1px solid #7fae93;
       color: #124d38;
       font-weight: 700;
     }
@@ -1880,7 +1880,7 @@
       }
       .pdf-print-area table { width: 100%; border-collapse: collapse; }
       .pdf-print-area th, .pdf-print-area td {
-        border: 1px solid #cbd5d0;
+        border: 1px solid #9fb4a8;
         padding: 5px 6px;
         text-align: left;
         background: #fff;
@@ -1890,14 +1890,14 @@
         letter-spacing: normal;
       }
       .pdf-kpi-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-      .pdf-kpi-card { flex: 1 1 150px; display: flex; flex-direction: column; justify-content: center; text-align: center; border: 1px solid #cbd5d0; border-radius: 8px; padding: 8px 10px; break-inside: avoid; page-break-inside: avoid; }
+      .pdf-kpi-card { flex: 1 1 150px; display: flex; flex-direction: column; justify-content: center; text-align: center; border: 1px solid #9fb4a8; border-radius: 8px; padding: 8px 10px; break-inside: avoid; page-break-inside: avoid; }
       .pdf-company-head, .pdf-company-compact, .pdf-observation { break-inside: avoid; page-break-inside: avoid; }
       .pdf-company-head { break-after: avoid; page-break-after: avoid; }
-      .pdf-compact-summary { padding: 7px 10px; border: 1px solid #dfe9e3; border-top: none; border-radius: 0 0 8px 8px; color: #415a51; }
-      .pdf-observation { margin-top: 8px; padding: 8px 10px; border: 1px solid #dfe9e3; border-radius: 6px; background: #f8fbfa; }
+      .pdf-compact-summary { padding: 7px 10px; border: 1px solid #aec4b7; border-top: none; border-radius: 0 0 8px 8px; color: #415a51; }
+      .pdf-observation { margin-top: 8px; padding: 8px 10px; border: 1px solid #aec4b7; border-radius: 6px; background: #f8fbfa; }
       .pdf-observation h4 { margin: 0 0 4px; font-size: 11px; color: #153d31; }
       .pdf-observation ul { margin: 0; padding-left: 16px; }
-      .pdf-out-note { margin: 6px 0; padding: 6px 10px; border: 1px solid #f2d7a2; border-radius: 6px; background: #fff7e6; color: #92400e; font-weight: 600; }
+      .pdf-out-note { margin: 6px 0; padding: 6px 10px; border: 1px solid #dfae5f; border-radius: 6px; background: #fff7e6; color: #92400e; font-weight: 600; }
       .pdf-kpi-label { display: block; font-size: 10px; text-transform: uppercase; font-weight: 700; color: #4f685d; }
       .pdf-kpi-value { font-size: 14px; font-weight: 800; }
       .pdf-company-section { break-inside: auto; page-break-inside: auto; margin-top: 16px; }
@@ -1907,7 +1907,7 @@
         justify-content: space-between;
         padding: 7px 9px;
         background: #e8f4ee;
-        border: 1px solid #b8d8c6;
+        border: 1px solid #7fae93;
         color: #124d38;
         font-weight: 700;
         print-color-adjust: exact;
