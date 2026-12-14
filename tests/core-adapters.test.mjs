@@ -124,10 +124,10 @@ test("casca Pages monta o fragmento do núcleo e o service worker pré-cacheia a
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
   assert.match(index, /id="levantamentoRoot"/);
-  assert.match(index, /core\/finance-core\.js\?v=20261213-ocr-reteste/);
-  assert.match(index, /core\/levantamento-app\.js\?v=20261213-ocr-reteste/);
+  assert.match(index, /core\/finance-core\.js\?v=20261213-ocr-centavos/);
+  assert.match(index, /core\/levantamento-app\.js\?v=20261213-ocr-centavos/);
   assert.match(index, /host\/pages\/pages-adapters\.js\?v=20261212-layout-ocr/);
-  assert.match(index, /host\/pages\/pages-bootstrap\.js\?v=20261213-ocr-reteste/);
+  assert.match(index, /host\/pages\/pages-bootstrap\.js\?v=20261213-ocr-centavos/);
   assert.match(bootstrap, /core\/levantamento\.html\?v=/);
   assert.match(bootstrap, /createPagesAdapters\(hooks, window\)/);
 
@@ -137,12 +137,12 @@ test("casca Pages monta o fragmento do núcleo e o service worker pré-cacheia a
   assert.doesNotMatch(fragment, /hostPrintsSection/);
   assert.match(fragment, /id="hostAuthSettings"/);
   assert.doesNotMatch(index, /hostPrintsTemplate|Prints e Melhorias Visuais/);
-  assert.match(index, /core\/ocr-print\.js\?v=20261213-ocr-reteste/);
+  assert.match(index, /core\/ocr-print\.js\?v=20261213-ocr-centavos/);
   assert.match(index, /host\/pages\/theme-init\.js\?v=20261212-layout-ocr/);
   assert.match(index, /id="hostAuthSettingsTemplate"/);
   assert.match(index, /id="appLockOverlay"/);
 
-  assert.match(sw, /levfin-v28-20261213-ocr-reteste/);
+  assert.match(sw, /levfin-v29-20261213-ocr-centavos/);
   for (const path of [
     "core/finance-core.js",
     "core/ocr-print.js",
@@ -153,7 +153,7 @@ test("casca Pages monta o fragmento do núcleo e o service worker pré-cacheia a
     "host/pages/pages-bootstrap.js",
     "host/pages/pages.css"
   ]) {
-    const versao = ["core/finance-core.js","core/ocr-print.js","core/levantamento-app.js","core/levantamento.css","core/levantamento.html","host/pages/pages-bootstrap.js"].includes(path) ? "20261213-ocr-reteste" : "20261212-layout-ocr";
+    const versao = ["core/finance-core.js","core/ocr-print.js","core/levantamento-app.js","core/levantamento.css","core/levantamento.html","host/pages/pages-bootstrap.js"].includes(path) ? "20261213-ocr-centavos" : "20261212-layout-ocr";
     assert.ok(sw.includes(`./${path}?v=${versao}`), `sw sem ${path}`);
   }
 });
