@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v21-20261213-divisoria-datas";
+const CACHE_NAME = "levfin-v22-20261213-divisorias-padrao";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261213-divisoria-datas",
-  "./core/ocr-print.js?v=20261213-divisoria-datas",
-  "./core/levantamento-app.js?v=20261213-divisoria-datas",
-  "./core/levantamento.css?v=20261213-divisoria-datas",
-  "./core/levantamento.html?v=20261213-divisoria-datas",
+  "./core/finance-core.js?v=20261213-divisorias-padrao",
+  "./core/ocr-print.js?v=20261213-divisorias-padrao",
+  "./core/levantamento-app.js?v=20261213-divisorias-padrao",
+  "./core/levantamento.css?v=20261213-divisorias-padrao",
+  "./core/levantamento.html?v=20261213-divisorias-padrao",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261213-divisoria-datas",
+  "./host/pages/pages-bootstrap.js?v=20261213-divisorias-padrao",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

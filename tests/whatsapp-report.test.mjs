@@ -133,7 +133,7 @@ test("projetado só aparece com lançamento de recebimentos; dia sem a autorizar
 
 test("dia sem lançamento é informado e a observação resume cada data", () => {
   const text = Core.whatsappCompanyReportLines(reportData()).join("\n");
-  assert.match(text, /\n\n┄+\n➡️ \*Vencimentos de 15\/12\/2026\*\n🆗 _Sem lançamento para o dia\._/);
+  assert.match(text, /\n─{27}\n➡️ \*Vencimentos de 15\/12\/2026\*\n🆗 _Sem lançamento para o dia\._\n─{27}\n💰 \*Observação do saldo:\*/);
   assert.match(text, /💰 \*Observação do saldo:\*/);
   assert.match(text, /^📅 \*14\/12\/2026:\* 🟢 Saldo Suficiente - Sobram \*R\$ 1\.700,00\*/m);
   assert.match(text, /^📅 \*15\/12\/2026:\* _Sem lançamento para o dia — saldo permanece_ \*R\$ 1\.700,00\*\.$/m);
@@ -279,13 +279,23 @@ test("clareza (13/12/2026): espaço entre dias, 🆗 sem lançamento, sem subtot
     ]
   });
   const text = Core.whatsappCompanyReportLines(data).join("\n");
-  /* espaço e divisória leve entre cada bloco de vencimentos, para
-     as informações ficarem individuais por data; a primeira data
-     não leva divisória e dias sem lançamento também são separados */
-  assert.match(text, /📅 \*Descrição por Data:\*\n➡️ \*Vencimentos de 13\/12\/2026\*/);
-  assert.match(text, /\n\n┄+\n➡️ \*Vencimentos de 14\/12\/2026\*/);
-  assert.match(text, /\n\n┄+\n➡️ \*Vencimentos de 15\/12\/2026\*\n🆗 _Sem lançamento para o dia\._\n\n┄+\n➡️ \*Vencimentos de 16\/12\/2026\*/);
-  assert.equal((text.match(/^┄+$/gm) || []).length, 5);
+  /* divisória padrão do modelo do Thiago: a mesma linha cheia de
+     27 caracteres antes de cada data, colada, sem linha em branco
+     ao redor e sem pontilhada — não quebra no celular */
+  assert.equal(Core.WHATSAPP_SEPARATOR, "─".repeat(27));
+  assert.doesNotMatch(text, /┄/);
+  assert.match(text, /📅 \*Descrição por Data:\*\n─{27}\n➡️ \*Vencimentos de 13\/12\/2026\*/);
+  assert.match(text, /• R\$ 1\.000,00 \| Teste \| teste\n─{27}\n➡️ \*Vencimentos de 14\/12\/2026\*/);
+  assert.match(text, /─{27}\n➡️ \*Vencimentos de 15\/12\/2026\*\n🆗 _Sem lançamento para o dia\._\n─{27}\n➡️ \*Vencimentos de 16\/12\/2026\*\n🆗 _Sem lançamento para o dia\._\n─{27}\n➡️ \*Vencimentos de 17\/12\/2026\*/);
+  /* nenhuma divisória com linha em branco colada nela */
+  assert.doesNotMatch(text, /\n\n─{27}\n|\n─{27}\n\n/);
+  /* todas as divisórias do relatório são a mesma linha padrão */
+  const dividers = text.split("\n").filter((line) => /^[─┄]+$/.test(line));
+  assert.ok(dividers.length > 0);
+  assert.ok(dividers.every((line) => line === Core.WHATSAPP_SEPARATOR));
+  /* o app usa a divisória do núcleo, sem uma segunda medida */
+  assert.match(app, /const WHATSAPP_SEPARATOR = Core\.WHATSAPP_SEPARATOR;/);
+  assert.doesNotMatch(app, /"─+"/);
   /* um único método/grupo por dia: sem linha de total do dia, o
      valor já está no grupo; suficiência fica no alerta/observação */
   assert.doesNotMatch(text, /^🧾 Total:/m);
