@@ -1091,7 +1091,7 @@
     if (/\b(autorizado|autorizada|aprovado|aprovada|liberado|liberada)\b/.test(norm)) {
       mark("authorized");
     }
-    if (/\b(a autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|a vencer|vencido|vencida|previsto|prevista)\b/.test(norm)) {
+    if (/\b(a autorizar|autorizar|aguardando autorizacao|pendente|aberto|em aberto|a pagar|pagar|a vencer|vencido|vencida|previsto|prevista)\b/.test(norm)) {
       mark("pending");
     }
     if (!found.length && !confirmed) {
@@ -1382,6 +1382,8 @@
   function splitGluedToken(core) {
     var norm = normalizeText(core).replace(/ /g, "");
     if (norm.length !== core.length || core.length < 6) return core;
+    /* palavra conhecida inteira não é grudada ("IMPERMEABILIZANTES") */
+    if (GLUED_VOCAB[norm]) return core;
     for (var at = 2; at <= norm.length - 2; at++) {
       var leftPart = norm.slice(0, at);
       var rightPart = norm.slice(at);
@@ -1408,8 +1410,62 @@
     return core;
   }
 
+  /* Palavra quebrada pelo OCR com letra solta no meio
+     ("IMPERM E ABILIZANTES" por "IMPERMEABILIZANTES"): só junta
+     quando os pedaços formam palavra conhecida do vocabulário —
+     nome próprio fora dele não é mexido. No print largo a mesma
+     palavra veio "IMPERM E ABSILIZANTES" (letra trocada além da
+     quebra): aceita também a palavra conhecida quase igual
+     (similaridade alta e única), devolvendo a grafia do
+     vocabulário na caixa dos pedaços. */
+  function repairBrokenWords(text) {
+    var tokens = String(text || "").split(" ").filter(Boolean);
+    var out = [];
+    for (var i = 0; i < tokens.length; i++) {
+      var joined = null;
+      if (i + 2 < tokens.length && /^[A-Za-zÀ-ÿ]$/.test(tokens[i + 1])) {
+        var triple = tokens[i] + tokens[i + 1] + tokens[i + 2];
+        var tripleNorm = normalizeText(triple).replace(/ /g, "");
+        if (GLUED_VOCAB[tripleNorm]) {
+          joined = triple;
+        } else if (tripleNorm.length >= 10) {
+          var best = null;
+          var bestSim = 0;
+          var secondSim = 0;
+          Object.keys(GLUED_VOCAB).forEach(function (word) {
+            if (word.length < 8) return;
+            var sim = similarity(tripleNorm, word);
+            if (sim > bestSim) {
+              secondSim = bestSim;
+              bestSim = sim;
+              best = word;
+            } else if (sim > secondSim) {
+              secondSim = sim;
+            }
+          });
+          if (best && bestSim >= 0.85 && bestSim > secondSim) {
+            joined = triple === triple.toUpperCase()
+              ? best.toUpperCase() : best;
+          }
+        }
+      }
+      if (!joined && i + 1 < tokens.length) {
+        var pair = tokens[i] + tokens[i + 1];
+        if (tokens[i].length >= 4 && tokens[i + 1].length >= 4 &&
+            GLUED_VOCAB[normalizeText(pair).replace(/ /g, "")]) joined = pair;
+      }
+      if (joined) {
+        out.push(joined);
+        i += joined === tokens[i] + tokens[i + 1] ? 1 : 2;
+      } else {
+        out.push(tokens[i]);
+      }
+    }
+    return out.join(" ");
+  }
+
   function splitGluedWords(text) {
-    return String(text || "").split(" ").map(function (token) {
+    return repairBrokenWords(String(text || "")).split(" ").map(function (token) {
       var match = token.match(/^([^A-Za-zÀ-ÿ]*)([A-Za-zÀ-ÿ]{6,})([^A-Za-zÀ-ÿ]*)$/);
       if (!match) return token;
       return match[1] + splitGluedToken(match[2]) + match[3];
@@ -1487,6 +1543,9 @@
       history: history,
       description: [supplier, history].filter(Boolean).join(" | "),
       status: status,
+      statusAssumed: Boolean(status &&
+        ((first.status === status && first.statusAssumed) ||
+         (second.status === status && second.statusAssumed))),
       confirmed: Boolean(first.confirmed || second.confirmed),
       issues: issues,
       confidence: Math.max(25, Math.min(100,
@@ -1740,7 +1799,10 @@
 
     var missing = FIELDS.filter(function (field) { return !mapping.used[field]; });
     missing.forEach(function (field) {
-      if (field === "status" && mode === "receipts") return;
+      /* Situação ausente não deixa a linha parcial: no levantamento
+         o padrão é A Autorizar ("quando estiver a pagar, pode
+         deixar automaticamente como a autorizar" — Thiago). */
+      if (field === "status") return;
       var alternative = diagnostics.mappingOptions[field][0];
       diagnostics.issues.push(
         "Não achei a coluna de " + FIELD_NAMES[field] + ". " +
@@ -2081,6 +2143,61 @@
       });
     }
 
+    /* Valor com separadores perdidos pelo OCR: "2.483,00" lido
+       como "248300" (ou "248.300") vira cem vezes o valor. Quando
+       a coluna inteira traz centavos com separador e esta linha
+       veio sem separador decimal terminando em "00", o separador
+       foi perdido na leitura — divide por cem e avisa. Valor
+       inteiro legítimo numa coluna sem centavos não é mexido.
+       No print largo a vírgula dos centavos também pode vir lida
+       como ponto ("350.00"), então o padrão da coluna aceita os
+       dois separadores — "248.300" não conta como centavos. */
+    var decimalRows = rows.filter(function (row) {
+      return /[.,]\d{1,2}\b/.test(String(row.ocrAmountText || ""));
+    });
+    if (decimalRows.length >= Math.max(2, Math.ceil(rows.length / 2))) {
+      rows.forEach(function (row) {
+        var rawAmount = String(row.ocrAmountText || "").trim();
+        /* quem já traz separador de centavos ("350,00" ou a vírgula
+           lida como ponto, "350.00") está certo — não divide */
+        if (row.amountCents === null || /[.,]\d{1,2}$/.test(rawAmount)) return;
+        if (!/^\d{5,}$/.test(rawAmount.replace(/\./g, "")) ||
+            !/00$/.test(rawAmount.replace(/\./g, ""))) return;
+        row.amountCents = Math.round(row.amountCents / 100);
+        row.amount = row.amountCents / 100;
+        row.issues.push("Valor lido sem separador de centavos — confira");
+      });
+    }
+
+    /* Situação padrão do levantamento: "A pagar" já entra como
+       A Autorizar; coluna ausente ou selo ilegível/ruído curto
+       ("CE", "EF", "ET", "| EXT O") também assume A Autorizar, sem bloquear
+       a prévia nem baixar a confiança só por isso — fica marcado
+       como assumido e pode trocar na tabela. Situação legível
+       diferente (pago, autorizado, ambígua) nunca é trocada. */
+    var assumedStatusCount = 0;
+    if (mode === "payments") {
+      rows.forEach(function (row) {
+        if (row.status) return;
+        var rawStatus = String(row.ocrStatusText || "").trim();
+        var illegible = !mapping.used.status || !rawStatus ||
+          rawStatus.replace(/[^A-Za-zÀ-ÿ]/g, "").length <= 6;
+        if (!illegible) return;
+        row.status = "pending";
+        row.statusAssumed = true;
+        assumedStatusCount++;
+        row.issues = row.issues.filter(function (issue) {
+          return !/Situação não lida|Situação lida não reconhecida/.test(issue);
+        });
+      });
+      if (assumedStatusCount) {
+        diagnostics.issues.push(
+          "A situação não veio legível no print em " +
+          assumedStatusCount + " linha(s): assumi A Autorizar, " +
+          "o padrão do levantamento — pode trocar na prévia.");
+      }
+    }
+
     /* explicação em linguagem simples */
     var usedLabels = diagnostics.usedColumns.map(function (column) {
       return column.label;
@@ -2095,7 +2212,7 @@
         }).join(", ") + ".";
     }
     var missingRelevant = missing.filter(function (field) {
-      return !(field === "status" && mode === "receipts");
+      return field !== "status";
     });
     if (missingRelevant.length) {
       explanation += " Faltou a coluna de " +

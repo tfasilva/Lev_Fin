@@ -1239,6 +1239,14 @@
             const confidence = amountWords.length ? Math.round(amountWords.reduce((sum, word) => sum + (Number(word.confidence) || 0), 0) / amountWords.length) : 0;
             if (confidence < 40) continue;
             const previous = Number(row.amount);
+            /* Releitura cem vezes maior/menor que a tabela é
+               separador de centavos perdido ("2.483,00" relido
+               como "248300"): fica o valor da tabela. */
+            if (row.amount !== "" && Number.isFinite(previous) && previous > 0 &&
+                (Math.abs(candidate - previous * 100) <= 0.01 ||
+                 Math.abs(candidate * 100 - previous) <= 0.01)) {
+              continue;
+            }
             if (row.amount === "" || !Number.isFinite(previous)) {
               row.amount = Math.round(candidate * 100) / 100;
               row.confidence = Math.min(100, row.confidence + (row.ocrAmountMissing ? 25 : 0));
@@ -1447,6 +1455,7 @@
                   <option value=""${!row.status ? " selected" : ""}>⚠️ Confirme a situação</option>
                   ${statusOptionsHTML(row.status)}
                 </select>
+                ${row.statusAssumed ? `<small class="import-assumed-hint">Assumido: A Autorizar (situação não veio legível no print) — pode trocar.</small>` : ""}
               </div>`}
             </div>
             ${Array.isArray(row.issues) && row.issues.length ? `<p class="import-row-issues">Confira: ${escapeHTML(row.issues.join(" "))}</p>` : ""}
