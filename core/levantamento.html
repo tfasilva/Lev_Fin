@@ -480,7 +480,7 @@
       <div class="print-dialog-heading">
         <div>
           <h3 id="returnFileTitle">📄 Remessa|Retorno</h3>
-          <p>Selecione ou arraste o arquivo de remessa/retorno: o banco é detectado automaticamente pelo arquivo e a leitura confere, lançamento a lançamento, se houve erro no processamento. Se preferir, escolha o banco manualmente na caixa abaixo. Por ora só o Bradesco (CNAB 240) tem leitura mapeada; se o arquivo for de outro banco, a janela avisa sem fingir leitura, e outros bancos entram quando o layout deles for mapeado. A leitura é de conferência e nada é gravado sozinho: se achar a parcela no levantamento, o botão de sincronizar pede a sua confirmação antes de baixar.</p>
+          <p>Selecione ou arraste um ou vários arquivos de remessa/retorno de uma vez: o banco é detectado automaticamente em cada arquivo e cada um aparece identificado e separado na visualização, com seus totais e erros e a leitura confere, lançamento a lançamento, se houve erro no processamento. Se preferir, escolha o banco manualmente na caixa abaixo. Por ora só o Bradesco (CNAB 240) tem leitura mapeada; se o arquivo for de outro banco, a janela avisa sem fingir leitura, e outros bancos entram quando o layout deles for mapeado. A leitura é de conferência e nada é gravado sozinho: se achar a parcela no levantamento, o botão de sincronizar pede a sua confirmação antes de baixar.</p>
         </div>
         <button class="button small print-dialog-close" id="closeReturnFileButton" type="button" aria-label="Fechar janela de remessa e retorno">Fechar</button>
       </div>
@@ -493,11 +493,11 @@
         </select>
         <span class="return-bank-hint" id="returnBankHint">Automático: o banco é detectado pelo código no arquivo. Por ora, só o Bradesco tem leitura mapeada; banco detectado sem layout mapeado não é lido.</span>
       </div>
-      <div class="return-dropzone" id="returnDropZone" tabindex="0" role="button" aria-label="Selecionar ou arrastar o arquivo de remessa ou retorno do banco selecionado">
-        <strong>Clique para selecionar ou arraste o arquivo de remessa/retorno</strong>
+      <div class="return-dropzone" id="returnDropZone" tabindex="0" role="button" aria-label="Selecionar ou arrastar um ou vários arquivos de remessa ou retorno">
+        <strong>Clique para selecionar ou arraste um ou vários arquivos de remessa/retorno</strong>
         <span id="returnDropZoneHint">O banco é detectado pelo arquivo (por ora, leitura mapeada só do Bradesco, CNAB 240): remessa, retorno ou títulos DDA. Leitura de conferência; baixa só com a sua confirmação no botão de sincronizar.</span>
       </div>
-      <input class="hidden" id="returnFileInput" type="file">
+      <input class="hidden" id="returnFileInput" type="file" multiple>
       <p class="return-file-status" id="returnFileStatus" aria-live="polite">Nenhum arquivo selecionado.</p>
       <div class="return-file-results hidden" id="returnFileResults"></div>
       <div class="pdf-dialog-actions">

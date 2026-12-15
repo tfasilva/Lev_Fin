@@ -330,7 +330,7 @@ test("Remessa|Retorno: janela com automático, caixa do banco e troca limpando a
   assert.match(html, /<span>📄 Rem\.<\/span><span>Ret\.<\/span><\/button>/);
   assert.match(html, /aria-label="Remessa e retorno — o banco é detectado pelo arquivo"/);
   assert.match(html, /id="returnFileTitle">📄 Remessa\|Retorno<\/h3>/);
-  assert.match(html, /banco é detectado automaticamente pelo arquivo/);
+  assert.match(html, /banco é detectado automaticamente em cada arquivo/);
   assert.match(html, /<option value="auto" selected>Automático — detectar pelo arquivo<\/option>/);
   assert.match(html, /<option value="" disabled>Outros bancos — em breve, quando o layout for mapeado<\/option>/);
   assert.match(html, /id="returnBankHint"/);
@@ -338,11 +338,56 @@ test("Remessa|Retorno: janela com automático, caixa do banco e troca limpando a
   // Caixa montada do registro: banco novo mapeado aparece sozinho.
   assert.match(app, /Core\.listRemessaRetornoBanks\(\)/);
   assert.match(app, /returnBankSelect\.value = "auto"/);
-  assert.match(app, /Banco detectado automaticamente:/);
+  assert.match(app, /detectado automaticamente/);
   const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
   assert.match(returnBlock, /returnBankSelect\.addEventListener\("change"[\s\S]*clearReturnReading\(\)/);
   assert.match(css, /\.return-bank-field \{[^}]*display: grid/);
   assert.match(css, /\.return-bank-field select \{ min-height: var\(--touch-height\); \}/);
   assert.match(css, /\.quick-tool-button \{[^}]*min-height: 36px/);
   assert.match(css, /\.quick-tool-button \{[^}]*font-size: 10\.5px/);
+});
+
+test("Remessa|Retorno: vários arquivos separados e identificados, sem misturar", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  // Selecionar/arrastar vários de uma vez.
+  assert.match(html, /id="returnFileInput" type="file" multiple/);
+  assert.match(html, /um ou vários arquivos de remessa\/retorno/);
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(returnBlock, /const readReturnFiles = async \(files\)/);
+  assert.match(returnBlock, /readReturnFiles\(event\.dataTransfer && event\.dataTransfer\.files\)/);
+  assert.doesNotMatch(returnBlock, /files\[0\]/);
+  // Cada arquivo identificado (nome, banco, remessa/retorno/DDA) e em
+  // sua seção, com totais/erros próprios.
+  assert.match(returnBlock, /return-file-section/);
+  assert.match(returnBlock, /entry\.fileName/);
+  assert.match(returnBlock, /detectado automaticamente/);
+  assert.match(returnBlock, /📬 DDA — títulos capturados/);
+  assert.match(returnBlock, /📤 Remessa/);
+  assert.match(returnBlock, /📥 Retorno/);
+  assert.match(returnBlock, /separados abaixo/);
+  assert.match(css, /\.return-file-section \{[^}]*border: 1px solid var\(--line\)/);
+  assert.match(css, /\.return-file-section\.is-erro \{ border-color: var\(--red\); \}/);
+  // Sincronizar continua por parcela, com confirmação, e a parcela
+  // casa uma vez só entre todos os arquivos.
+  assert.match(returnBlock, /data-return-sync="\$\{fileIndex\}:\$\{itemIndex\}"/);
+  assert.match(returnBlock, /computeReturnMatches/);
+  assert.match(returnBlock, /window\.confirm\([\s\S]*Arquivo: \$\{entry\.fileName\}/);
+  // Leituras independentes por arquivo no núcleo (remessa + retorno +
+  // outro banco não se misturam).
+  const remessa = [header("1"), lotHeader("0001", "31"),
+    segmentJ("0001", 1, "FORNECEDOR SINTETICO", 10000),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "FORNECEDOR SINTETICO"),
+    lotTrailer("0001", 4, 10000), fileTrailer(1, 6)].join("\n");
+  const retorno = [header("2"), lotHeader("0001", "30"),
+    segmentJ("0001", 1, "BOLETO ERRO SINTETICO", 20000, "01"),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "BOLETO ERRO SINTETICO"),
+    lotTrailer("0001", 4, 20000), fileTrailer(1, 6)].join("\n");
+  const readings = [remessa, retorno, header("2").replace(/^237/, "341")]
+    .map((text) => Core.parseRemessaRetornoFile(text, "auto"));
+  assert.deepEqual(readings.map((r) => [r.ok, r.kind, r.totals.count]),
+    [[true, "remessa", 1], [true, "retorno", 1], [false, "", 0]]);
+  assert.equal(readings[0].totals.errorCount, 0);
+  assert.equal(readings[1].totals.errorCount, 1);
 });

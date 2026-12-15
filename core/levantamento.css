@@ -525,6 +525,18 @@
        um cartão por lançamento, legível no celular. */
     .return-file-dialog { width: min(860px, calc(100vw - 24px)); }
     .return-file-results { display: grid; gap: 12px; margin-top: 14px; }
+    /* Vários arquivos: cada um em sua seção identificada (nome, banco,
+       remessa/retorno/DDA, totais), sem misturar lançamentos. */
+    .return-file-section {
+      display: grid; gap: 12px; padding: 14px;
+      border: 1px solid var(--line); border-radius: var(--radius);
+      background: var(--paper);
+    }
+    .return-file-section.is-erro { border-color: var(--red); }
+    .return-file-head { display: grid; gap: 4px; }
+    .return-file-name { font-size: 15px; overflow-wrap: anywhere; }
+    .return-file-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12.5px; }
+    .return-banner.is-info { background: var(--blue-pale); border-color: var(--blue); }
     .return-banner {
       display: flex; gap: 10px; align-items: flex-start;
       padding: 12px 14px; border-radius: var(--radius);

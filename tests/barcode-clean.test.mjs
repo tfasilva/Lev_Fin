@@ -61,7 +61,7 @@ test("Remessa|Retorno: botão fixo menor abre janela com detecção automática 
   assert.match(html, /<option value="bradesco">Bradesco \(237\) — CNAB 240<\/option>/);
   assert.match(html, /<dialog[^>]*id="returnFileDialog"/);
   assert.match(html, /id="returnDropZone"/);
-  assert.match(html, /id="returnFileInput" type="file"/);
+  assert.match(html, /id="returnFileInput" type="file" multiple/);
   assert.match(html, /id="returnFileResults"/);
   // Selecionar/arrastar lê o CNAB 240 e organiza; nada é gravado.
   assert.match(app, /returnDropZone\.addEventListener\("drop"/);
