@@ -440,11 +440,11 @@
     </div>
   </dialog>
 
-  <!-- Ferramentas rápidas fixas: código de barras e arquivo retorno.
+  <!-- Ferramentas rápidas fixas: código de barras e remessa/retorno.
        Fora do fluxo da página; abrem em janela e recolhem ao fechar.
        Nenhuma das duas grava em histórico/backup. -->
   <div class="quick-tools" aria-label="Ferramentas rápidas">
-    <button class="button quick-tool-button" id="openReturnFileButton" type="button" aria-haspopup="dialog" aria-controls="returnFileDialog" title="Arquivo remessa/retorno Bradesco">📄 Remessa/Retorno</button>
+    <button class="button quick-tool-button" id="openReturnFileButton" type="button" aria-haspopup="dialog" aria-controls="returnFileDialog" title="Remessa|Retorno — o banco é detectado pelo arquivo">📄 Remessa|Retorno</button>
     <button class="button primary quick-tool-button" id="openBarcodeButton" type="button" aria-haspopup="dialog" aria-controls="barcodeDialog" title="Código de barras sem espaços">🧾 Cód. barras</button>
   </div>
 
@@ -479,14 +479,23 @@
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">
         <div>
-          <h3 id="returnFileTitle">📄 Arquivo Retorno — Bradesco</h3>
-          <p>Selecione ou arraste o arquivo do Bradesco (CNAB 240) para conferir, lançamento a lançamento, se houve erro no processamento. A leitura é de conferência e nada é gravado sozinho: se achar a parcela no levantamento, o botão de sincronizar pede a sua confirmação antes de baixar.</p>
+          <h3 id="returnFileTitle">📄 Remessa|Retorno</h3>
+          <p>Selecione ou arraste o arquivo de remessa/retorno: o banco é detectado automaticamente pelo arquivo e a leitura confere, lançamento a lançamento, se houve erro no processamento. Se preferir, escolha o banco manualmente na caixa abaixo. Por ora só o Bradesco (CNAB 240) tem leitura mapeada; se o arquivo for de outro banco, a janela avisa sem fingir leitura, e outros bancos entram quando o layout deles for mapeado. A leitura é de conferência e nada é gravado sozinho: se achar a parcela no levantamento, o botão de sincronizar pede a sua confirmação antes de baixar.</p>
         </div>
-        <button class="button small print-dialog-close" id="closeReturnFileButton" type="button" aria-label="Fechar janela do arquivo retorno">Fechar</button>
+        <button class="button small print-dialog-close" id="closeReturnFileButton" type="button" aria-label="Fechar janela de remessa e retorno">Fechar</button>
       </div>
-      <div class="return-dropzone" id="returnDropZone" tabindex="0" role="button" aria-label="Selecionar ou arrastar o arquivo retorno Bradesco">
-        <strong>Clique para selecionar ou arraste o arquivo remessa/retorno</strong>
-        <span>Por ora só Bradesco (CNAB 240): remessa, retorno ou títulos DDA. Leitura de conferência; baixa só com a sua confirmação no botão de sincronizar.</span>
+      <div class="field return-bank-field">
+        <label for="returnBankSelect">🏦 Banco</label>
+        <select id="returnBankSelect">
+          <option value="auto" selected>Automático — detectar pelo arquivo</option>
+          <option value="bradesco">Bradesco (237) — CNAB 240</option>
+          <option value="" disabled>Outros bancos — em breve, quando o layout for mapeado</option>
+        </select>
+        <span class="return-bank-hint" id="returnBankHint">Automático: o banco é detectado pelo código no arquivo. Por ora, só o Bradesco tem leitura mapeada; banco detectado sem layout mapeado não é lido.</span>
+      </div>
+      <div class="return-dropzone" id="returnDropZone" tabindex="0" role="button" aria-label="Selecionar ou arrastar o arquivo de remessa ou retorno do banco selecionado">
+        <strong>Clique para selecionar ou arraste o arquivo de remessa/retorno</strong>
+        <span id="returnDropZoneHint">O banco é detectado pelo arquivo (por ora, leitura mapeada só do Bradesco, CNAB 240): remessa, retorno ou títulos DDA. Leitura de conferência; baixa só com a sua confirmação no botão de sincronizar.</span>
       </div>
       <input class="hidden" id="returnFileInput" type="file">
       <p class="return-file-status" id="returnFileStatus" aria-live="polite">Nenhum arquivo selecionado.</p>

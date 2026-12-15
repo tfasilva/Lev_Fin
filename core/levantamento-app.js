@@ -4882,7 +4882,13 @@
           updateBarcode();
         }
 
-        /* Arquivo retorno Bradesco (CNAB 240): selecionar ou arrastar lê
+        /* Remessa|Retorno: o banco é detectado automaticamente pelo
+           código no header do arquivo (caminho principal); a caixa
+           dentro da janela, montada do registro do núcleo, permite
+           escolher manualmente como alternativa/confirmação. Hoje só
+           Bradesco (CNAB 240) tem leitura mapeada; banco detectado
+           sem layout mapeado avisa sem fingir leitura, e banco novo
+           entra no registro quando o layout dele for mapeado. Selecionar ou arrastar lê
            e organiza lançamento a lançamento, com ícones/cores por
            situação, para conferir erro de processamento. É só leitura
            de conferência: nada grava em lançamento/histórico/backup.
@@ -4895,12 +4901,45 @@
         const returnFileStatus = $("returnFileStatus");
         const returnFileResults = $("returnFileResults");
         const returnFileClearButton = $("returnFileClearButton");
+        const returnBankSelect = $("returnBankSelect");
+        const returnBankHint = $("returnBankHint");
+        const returnDropZoneHint = $("returnDropZoneHint");
         bindQuickDialogClose(returnFileDialog, $("closeReturnFileButton"));
         if ($("openReturnFileButton")) $("openReturnFileButton").addEventListener("click", () => {
           openQuickDialog(returnFileDialog);
           if (returnDropZone) returnDropZone.focus();
         });
         if (returnDropZone && returnFileInput && returnFileStatus) {
+          /* Caixa do banco montada do registro do núcleo: cadastrar
+             um banco mapeado lá faz ele aparecer aqui sozinho. A
+             opção desativada deixa claro que banco sem layout
+             mapeado ainda não lê arquivo — sem prometer leitura. */
+          const returnBanks = Core.listRemessaRetornoBanks();
+          if (returnBankSelect && returnBanks.length) {
+            returnBankSelect.innerHTML =
+              `<option value="auto">Automático — detectar pelo arquivo</option>` +
+              returnBanks.map((bank) =>
+                `<option value="${escapeHTML(bank.id)}"${bank.mapped ? "" : " disabled"}>${escapeHTML(bank.label)}${bank.mapped ? "" : " — layout ainda não mapeado"}</option>`
+              ).join("") +
+              `<option value="" disabled>Outros bancos — em breve, quando o layout for mapeado</option>`;
+            returnBankSelect.value = "auto";
+          }
+          /* null = automático (detectar pelo arquivo, caminho
+             principal); banco = escolha manual na caixa. */
+          const selectedReturnBank = () =>
+            returnBanks.find((bank) => returnBankSelect && bank.id === returnBankSelect.value) || null;
+          const refreshReturnBankHint = () => {
+            const bank = selectedReturnBank();
+            const mappedNames = returnBanks.filter((entry) => entry.mapped)
+              .map((entry) => `${entry.name} (${entry.layout})`).join(", ");
+            if (returnBankHint) returnBankHint.textContent = bank
+              ? `Banco escolhido manualmente: ${bank.name} (${bank.code}). Se o arquivo for de outro banco, a janela avisa; volte para "Automático" para detectar pelo arquivo.`
+              : `Automático: o banco é detectado pelo código no arquivo. Por ora, só ${mappedNames} tem leitura mapeada; banco detectado sem layout mapeado não é lido.`;
+            if (returnDropZoneHint) returnDropZoneHint.textContent = bank
+              ? `${bank.name} (${bank.layout}): remessa, retorno ou títulos DDA. Leitura de conferência; baixa só com a sua confirmação no botão de sincronizar.`
+              : `O banco é detectado pelo arquivo (por ora, leitura mapeada só de ${mappedNames}): remessa, retorno ou títulos DDA. Leitura de conferência; baixa só com a sua confirmação no botão de sincronizar.`;
+          };
+          refreshReturnBankHint();
           const formatReturnFileSize = (bytes) => {
             if (!Number.isFinite(bytes) || bytes < 0) return "";
             if (bytes < 1024) return `${bytes} B`;
@@ -4924,6 +4963,17 @@
             }
             if (returnFileClearButton) returnFileClearButton.classList.add("hidden");
           };
+          if (returnBankSelect) returnBankSelect.addEventListener("change", () => {
+            /* Trocar o banco limpa a leitura anterior: resultado de um
+               banco nunca fica exibido como se fosse de outro. */
+            returnFileInput.value = "";
+            clearReturnReading();
+            refreshReturnBankHint();
+            const bank = selectedReturnBank();
+            returnFileStatus.textContent = bank
+              ? `Banco selecionado manualmente: ${bank.name} (${bank.code}). Nenhum arquivo selecionado.`
+              : "Detecção automática do banco pelo arquivo. Nenhum arquivo selecionado.";
+          });
           const renderReturnReading = (reading) => {
             if (!returnFileResults) return;
             if (!reading.ok) {
@@ -5041,10 +5091,14 @@
               let text;
               try { text = new TextDecoder("windows-1252").decode(buffer); }
               catch (_) { text = new TextDecoder().decode(buffer); }
-              const reading = Core.parseBradescoReturnFile(text);
+              const bank = selectedReturnBank();
+              const reading = Core.parseRemessaRetornoFile(text, bank ? bank.id : "auto");
+              const detectionNote = reading.detection === "automatica" && reading.bankName
+                ? ` Banco detectado automaticamente: ${reading.bankName} (${reading.detectedBankCode}).`
+                : "";
               returnFileStatus.textContent = reading.ok
-                ? `${file.name}${size ? ` (${size})` : ""} — ${reading.kindLabel} Bradesco${reading.generatedDate ? ` de ${Core.dateBR(reading.generatedDate)}` : ""}, ${reading.totals.count} lançamento(s). Leitura de conferência, nada gravado.`
-                : `${file.name}${size ? ` (${size})` : ""} — não foi possível ler como retorno Bradesco.`;
+                ? `${file.name}${size ? ` (${size})` : ""} — ${reading.kindLabel} ${reading.bankName}${reading.generatedDate ? ` de ${Core.dateBR(reading.generatedDate)}` : ""}, ${reading.totals.count} lançamento(s).${detectionNote} Leitura de conferência, nada gravado.`
+                : `${file.name}${size ? ` (${size})` : ""} — não foi possível ler este arquivo de remessa/retorno.`;
               renderReturnReading(reading);
             } catch (error) {
               returnFileStatus.textContent = "Não foi possível abrir este arquivo no navegador. Tente selecionar de novo.";

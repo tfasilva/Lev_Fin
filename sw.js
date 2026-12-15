@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v37-20261215-remessa-retorno";
+const CACHE_NAME = "levfin-v38-20261215-remessa-retorno-banco";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261215-remessa-retorno",
-  "./core/ocr-print.js?v=20261215-remessa-retorno",
-  "./core/levantamento-app.js?v=20261215-remessa-retorno",
-  "./core/levantamento.css?v=20261215-remessa-retorno",
-  "./core/levantamento.html?v=20261215-remessa-retorno",
+  "./core/finance-core.js?v=20261215-remessa-retorno-banco",
+  "./core/ocr-print.js?v=20261215-remessa-retorno-banco",
+  "./core/levantamento-app.js?v=20261215-remessa-retorno-banco",
+  "./core/levantamento.css?v=20261215-remessa-retorno-banco",
+  "./core/levantamento.html?v=20261215-remessa-retorno-banco",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261215-remessa-retorno",
+  "./host/pages/pages-bootstrap.js?v=20261215-remessa-retorno-banco",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

@@ -482,8 +482,13 @@
       min-height: var(--control-height);
     }
     .barcode-count { color: var(--muted); font-size: 13px; white-space: nowrap; margin-right: auto; }
-    /* Arquivo retorno: área de selecionar/arrastar (leitura ainda não
-       ativada, aguardando o arquivo de exemplo). */
+    /* Remessa|Retorno: detecção automática do banco e caixa de escolha manual (caixa
+       montada do registro de bancos do núcleo) e área de
+       selecionar/arrastar o arquivo. */
+    .return-bank-field { display: grid; gap: 6px; margin-bottom: 14px; }
+    .return-bank-field label { font-weight: 700; }
+    .return-bank-field select { width: 100%; box-sizing: border-box; }
+    .return-bank-hint { color: var(--muted); font-size: 12.5px; }
     .return-dropzone {
       display: grid;
       gap: 4px;
@@ -508,7 +513,7 @@
     }
     .return-file-status { margin: 12px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 
-    /* Leitura do retorno Bradesco: resumo com ícones/cores por situação
+    /* Leitura da remessa/retorno: resumo com ícones/cores por situação
        (sucesso verde, erro vermelho, remessa/sem ocorrência âmbar) e
        um cartão por lançamento, legível no celular. */
     .return-file-dialog { width: min(860px, calc(100vw - 24px)); }
@@ -578,6 +583,7 @@
       }
       .quick-tool-button { min-height: 40px; padding: 0 10px; font-size: 11.5px; max-width: calc(100vw - 24px); }
       .barcode-actions .button { min-height: var(--touch-height); }
+      .return-bank-field select { min-height: var(--touch-height); }
     }
     @media print {
       .quick-tools, .quick-tool-dialog { display: none !important; }

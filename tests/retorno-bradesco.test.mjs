@@ -138,11 +138,11 @@ test("retorno Bradesco: janela lê e organiza com ícones/cores, sem gravar nada
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
   assert.match(html, /id="returnFileResults"/);
   assert.match(html, /nada é gravado sozinho/);
-  assert.match(app, /Core\.parseBradescoReturnFile\(text\)/);
+  assert.match(app, /Core\.parseRemessaRetornoFile\(text, bank \? bank\.id : "auto"\)/);
   assert.match(app, /file\.arrayBuffer\(\)/);
   assert.match(app, /Arquivo de remessa — ainda sem retorno do banco/);
   assert.match(app, /com erro\/rejeição no processamento/);
-  const returnBlock = app.slice(app.indexOf("Arquivo retorno Bradesco (CNAB 240)"), app.indexOf('$("newReportButton")'));
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
   // Baixa só pelo botão de sincronizar, com confirmação antes de salvar.
   assert.match(returnBlock, /data-return-sync/);
   assert.match(returnBlock, /window\.confirm\([\s\S]*Dar baixa \(Pago\)/);
@@ -247,4 +247,100 @@ test("retorno: BD sincroniza como autorizado, nunca como baixa", () => {
   const reading = Core.parseBradescoReturnFile(text);
   assert.equal(reading.items[0].status, "sucesso");
   assert.equal(reading.items[0].syncAction, "autorizado");
+});
+
+test("Remessa|Retorno: registro de bancos tem só Bradesco mapeado, pronto para cadastrar mais", () => {
+  const banks = Core.listRemessaRetornoBanks();
+  assert.deepEqual(banks, [{
+    id: "bradesco", code: "237", name: "Bradesco", layout: "CNAB 240",
+    mapped: true, label: "Bradesco (237) — CNAB 240"
+  }]);
+});
+
+test("Remessa|Retorno: detecta o banco automaticamente pelo header e lê", () => {
+  const text = [
+    header("2"), lotHeader("0001", "30"),
+    segmentJ("0001", 1, "BOLETO OK SINTETICO", 10000, "00"),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "BOLETO OK SINTETICO"),
+    lotTrailer("0001", 4, 10000), fileTrailer(1, 6)
+  ].join("\n");
+  assert.deepEqual(Core.detectRemessaRetornoBank(text), {
+    code: "237",
+    bank: { id: "bradesco", code: "237", name: "Bradesco", layout: "CNAB 240" },
+    mapped: true
+  });
+  for (const choice of ["auto", "", undefined]) {
+    const reading = Core.parseRemessaRetornoFile(text, choice);
+    assert.equal(reading.ok, true);
+    assert.equal(reading.detection, "automatica");
+    assert.equal(reading.detectedBankCode, "237");
+    assert.equal(reading.bankName, "Bradesco");
+    assert.equal(reading.selectedBank.id, "bradesco");
+    assert.equal(reading.totals.successCount, 1);
+    assert.equal(reading.items[0].syncAction, "baixa");
+  }
+});
+
+test("Remessa|Retorno: banco detectado sem layout mapeado avisa sem fingir leitura", () => {
+  const outroBanco = [header("2").replace(/^237/, "341")].join("\n");
+  assert.deepEqual(Core.detectRemessaRetornoBank(outroBanco),
+    { code: "341", bank: null, mapped: false });
+  const reading = Core.parseRemessaRetornoFile(outroBanco, "auto");
+  assert.equal(reading.ok, false);
+  assert.equal(reading.detection, "automatica");
+  assert.equal(reading.detectedBankCode, "341");
+  assert.match(reading.error, /Banco 341 detectado no arquivo/);
+  assert.match(reading.error, /ainda não tem leitura de remessa\/retorno mapeada/);
+  assert.match(reading.error, /o arquivo não foi lido/);
+  assert.equal(reading.items.length, 0);
+  assert.equal(reading.totals.count, 0);
+  const invalido = Core.parseRemessaRetornoFile("texto qualquer\nsem layout", "auto");
+  assert.equal(invalido.ok, false);
+  assert.match(invalido.error, /Não deu para detectar o banco/);
+  assert.equal(invalido.items.length, 0);
+});
+
+test("Remessa|Retorno: seleção manual lê, confere divergência e não promete banco não mapeado", () => {
+  const text = [
+    header("1"), lotHeader("0001", "31"),
+    segmentJ("0001", 1, "FORNECEDOR SINTETICO", 123456),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "FORNECEDOR SINTETICO"),
+    lotTrailer("0001", 4, 123456), fileTrailer(1, 6)
+  ].join("\n");
+  const manual = Core.parseRemessaRetornoFile(text, "bradesco");
+  assert.equal(manual.ok, true);
+  assert.equal(manual.detection, "manual");
+  assert.equal(manual.kind, "remessa");
+  const divergente = Core.parseRemessaRetornoFile(
+    text.replace(/^237/gm, "341"), "bradesco");
+  assert.equal(divergente.ok, false);
+  assert.match(divergente.error, /arquivo é do banco 341/);
+  assert.match(divergente.error, /banco selecionado na janela é Bradesco \(237\)/);
+  assert.match(divergente.error, /"Automático"/);
+  const naoMapeado = Core.parseRemessaRetornoFile(text, "banco-futuro");
+  assert.equal(naoMapeado.ok, false);
+  assert.match(naoMapeado.error, /ainda não tem leitura de remessa\/retorno mapeada/);
+  assert.equal(naoMapeado.items.length, 0);
+});
+
+test("Remessa|Retorno: janela com automático, caixa do banco e troca limpando a leitura", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  assert.match(html, />📄 Remessa\|Retorno<\/button>/);
+  assert.match(html, /id="returnFileTitle">📄 Remessa\|Retorno<\/h3>/);
+  assert.match(html, /banco é detectado automaticamente pelo arquivo/);
+  assert.match(html, /<option value="auto" selected>Automático — detectar pelo arquivo<\/option>/);
+  assert.match(html, /<option value="" disabled>Outros bancos — em breve, quando o layout for mapeado<\/option>/);
+  assert.match(html, /id="returnBankHint"/);
+  assert.doesNotMatch(html, /Remessa\/Retorno<\/button>/);
+  // Caixa montada do registro: banco novo mapeado aparece sozinho.
+  assert.match(app, /Core\.listRemessaRetornoBanks\(\)/);
+  assert.match(app, /returnBankSelect\.value = "auto"/);
+  assert.match(app, /Banco detectado automaticamente:/);
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(returnBlock, /returnBankSelect\.addEventListener\("change"[\s\S]*clearReturnReading\(\)/);
+  assert.match(css, /\.return-bank-field \{[^}]*display: grid/);
+  assert.match(css, /\.return-bank-field select \{ min-height: var\(--touch-height\); \}/);
+  assert.match(css, /\.quick-tool-button \{[^}]*min-height: 36px/);
 });
