@@ -1609,7 +1609,8 @@
         });
 
         $("ocrRows").querySelectorAll("[data-import-field]").forEach((input) => {
-          const update = () => {
+          if (input.dataset.importField === "dueDate") input.dataset.dateInitial = input.value || "";
+          const update = (event = {}) => {
             const card = input.closest("[data-import-row]");
             const index = Number(card.dataset.importRow);
             const field = input.dataset.importField;
@@ -1640,8 +1641,18 @@
           };
           input.addEventListener("input", update);
           input.addEventListener("change", update);
-          if (["dueDate", "amount", "supplier", "history"].includes(input.dataset.importField)) {
+          if (["amount", "supplier", "history"].includes(input.dataset.importField)) {
             input.addEventListener("change", () => renderOcrPreview());
+          }
+          /* Data da prévia: grava no change e reorganiza uma única
+             vez ao sair da caixa (blur), sem demora nem render
+             duplicado change+blur. */
+          if (input.dataset.importField === "dueDate") {
+            input.addEventListener("blur", (event) => {
+              if ((input.value || "") === (input.dataset.dateInitial || "")) return;
+              update(event);
+              renderOcrPreview();
+            });
           }
           if (input.dataset.importField === "supplier" || input.dataset.importField === "history") {
             bindDetailSeparator(input, () => update({ type: "blur" }));
@@ -1858,6 +1869,25 @@
           const field = input.dataset.field;
           input.addEventListener("change", updateReceiptFromInput);
           if (field !== "date") input.addEventListener("input", updateReceiptFromInput);
+          if (field === "date") {
+            /* Data do recebimento: change grava; ao sair da caixa
+               (blur) reorganiza na hora, uma única vez. Se o
+               change não disparar, o blur grava e reorganiza. */
+            input.dataset.dateInitial = input.value || "";
+            input.addEventListener("blur", (event) => {
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) {
+                event.target.value = input.dataset.dateInitial || "";
+                return;
+              }
+              if (event.target.value === input.dataset.dateInitial) return;
+              const receipt = getCompanyReceipts(state.draft.companies[state.activeCompany])[Number(input.closest("[data-receipt]").dataset.receipt)];
+              if (!receipt || receipt.date !== event.target.value) updateReceiptFromInput(event);
+              renderReceipts();
+              renderOverview();
+              updateWhatsAppPreview();
+              scheduleAutoSave();
+            });
+          }
           if (field === "supplier" || field === "history") {
             bindDetailSeparator(input, () => updateReceiptFromInput({ target: input }));
           }
@@ -1945,7 +1975,8 @@
         } else if (field === "date") {
           if (!/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) return;
           receipt[field] = event.target.value;
-          renderReceipts();
+          /* Sem render aqui: quem reorganiza é o blur da caixa,
+             uma única vez ao clicar fora (ver vínculo abaixo). */
         } else {
           receipt[field] = event.target.value;
         }
@@ -2199,20 +2230,25 @@
 
         $("paymentRows").querySelectorAll("[data-field]").forEach((input) => {
           const field = input.dataset.field;
+          const isDateField = field === "dueDate" || field === "remittanceDate";
+          if (isDateField) input.dataset.dateInitial = input.value || "";
           // dueDate só dispara no "change" (data completa) — evita atualização com data parcial como "1" para "14".
           // status também: baixa vinculada pede confirmação uma única vez.
           if (field !== "dueDate" && field !== "status") {
             input.addEventListener("input", updatePaymentFromInput);
           }
           input.addEventListener("change", (event) => {
-            // Para dueDate valida formato ISO completo (AAAA-MM-DD) antes de processar, mas só reorganiza no blur/Tab
+            /* Datas: o change grava o valor (totais/prévia na
+               hora); a reorganização das linhas acontece uma
+               única vez ao sair da caixa, no blur abaixo — sem
+               render duplicado change+blur, que era a demora. */
             if (field === "dueDate") {
               if (!/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) return;
               updatePaymentFromInput(event);
               return;
             }
             updatePaymentFromInput(event);
-            if (field === "status" || field === "remittanceType" || field === "remittanceDate" || field === "manualType") {
+            if (field === "status" || field === "remittanceType" || field === "manualType") {
               renderPayments();
               renderOverview();
               renderTabs();
@@ -2221,10 +2257,21 @@
               return;
             }
           });
-          if (field === "dueDate") {
+          if (isDateField) {
+            /* Ao clicar fora da caixa de data, atualiza na hora:
+               se o change já gravou, só reorganiza; se não
+               disparou, grava e reorganiza. Sem mudança, nada
+               refaz — tabular pela tela não trava. */
             input.addEventListener("blur", (event) => {
-              if (!/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) return;
-              updatePaymentFromInput(event);
+              const value = event.target.value || "";
+              if (field === "dueDate" && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                event.target.value = input.dataset.dateInitial || "";
+                return;
+              }
+              if (value === (input.dataset.dateInitial || "")) return;
+              const payment = company.payments[Number(input.closest("[data-payment]").dataset.payment)];
+              const committed = field === "dueDate" ? payment.dueDate : payment.remittanceDate;
+              if ((committed || "") !== value) updatePaymentFromInput(event);
               renderPayments();
               renderOverview();
               renderTabs();
@@ -4615,15 +4662,24 @@
         });
 
         ["startDate", "endDate", "referenceTime"].forEach((id) => {
-          $(id).addEventListener("change", (event) => {
+          /* Período: change e blur atualizam na hora, sem demora;
+             o blur só repete se o change ainda não tiver gravado
+             aquele valor (sem render duplicado). */
+          const commitPeriodField = (event) => {
             const value = event.target.value;
             if ((id === "startDate" || id === "endDate") && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
             if (id === "referenceTime" && value && !/^\d{2}:\d{2}$/.test(value)) return;
+            const active = state.draft && state.draft.companies[state.activeCompany];
+            if (event.type === "blur" && active) {
+              const applied = id === "referenceTime"
+                ? active.referenceTime === value
+                : active.periodManual === true && active[id] === value;
+              if (applied) return;
+            }
             // Ajuste manual nas datas: a regra automática para de mexer
             // nesta empresa até ele tocar em "Período automático".
-            if (id === "startDate" || id === "endDate") {
-              const active = state.draft && state.draft.companies[state.activeCompany];
-              if (active) active.periodManual = true;
+            if ((id === "startDate" || id === "endDate") && active) {
+              active.periodManual = true;
             }
             readMetadata();
             renderPayments();
@@ -4631,7 +4687,9 @@
             renderOverview();
             updateWhatsAppPreview();
             scheduleAutoSave();
-          });
+          };
+          $(id).addEventListener("change", commitPeriodField);
+          $(id).addEventListener("blur", commitPeriodField);
         });
 
         const autoPeriodButton = $("autoPeriodButton");
