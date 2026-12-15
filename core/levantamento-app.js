@@ -4893,9 +4893,9 @@
           updateBarcode();
         }
 
-        /* Remessa|Retorno: o banco é detectado automaticamente pelo
-           código no header do arquivo (caminho principal); a caixa
-           dentro da janela, montada do registro do núcleo, permite
+        /* Remessa | Retorno: o banco é detectado automaticamente pelo
+           código no header do arquivo (caminho principal); o botão
+           Banco dentro da janela, montado do registro do núcleo, permite
            escolher manualmente como alternativa/confirmação. Hoje só
            Bradesco (CNAB 240) tem leitura mapeada; banco detectado
            sem layout mapeado avisa sem fingir leitura, e banco novo
@@ -4912,50 +4912,181 @@
         const returnFileStatus = $("returnFileStatus");
         const returnFileResults = $("returnFileResults");
         const returnFileClearButton = $("returnFileClearButton");
-        const returnBankSelect = $("returnBankSelect");
-        const returnBankHint = $("returnBankHint");
+        const returnBankMenuButton = $("returnBankMenuButton");
+        const returnBankMenu = $("returnBankMenu");
+        const returnBankMenuValue = $("returnBankMenuValue");
+        const returnViewMenuButton = $("returnViewMenuButton");
+        const returnViewMenu = $("returnViewMenu");
+        const returnViewMenuValue = $("returnViewMenuValue");
+        const returnDueMenuButton = $("returnDueMenuButton");
+        const returnDueMenu = $("returnDueMenu");
+        const returnDueMenuValue = $("returnDueMenuValue");
+        const returnFilterMenuButton = $("returnFilterMenuButton");
+        const returnFilterMenu = $("returnFilterMenu");
+        const returnFilterMenuValue = $("returnFilterMenuValue");
         const returnDropZoneHint = $("returnDropZoneHint");
-        const returnViewCardsButton = $("returnViewCardsButton");
-        const returnViewListButton = $("returnViewListButton");
-        const returnDueAscButton = $("returnDueAscButton");
-        const returnDueDescButton = $("returnDueDescButton");
-        const returnDueFilterSelect = $("returnDueFilterSelect");
+        /* Ajuda "?": passar o mouse (ou focar pelo teclado) abre o
+           pop-up com a informação completa e tirar o mouse (ou o
+           foco) fecha; no celular, tocar abre e tocar de novo fecha.
+           Esc fecha e devolve o foco ao "?". */
+        const returnHelp = $("returnHelp");
+        const returnHelpButton = $("returnHelpButton");
+        const returnHelpPopover = $("returnHelpPopover");
+        if (returnHelp && returnHelpButton && returnHelpPopover) {
+          let helpPinnedByTouch = false;
+          let helpOpenedAt = 0;
+          const setReturnHelpOpen = (open) => {
+            if (open && returnHelpPopover.classList.contains("hidden")) helpOpenedAt = Date.now();
+            returnHelpPopover.classList.toggle("hidden", !open);
+            returnHelpButton.setAttribute("aria-expanded", String(open));
+          };
+          const returnHelpOpen = () => !returnHelpPopover.classList.contains("hidden");
+          returnHelp.addEventListener("mouseenter", () => setReturnHelpOpen(true));
+          returnHelp.addEventListener("mouseleave", () => {
+            helpPinnedByTouch = false;
+            setReturnHelpOpen(false);
+          });
+          returnHelpButton.addEventListener("focus", () => setReturnHelpOpen(true));
+          returnHelp.addEventListener("focusout", (event) => {
+            if (!returnHelp.contains(event.relatedTarget)) setReturnHelpOpen(false);
+          });
+          returnHelpButton.addEventListener("click", () => {
+            /* No toque, mouseenter/focus disparam junto com o clique:
+               esse primeiro toque só fixa aberto (não fecha no mesmo
+               toque). Toque/clique seguinte alterna e fecha. */
+            if (returnHelpOpen() && !helpPinnedByTouch &&
+                Date.now() - helpOpenedAt < 600) {
+              helpPinnedByTouch = true;
+              return;
+            }
+            helpPinnedByTouch = !returnHelpOpen();
+            setReturnHelpOpen(helpPinnedByTouch);
+          });
+          returnHelpButton.addEventListener("keydown", (event) => {
+            if (event.key === "Escape" && returnHelpOpen()) {
+              event.preventDefault();
+              helpPinnedByTouch = false;
+              setReturnHelpOpen(false);
+            }
+          });
+          document.addEventListener("click", (event) => {
+            if (returnHelpOpen() && !returnHelp.contains(event.target)) {
+              helpPinnedByTouch = false;
+              setReturnHelpOpen(false);
+            }
+          });
+        }
+        /* Botões em linha (Banco, Visualização, Vencimento e Filtro):
+           clicar abre as opções, clicar fora/Esc fecha, setas do
+           teclado navegam e Enter/Espaço escolhe (botão nativo). */
+        const returnMenus = [
+          [returnBankMenuButton, returnBankMenu],
+          [returnViewMenuButton, returnViewMenu],
+          [returnDueMenuButton, returnDueMenu],
+          [returnFilterMenuButton, returnFilterMenu]
+        ].filter(([button, menu]) => button && menu);
+        const closeReturnMenus = (exceptMenu = null) => {
+          returnMenus.forEach(([button, menu]) => {
+            if (menu === exceptMenu) return;
+            menu.classList.add("hidden");
+            button.setAttribute("aria-expanded", "false");
+          });
+        };
+        const returnMenuOptions = (menu) =>
+          [...menu.querySelectorAll(".return-menu-option:not(:disabled)")];
+        returnMenus.forEach(([button, menu]) => {
+          button.addEventListener("click", () => {
+            const willOpen = menu.classList.contains("hidden");
+            closeReturnMenus();
+            if (willOpen) {
+              menu.classList.remove("hidden");
+              button.setAttribute("aria-expanded", "true");
+            }
+          });
+          button.addEventListener("keydown", (event) => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            event.preventDefault();
+            closeReturnMenus(menu);
+            menu.classList.remove("hidden");
+            button.setAttribute("aria-expanded", "true");
+            const options = returnMenuOptions(menu);
+            const checked = options.find((option) =>
+              option.getAttribute("aria-checked") === "true");
+            const target = event.key === "ArrowUp"
+              ? options[options.length - 1] : (checked || options[0]);
+            if (target) target.focus();
+          });
+          menu.addEventListener("keydown", (event) => {
+            const options = returnMenuOptions(menu);
+            const index = options.indexOf(document.activeElement);
+            let target = null;
+            if (event.key === "ArrowDown") target = options[(index + 1) % options.length];
+            else if (event.key === "ArrowUp") target = options[(index - 1 + options.length) % options.length];
+            else if (event.key === "Home") target = options[0];
+            else if (event.key === "End") target = options[options.length - 1];
+            else if (event.key === "Escape" || event.key === "Tab") {
+              closeReturnMenus();
+              if (event.key === "Escape") { event.preventDefault(); button.focus(); }
+              return;
+            } else return;
+            event.preventDefault();
+            if (target) target.focus();
+          });
+        });
+        document.addEventListener("click", (event) => {
+          if (!event.target.closest(".return-menu")) closeReturnMenus();
+        });
+        /* Marca a opção escolhida (✓ + aria-checked) num menu. */
+        const markReturnMenuChoice = (menu, chosenOption) => {
+          if (!menu) return;
+          menu.querySelectorAll(".return-menu-option").forEach((option) => {
+            const chosen = option === chosenOption;
+            option.setAttribute("aria-checked", String(chosen));
+            const base = option.dataset.returnOptionLabel || option.textContent.replace(/^✓\s*/, "");
+            option.dataset.returnOptionLabel = base;
+            option.textContent = chosen ? `✓ ${base}` : base;
+          });
+        };
         bindQuickDialogClose(returnFileDialog, $("closeReturnFileButton"));
+        if ($("closeReturnFileButton")) $("closeReturnFileButton").addEventListener("click", () => {
+          closeReturnMenus();
+          if (returnHelpPopover) returnHelpPopover.classList.add("hidden");
+          if (returnHelpButton) returnHelpButton.setAttribute("aria-expanded", "false");
+        });
         if ($("openReturnFileButton")) $("openReturnFileButton").addEventListener("click", () => {
           openQuickDialog(returnFileDialog);
           if (returnDropZone) returnDropZone.focus();
         });
         if (returnDropZone && returnFileInput && returnFileStatus) {
-          /* Caixa do banco montada do registro do núcleo: cadastrar
-             um banco mapeado lá faz ele aparecer aqui sozinho. A
-             opção desativada deixa claro que banco sem layout
-             mapeado ainda não lê arquivo — sem prometer leitura. */
+          /* Botão Banco montado do registro do núcleo: cadastrar um
+             banco mapeado lá faz ele aparecer aqui sozinho. A opção
+             desativada deixa claro que banco sem layout mapeado
+             ainda não lê arquivo — sem prometer leitura. */
           const returnBanks = Core.listRemessaRetornoBanks();
-          if (returnBankSelect && returnBanks.length) {
-            returnBankSelect.innerHTML =
-              `<option value="auto">Automático — detectar pelo arquivo</option>` +
+          /* "auto" = automático (detectar pelo arquivo, padrão);
+             id do banco = escolha manual no botão. */
+          let selectedReturnBankId = "auto";
+          if (returnBankMenu && returnBanks.length) {
+            returnBankMenu.innerHTML =
+              `<button class="return-menu-option" type="button" role="menuitemradio" aria-checked="true" data-return-bank="auto">✓ Automático — detectar pelo arquivo</button>` +
               returnBanks.map((bank) =>
-                `<option value="${escapeHTML(bank.id)}"${bank.mapped ? "" : " disabled"}>${escapeHTML(bank.label)}${bank.mapped ? "" : " — layout ainda não mapeado"}</option>`
+                `<button class="return-menu-option" type="button" role="menuitemradio" aria-checked="false" data-return-bank="${escapeHTML(bank.id)}"${bank.mapped ? "" : " disabled"}>${escapeHTML(bank.label)}${bank.mapped ? "" : " — layout ainda não mapeado"}</button>`
               ).join("") +
-              `<option value="" disabled>Outros bancos — em breve, quando o layout for mapeado</option>`;
-            returnBankSelect.value = "auto";
+              `<button class="return-menu-option" type="button" role="menuitemradio" aria-checked="false" disabled>Outros bancos — em breve, quando o layout for mapeado</button>`;
           }
-          /* null = automático (detectar pelo arquivo, caminho
-             principal); banco = escolha manual na caixa. */
           const selectedReturnBank = () =>
-            returnBanks.find((bank) => returnBankSelect && bank.id === returnBankSelect.value) || null;
-          const refreshReturnBankHint = () => {
+            returnBanks.find((bank) => bank.id === selectedReturnBankId) || null;
+          const refreshReturnBankControl = () => {
             const bank = selectedReturnBank();
-            const mappedNames = returnBanks.filter((entry) => entry.mapped)
-              .map((entry) => `${entry.name} (${entry.layout})`).join(", ");
-            if (returnBankHint) returnBankHint.textContent = bank
-              ? `Banco escolhido manualmente: ${bank.name} (${bank.code}). Se o arquivo for de outro banco, a janela avisa; volte para "Automático" para detectar pelo arquivo.`
-              : `Automático: o banco é detectado pelo código no arquivo. Por ora, só ${mappedNames} tem leitura mapeada; banco detectado sem layout mapeado não é lido.`;
+            if (returnBankMenuValue) returnBankMenuValue.textContent =
+              bank ? `${bank.name} (${bank.code})` : "Automático";
+            if (returnBankMenu) markReturnMenuChoice(returnBankMenu,
+              returnBankMenu.querySelector(`[data-return-bank="${selectedReturnBankId}"]`));
             if (returnDropZoneHint) returnDropZoneHint.textContent = bank
-              ? `${bank.name} (${bank.layout}): remessa, retorno ou títulos DDA. Leitura de conferência; baixa só com a sua confirmação no botão de sincronizar.`
-              : `O banco é detectado pelo arquivo (por ora, leitura mapeada só de ${mappedNames}): remessa, retorno ou títulos DDA. Leitura de conferência; baixa só com a sua confirmação no botão de sincronizar.`;
+              ? `${bank.name} (${bank.layout}): remessa, retorno ou títulos DDA · leitura de conferência; baixa só com a sua confirmação.`
+              : "Remessa, retorno ou títulos DDA · leitura de conferência; baixa só com a sua confirmação.";
           };
-          refreshReturnBankHint();
+          refreshReturnBankControl();
           const formatReturnFileSize = (bytes) => {
             if (!Number.isFinite(bytes) || bytes < 0) return "";
             if (bytes < 1024) return `${bytes} B`;
@@ -4974,13 +5105,38 @@
              vale para remessa, retorno e DDA, em todos os arquivos. */
           let returnViewMode = "cards";
           /* Separado por vencimento: ordenação menor→maior (padrão)
-             ou maior→menor, e filtro por um vencimento específico. */
+             ou maior→menor, e filtro por um ou mais vencimentos
+             (conjunto vazio = todos). */
           let returnDueSort = "asc";
-          let returnDueFilter = "";
+          const returnDueFilters = new Set();
+          /* Ordem das colunas da Lista analítica: preferência local
+             via adaptador de armazenamento, fora do backup de
+             lançamentos. Arrastar o título (ou ‹ › / Alt+←→) muda. */
+          const RETURN_LIST_COLUMNS = [
+            ["bank", "Banco"], ["file", "Arquivo"], ["kind", "Tipo"],
+            ["due", "Vencimento"], ["name", "Nome"], ["amount", "Valor"],
+            ["process", "Processo"], ["situation", "Situação"],
+            ["observation", "Observação"], ["action", "Ação"]
+          ];
+          const RETURN_LIST_COLUMNS_KEY = "levfin_return_list_columns_v1";
+          const loadReturnListColumnOrder = () => {
+            const fallback = RETURN_LIST_COLUMNS.map(([key]) => key);
+            try {
+              const saved = getSetting(RETURN_LIST_COLUMNS_KEY);
+              if (Array.isArray(saved) && saved.length === fallback.length &&
+                  fallback.every((key) => saved.includes(key))) return [...saved];
+            } catch (_) { /* preferência ilegível: volta à ordem padrão */ }
+            return fallback;
+          };
+          let returnListColumnOrder = loadReturnListColumnOrder();
+          const saveReturnListColumnOrder = () => {
+            try { setSetting(RETURN_LIST_COLUMNS_KEY, [...returnListColumnOrder]); }
+            catch (_) { /* sem armazenamento: vale só nesta abertura */ }
+          };
           const clearReturnReading = () => {
             lastReturnEntries = [];
-            returnDueFilter = "";
-            if (returnDueFilterSelect) returnDueFilterSelect.value = "";
+            returnDueFilters.clear();
+            refreshReturnDueFilterOptions();
             returnFileStatus.textContent = "Nenhum arquivo selecionado.";
             if (returnFileResults) {
               returnFileResults.innerHTML = "";
@@ -4988,12 +5144,17 @@
             }
             if (returnFileClearButton) returnFileClearButton.classList.add("hidden");
           };
-          if (returnBankSelect) returnBankSelect.addEventListener("change", () => {
+          if (returnBankMenu) returnBankMenu.addEventListener("click", (event) => {
+            const option = event.target.closest("[data-return-bank]");
+            if (!option || option.disabled) return;
+            selectedReturnBankId = option.dataset.returnBank || "auto";
+            closeReturnMenus();
+            if (returnBankMenuButton) returnBankMenuButton.focus();
             /* Trocar o banco limpa a leitura anterior: resultado de um
                banco nunca fica exibido como se fosse de outro. */
             returnFileInput.value = "";
             clearReturnReading();
-            refreshReturnBankHint();
+            refreshReturnBankControl();
             const bank = selectedReturnBank();
             returnFileStatus.textContent = bank
               ? `Banco selecionado manualmente: ${bank.name} (${bank.code}). Nenhum arquivo selecionado.`
@@ -5102,44 +5263,64 @@
                 `${totals.pendingCount} · ${formatCentsBR(totals.pendingCents)}`,
                 isRemessa ? "Enviados na remessa" : "Sem ocorrência — conferir") : ""
             ].join("");
-            /* Erros primeiro dentro do arquivo: é o que ele abre para ver. */
-            const syncHtmlFor = (item, itemIndex) => {
+            /* Correspondência com o levantamento, separada em
+               observação (ex.: Lançado em "EMPRESA") e ação (botão de
+               sincronizar): nos cards os dois vão juntos; na Lista
+               analítica cada um tem sua coluna. */
+            const syncInfoFor = (item, itemIndex) => {
               const match = matchesByKey[`${fileIndex}:${itemIndex}`];
-              let syncHtml = "";
-              if (item.syncAction && match) {
-                if (match.state === "matched") {
-                  const companyName = matchCompanies[match.companyIndex]?.name || "";
-                  const label = item.syncAction === "remessa"
-                    ? "🔄 Sincronizar Remessa no relatório"
-                    : item.syncAction === "baixa"
-                      ? "🔄 Validar e colocar Pago" : "🔄 Sincronizar como Autorizado";
-                  const effect = item.syncAction === "remessa"
-                    ? "sai do Pendente, método <strong>Remessa</strong>, data da remessa = vencimento (situação não muda)"
-                    : `método <strong>Remessa</strong>, data da remessa = vencimento, situação <strong>${item.syncAction === "baixa" ? "Pago" : "Autorizado"}</strong>`;
-                  syncHtml = `<div class="return-sync"><span>🔎 Parcela encontrada no levantamento${companyName ? ` (${escapeHTML(companyName)})` : ""}. Ao confirmar: ${effect}.</span><button class="button small primary" type="button" data-return-sync="${fileIndex}:${itemIndex}">${label}</button></div>`;
-                } else if (match.state === "already-remessa") {
-                  syncHtml = `<div class="return-sync"><span>✅ Parcela já está com Remessa selecionada (data = vencimento) — sem duplicar.</span></div>`;
-                } else if (match.state === "already-paid") {
-                  syncHtml = `<div class="return-sync"><span>✅ Parcela encontrada e já baixada (Pago) — sem duplicar.</span></div>`;
-                } else if (match.state === "already-authorized") {
-                  syncHtml = `<div class="return-sync"><span>✅ Parcela encontrada e já está Autorizada.</span></div>`;
-                } else if (match.state === "ambiguous") {
-                  syncHtml = `<div class="return-sync"><span>⚠️ Mais de uma parcela parecida no levantamento — sem sincronizar, confira manualmente.</span></div>`;
-                } else {
-                  syncHtml = `<div class="return-sync"><span>🔎 Parcela não encontrada no levantamento — só conferência.</span></div>`;
-                }
+              if (!item.syncAction || !match) return { observation: "", action: "" };
+              const companyName = matchCompanies[match.companyIndex]?.name || "";
+              const launchedIn = companyName ? `Lançado em "${escapeHTML(companyName)}"` : "";
+              if (match.state === "matched") {
+                const label = item.syncAction === "remessa"
+                  ? "🔄 Sincronizar Remessa no relatório"
+                  : item.syncAction === "baixa"
+                    ? "🔄 Validar e colocar Pago" : "🔄 Sincronizar como Autorizado";
+                const effect = item.syncAction === "remessa"
+                  ? "sai do Pendente, método <strong>Remessa</strong>, data da remessa = vencimento (situação não muda)"
+                  : `método <strong>Remessa</strong>, data da remessa = vencimento, situação <strong>${item.syncAction === "baixa" ? "Pago" : "Autorizado"}</strong>`;
+                return {
+                  observation: `${launchedIn || "🔎 Parcela encontrada no levantamento"}<br><span class="return-list-sub">Ao confirmar: ${effect}.</span>`,
+                  cardText: `🔎 Parcela encontrada no levantamento${companyName ? ` (${escapeHTML(companyName)})` : ""}. Ao confirmar: ${effect}.`,
+                  action: `<button class="button small primary" type="button" data-return-sync="${fileIndex}:${itemIndex}">${label}</button>`
+                };
               }
-              return syncHtml;
+              if (match.state === "already-remessa") return {
+                observation: `${launchedIn ? `${launchedIn}<br>` : ""}✅ Já está com Remessa selecionada (data = vencimento) — sem duplicar.`,
+                cardText: "✅ Parcela já está com Remessa selecionada (data = vencimento) — sem duplicar.",
+                action: "" };
+              if (match.state === "already-paid") return {
+                observation: `${launchedIn ? `${launchedIn}<br>` : ""}✅ Já baixada (Pago) — sem duplicar.`,
+                cardText: "✅ Parcela encontrada e já baixada (Pago) — sem duplicar.",
+                action: "" };
+              if (match.state === "already-authorized") return {
+                observation: `${launchedIn ? `${launchedIn}<br>` : ""}✅ Já está Autorizada.`,
+                cardText: "✅ Parcela encontrada e já está Autorizada.",
+                action: "" };
+              if (match.state === "ambiguous") return {
+                observation: "⚠️ Mais de uma parcela parecida no levantamento — sem sincronizar, confira manualmente.",
+                cardText: "⚠️ Mais de uma parcela parecida no levantamento — sem sincronizar, confira manualmente.",
+                action: "" };
+              return {
+                observation: "🔎 Parcela não encontrada no levantamento — só conferência.",
+                cardText: "🔎 Parcela não encontrada no levantamento — só conferência.",
+                action: "" };
+            };
+            const syncHtmlFor = (item, itemIndex) => {
+              const info = syncInfoFor(item, itemIndex);
+              if (!info.cardText && !info.action) return "";
+              return `<div class="return-sync"><span>${info.cardText || info.observation}</span>${info.action}</div>`;
             };
             /* Agrupa por vencimento dentro do arquivo: grupos na
                ordem escolhida (sem vencimento sempre por último),
                erro primeiro dentro do mesmo vencimento, filtro
-               aplicado antes de agrupar. */
+               (um ou mais vencimentos) aplicado antes de agrupar. */
             const dueGroups = (() => {
               const byDue = new Map();
               reading.items.forEach((item, itemIndex) => {
                 const due = item.dueDate || "";
-                if (returnDueFilter && due !== returnDueFilter) return;
+                if (returnDueFilters.size && !returnDueFilters.has(due)) return;
                 if (!byDue.has(due)) byDue.set(due, []);
                 byDue.get(due).push({ item, itemIndex });
               });
@@ -5183,34 +5364,62 @@
                 ${syncHtml}
               </article>`;
             };
-            /* Lista analítica: mesmas informações dos cards, em
-               colunas alinhadas; sincronizar continua na linha. */
+            /* Lista analítica em colunas, títulos centralizados e a
+               informação abaixo de cada título: Banco | Arquivo |
+               Tipo (remessa/retorno) | Vencimento | Nome | Valor |
+               Processo (com erro ou sem) | Situação (ocorrência) |
+               Observação (onde foi lançado) | Ação (sincronizar).
+               A ordem das colunas pode ser alterada arrastando o
+               título; rola na horizontal quando não couber. */
+            const returnProcessLabel = (item) =>
+              item.status === "erro" ? "⛔ Com erro"
+              : item.status === "sucesso" ? "✅ Sem erro"
+              : item.status === "remessa" ? "📤 Aguardando retorno"
+              : item.status === "dda" ? "📬 Capturado (DDA)"
+              : "⚠️ Sem ocorrência";
             const itemRowHtml = ({ item, itemIndex }) => {
               const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
-              const occurrences = item.occurrences.length
+              const bankLabel = reading.bankName
+                ? `🏦 ${escapeHTML(reading.bankName)} (${escapeHTML(reading.detectedBankCode || reading.bank)})`
+                : reading.detectedBankCode
+                  ? `🏦 Banco ${escapeHTML(reading.detectedBankCode)}` : "🏦 —";
+              const kindLabel = item.isDDA ? "📬 DDA"
+                : reading.kind === "remessa" ? "📤 Remessa" : "📥 Retorno";
+              const situation = item.occurrences.length
                 ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
                     `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
-                : "";
-              return `<tr class="is-${escapeHTML(item.status)}">
-                <td class="return-list-name">${escapeHTML(item.name || "Favorecido não informado")}${item.documentRef ? `<br><span>🔖 ${escapeHTML(item.documentRef)}</span>` : ""}</td>
-                <td class="return-list-amount">${escapeHTML(formatCentsBR(item.amountCents))}</td>
-                <td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}</td>
-                <td class="return-list-date">${item.paymentDate ? escapeHTML(Core.dateBR(item.paymentDate)) : "—"}</td>
-                <td>${escapeHTML(item.typeLabel)}${item.formLabel ? `<br>${escapeHTML(item.formLabel)}` : ""}${item.lot ? `<br>Lote ${escapeHTML(item.lot)}` : ""}</td>
-                <td><span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span>${occurrences}${syncHtmlFor(item, itemIndex)}</td>
-                <td class="return-list-file">${escapeHTML(entry.fileName)}</td>
-              </tr>`;
+                : `<span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span>`;
+              const info = syncInfoFor(item, itemIndex);
+              const cells = {
+                bank: `<td class="return-list-bank">${bankLabel}<br><span class="return-list-sub">${reading.detection === "automatica" ? "detectado pelo arquivo" : "escolhido manualmente"}</span></td>`,
+                file: `<td class="return-list-file">${escapeHTML(entry.fileName)}</td>`,
+                kind: `<td class="return-list-kind">${kindLabel}${item.typeLabel ? `<br><span class="return-list-sub">${escapeHTML(item.typeLabel)}${item.formLabel ? ` · ${escapeHTML(item.formLabel)}` : ""}</span>` : ""}</td>`,
+                due: `<td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}${item.paymentDate && item.paymentDate !== item.dueDate ? `<br><span class="return-list-sub">Pagamento ${escapeHTML(Core.dateBR(item.paymentDate))}</span>` : ""}</td>`,
+                name: `<td class="return-list-name">${escapeHTML(item.name || "Favorecido não informado")}${item.documentRef ? `<br><span class="return-list-sub">🔖 ${escapeHTML(item.documentRef)}</span>` : ""}${item.lot ? `<br><span class="return-list-sub">Lote ${escapeHTML(item.lot)}</span>` : ""}</td>`,
+                amount: `<td class="return-list-amount">${escapeHTML(formatCentsBR(item.amountCents))}</td>`,
+                process: `<td class="return-list-process"><span class="return-badge ${visual.badge}">${escapeHTML(returnProcessLabel(item))}</span></td>`,
+                situation: `<td class="return-list-situation">${situation}</td>`,
+                observation: `<td class="return-list-observation">${info.observation || "—"}</td>`,
+                action: `<td class="return-list-action">${info.action || "—"}</td>`
+              };
+              return `<tr class="is-${escapeHTML(item.status)}">${returnListColumnOrder.map((key) => cells[key]).join("")}</tr>`;
+            };
+            const returnListHeaderHtml = () => {
+              const labels = Object.fromEntries(RETURN_LIST_COLUMNS);
+              return returnListColumnOrder.map((key) =>
+                `<th draggable="true" tabindex="0" data-return-column="${key}" title="Arraste para reordenar a coluna ${escapeHTML(labels[key])} (ou Alt+←/→)" aria-label="Coluna ${escapeHTML(labels[key])}. Arraste para reordenar, ou use Alt mais setas."><button class="return-col-move" type="button" data-return-column-move="-1" data-return-column-key="${key}" aria-label="Mover coluna ${escapeHTML(labels[key])} para a esquerda">‹</button><span>${escapeHTML(labels[key])}</span><button class="return-col-move" type="button" data-return-column-move="1" data-return-column-key="${key}" aria-label="Mover coluna ${escapeHTML(labels[key])} para a direita">›</button></th>`
+              ).join("");
             };
             const filterEmptyHtml = dueGroups.length ? "" :
-              `<p class="return-filter-empty">Nenhum lançamento neste vencimento neste arquivo (filtro ativo).</p>`;
+              `<p class="return-filter-empty">Nenhum lançamento nestes vencimentos neste arquivo (filtro ativo).</p>`;
             const itemsHtml = filterEmptyHtml + dueGroups.map((group) =>
               `<div class="return-due-group-head"><strong>${escapeHTML(dueGroupLabel(group))}</strong><span>${escapeHTML(dueGroupSummary(group))}</span></div>` +
               group.entries.map(itemCardHtml).join("")).join("");
             const rowsHtml = dueGroups.map((group) =>
-              `<tr class="return-due-group-row"><td colspan="7">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
+              `<tr class="return-due-group-row"><td colspan="10">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
               group.entries.map(itemRowHtml).join("")).join("");
             const listHtml = dueGroups.length ? `<div class="return-list-wrap"><table class="return-list">
-              <thead><tr><th>Fornecedor/Favorecido</th><th class="return-list-amount">Valor</th><th>Vencimento</th><th>Pagamento</th><th>Tipo</th><th>Situação/Ocorrência</th><th>Arquivo</th></tr></thead>
+              <thead><tr>${returnListHeaderHtml()}</tr></thead>
               <tbody>${rowsHtml}</tbody></table></div>` : filterEmptyHtml;
             const warnings = reading.warnings.filter((warning) =>
               !warning.startsWith("Este arquivo é a remessa"));
@@ -5224,8 +5433,10 @@
               ${returnViewMode === "list" ? listHtml : `<div class="return-items">${itemsHtml}</div>`}
               ${warningsHtml}</section>`;
           };
+          /* Botão Filtro: opções montadas dos vencimentos da leitura
+             (Todos + cada data com a quantidade), escolhida no botão. */
           const refreshReturnDueFilterOptions = () => {
-            if (!returnDueFilterSelect) return;
+            if (!returnFilterMenu) return;
             const counts = new Map();
             lastReturnEntries.forEach((entry) => {
               if (!entry.reading.ok) return;
@@ -5234,12 +5445,17 @@
               });
             });
             const dates = [...counts.keys()].sort();
-            if (returnDueFilter && !counts.has(returnDueFilter)) returnDueFilter = "";
-            returnDueFilterSelect.innerHTML =
-              `<option value="">Todos os vencimentos</option>` +
+            [...returnDueFilters].forEach((due) => {
+              if (!counts.has(due)) returnDueFilters.delete(due);
+            });
+            returnFilterMenu.innerHTML =
+              `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(!returnDueFilters.size)}" data-return-due-filter="">${returnDueFilters.size ? "" : "✓ "}Todos os vencimentos</button>` +
               dates.map((due) =>
-                `<option value="${escapeHTML(due)}">${escapeHTML(Core.dateBR(due))} (${counts.get(due)})</option>`).join("");
-            returnDueFilterSelect.value = returnDueFilter;
+                `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(returnDueFilters.has(due))}" data-return-due-filter="${escapeHTML(due)}">${returnDueFilters.has(due) ? "☑ " : "☐ "}${escapeHTML(Core.dateBR(due))} (${counts.get(due)})</button>`).join("");
+            if (returnFilterMenuValue) returnFilterMenuValue.textContent =
+              !returnDueFilters.size ? "Todos"
+              : returnDueFilters.size === 1 ? Core.dateBR([...returnDueFilters][0])
+              : `${returnDueFilters.size} vencimentos`;
           };
           const renderReturnReadings = () => {
             if (!returnFileResults) return;
@@ -5284,8 +5500,8 @@
             /* Leitura nova abre alinhada do menor para o maior
                vencimento, sem filtro; ele inverte/filtra depois. */
             returnDueSort = "asc";
-            returnDueFilter = "";
-            refreshReturnDueSortButtons();
+            returnDueFilters.clear();
+            refreshReturnDueControl();
             const readCount = entries.filter((entry) => entry.reading.ok).length;
             const itemCount = entries.reduce((sum, entry) =>
               sum + (entry.reading.ok ? entry.reading.totals.count : 0), 0);
@@ -5328,39 +5544,127 @@
           });
           const setReturnViewMode = (mode) => {
             returnViewMode = mode === "list" ? "list" : "cards";
-            if (returnViewCardsButton) {
-              returnViewCardsButton.classList.toggle("is-active", returnViewMode === "cards");
-              returnViewCardsButton.setAttribute("aria-pressed", String(returnViewMode === "cards"));
-            }
-            if (returnViewListButton) {
-              returnViewListButton.classList.toggle("is-active", returnViewMode === "list");
-              returnViewListButton.setAttribute("aria-pressed", String(returnViewMode === "list"));
-            }
+            if (returnViewMenuValue) returnViewMenuValue.textContent =
+              returnViewMode === "list" ? "☰ Lista" : "🗂️ Cards";
+            if (returnViewMenu) markReturnMenuChoice(returnViewMenu,
+              returnViewMenu.querySelector(`[data-return-view="${returnViewMode}"]`));
             if (lastReturnEntries.length) renderReturnReadings();
           };
-          if (returnViewCardsButton) returnViewCardsButton.addEventListener("click", () => setReturnViewMode("cards"));
-          if (returnViewListButton) returnViewListButton.addEventListener("click", () => setReturnViewMode("list"));
-          const refreshReturnDueSortButtons = () => {
-            if (returnDueAscButton) {
-              returnDueAscButton.classList.toggle("is-active", returnDueSort === "asc");
-              returnDueAscButton.setAttribute("aria-pressed", String(returnDueSort === "asc"));
-            }
-            if (returnDueDescButton) {
-              returnDueDescButton.classList.toggle("is-active", returnDueSort === "desc");
-              returnDueDescButton.setAttribute("aria-pressed", String(returnDueSort === "desc"));
-            }
+          if (returnViewMenu) returnViewMenu.addEventListener("click", (event) => {
+            const option = event.target.closest("[data-return-view]");
+            if (!option) return;
+            closeReturnMenus();
+            if (returnViewMenuButton) returnViewMenuButton.focus();
+            setReturnViewMode(option.dataset.returnView);
+          });
+          const refreshReturnDueControl = () => {
+            if (returnDueMenuValue) returnDueMenuValue.textContent =
+              returnDueSort === "desc" ? "↓ Maior → menor" : "↑ Menor → maior";
+            if (returnDueMenu) markReturnMenuChoice(returnDueMenu,
+              returnDueMenu.querySelector(`[data-return-due-sort="${returnDueSort}"]`));
           };
           const setReturnDueSort = (sort) => {
             returnDueSort = sort === "desc" ? "desc" : "asc";
-            refreshReturnDueSortButtons();
+            refreshReturnDueControl();
             if (lastReturnEntries.length) renderReturnReadings();
           };
-          if (returnDueAscButton) returnDueAscButton.addEventListener("click", () => setReturnDueSort("asc"));
-          if (returnDueDescButton) returnDueDescButton.addEventListener("click", () => setReturnDueSort("desc"));
-          if (returnDueFilterSelect) returnDueFilterSelect.addEventListener("change", () => {
-            returnDueFilter = returnDueFilterSelect.value || "";
-            if (lastReturnEntries.length) renderReturnReadings();
+          if (returnDueMenu) returnDueMenu.addEventListener("click", (event) => {
+            const option = event.target.closest("[data-return-due-sort]");
+            if (!option) return;
+            closeReturnMenus();
+            if (returnDueMenuButton) returnDueMenuButton.focus();
+            setReturnDueSort(option.dataset.returnDueSort);
           });
+          if (returnFilterMenu) returnFilterMenu.addEventListener("click", (event) => {
+            const option = event.target.closest("[data-return-due-filter]");
+            if (!option) return;
+            const due = option.dataset.returnDueFilter || "";
+            if (!due) {
+              /* "Todos" limpa a seleção múltipla e fecha o menu. */
+              returnDueFilters.clear();
+              closeReturnMenus();
+              if (returnFilterMenuButton) returnFilterMenuButton.focus();
+            } else {
+              /* Seleção múltipla: marca/desmarca e o menu continua
+                 aberto para escolher mais de um vencimento. */
+              if (returnDueFilters.has(due)) returnDueFilters.delete(due);
+              else returnDueFilters.add(due);
+            }
+            refreshReturnDueFilterOptions();
+            if (lastReturnEntries.length) renderReturnReadings();
+            if (due) {
+              const again = returnFilterMenu.querySelector(
+                `[data-return-due-filter="${due}"]`);
+              if (again) again.focus();
+            }
+          });
+          /* Reordenar colunas da Lista: arrastar o título, botões
+             ‹ › (celular) ou Alt+←/→ com o título focado. A ordem
+             fica guardada no navegador e vale nas próximas leituras. */
+          const moveReturnListColumn = (key, targetIndex) => {
+            const from = returnListColumnOrder.indexOf(key);
+            const to = Math.max(0, Math.min(returnListColumnOrder.length - 1, targetIndex));
+            if (from < 0 || from === to) return;
+            returnListColumnOrder.splice(from, 1);
+            returnListColumnOrder.splice(to, 0, key);
+            saveReturnListColumnOrder();
+            if (lastReturnEntries.length) renderReturnReadings();
+            const head = returnFileResults &&
+              returnFileResults.querySelector(`th[data-return-column="${key}"]`);
+            if (head) head.focus();
+          };
+          let draggedReturnColumn = "";
+          if (returnFileResults) {
+            returnFileResults.addEventListener("dragstart", (event) => {
+              const head = event.target.closest("th[data-return-column]");
+              if (!head) return;
+              draggedReturnColumn = head.dataset.returnColumn;
+              if (event.dataTransfer) {
+                event.dataTransfer.effectAllowed = "move";
+                try { event.dataTransfer.setData("text/plain", draggedReturnColumn); } catch (_) {}
+              }
+              head.classList.add("is-dragging");
+            });
+            returnFileResults.addEventListener("dragover", (event) => {
+              const head = event.target.closest("th[data-return-column]");
+              if (!head || !draggedReturnColumn) return;
+              event.preventDefault();
+              if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+              returnFileResults.querySelectorAll("th.is-drop-target")
+                .forEach((el) => el.classList.remove("is-drop-target"));
+              head.classList.add("is-drop-target");
+            });
+            returnFileResults.addEventListener("drop", (event) => {
+              const head = event.target.closest("th[data-return-column]");
+              if (!head || !draggedReturnColumn) return;
+              event.preventDefault();
+              const key = draggedReturnColumn;
+              draggedReturnColumn = "";
+              moveReturnListColumn(key,
+                returnListColumnOrder.indexOf(head.dataset.returnColumn));
+            });
+            returnFileResults.addEventListener("dragend", () => {
+              draggedReturnColumn = "";
+              returnFileResults.querySelectorAll("th.is-dragging, th.is-drop-target")
+                .forEach((el) => el.classList.remove("is-dragging", "is-drop-target"));
+            });
+            returnFileResults.addEventListener("click", (event) => {
+              const moveButton = event.target.closest("[data-return-column-move]");
+              if (!moveButton) return;
+              const key = moveButton.dataset.returnColumnKey;
+              moveReturnListColumn(key,
+                returnListColumnOrder.indexOf(key) + Number(moveButton.dataset.returnColumnMove));
+            });
+            returnFileResults.addEventListener("keydown", (event) => {
+              const head = event.target.closest("th[data-return-column]");
+              if (!head || !event.altKey) return;
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              const key = head.dataset.returnColumn;
+              moveReturnListColumn(key, returnListColumnOrder.indexOf(key) +
+                (event.key === "ArrowRight" ? 1 : -1));
+            });
+          }
           /* Sincronizar com a parcela encontrada: só com confirmação
              dele, nunca automático; já baixada não baixa de novo. */
           if (returnFileResults) returnFileResults.addEventListener("click", async (event) => {

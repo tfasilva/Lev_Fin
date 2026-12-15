@@ -142,7 +142,7 @@ test("retorno Bradesco: janela lê e organiza com ícones/cores, sem gravar nada
   assert.match(app, /file\.arrayBuffer\(\)/);
   assert.match(app, /Arquivo de remessa — ainda sem retorno do banco/);
   assert.match(app, /com erro\/rejeição no processamento/);
-  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  const returnBlock = app.slice(app.indexOf("Remessa | Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
   // Baixa só pelo botão de sincronizar, com confirmação antes de salvar.
   assert.match(returnBlock, /data-return-sync/);
   assert.match(returnBlock, /window\.confirm\([\s\S]*Sincronizar esta parcela/);
@@ -323,26 +323,56 @@ test("Remessa|Retorno: seleção manual lê, confere divergência e não promete
   assert.equal(naoMapeado.items.length, 0);
 });
 
-test("Remessa|Retorno: janela com automático, caixa do banco e troca limpando a leitura", () => {
+test("Remessa | Retorno: janela com automático, botão do banco e troca limpando a leitura", () => {
   const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
   const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
   assert.match(html, /class="button primary quick-tool-button" id="openReturnFileButton"[^>]*>📄 Rem\. \| Ret\.<\/button>/);
   assert.match(html, /aria-label="Remessa e retorno — o banco é detectado pelo arquivo"/);
-  assert.match(html, /id="returnFileTitle">📄 Remessa\|Retorno<\/h3>/);
-  assert.match(html, /banco é detectado automaticamente em cada arquivo/);
-  assert.match(html, /<option value="auto" selected>Automático — detectar pelo arquivo<\/option>/);
-  assert.match(html, /<option value="" disabled>Outros bancos — em breve, quando o layout for mapeado<\/option>/);
-  assert.match(html, /id="returnBankHint"/);
+  assert.match(html, /id="returnFileTitle">📄 Remessa \| Retorno<\/h3>/);
+  assert.doesNotMatch(html, /Remessa\|Retorno/);
+  // Frase curta só com o principal; o restante no pop-up do "?".
+  assert.match(html, /class="return-file-intro">Selecione ou arraste um ou vários arquivos: o banco é detectado pelo arquivo e nada é gravado sem a sua confirmação\./);
+  assert.match(html, /id="returnHelpButton"[^>]*aria-expanded="false"[^>]*aria-controls="returnHelpPopover">\?<\/button>/);
+  assert.match(html, /id="returnHelpPopover"[^>]*role="note"/);
+  assert.match(html, /Cada arquivo aparece identificado e separado na visualização/);
+  assert.match(html, /só o Bradesco \(CNAB 240\) tem leitura mapeada/);
+  assert.match(html, /parcela sai do Pendente/);
+  assert.match(html, /sincronizar valida o Pago/);
+  // "?" abre no mouse/foco, fecha ao tirar, toque alterna, Esc fecha.
+  assert.match(app, /returnHelp\.addEventListener\("mouseenter"/);
+  assert.match(app, /returnHelp\.addEventListener\("mouseleave"/);
+  assert.match(app, /returnHelpButton\.addEventListener\("focus"/);
+  assert.match(app, /returnHelpButton\.addEventListener\("click"/);
+  assert.match(app, /event\.key === "Escape" && returnHelpOpen\(\)/);
+  assert.match(css, /\.return-help-button \{[^}]*border-radius: 50%/);
+  assert.match(css, /\.return-help-popover \{[^}]*position: absolute/);
+  // Banco é botão que abre as opções, automático como padrão.
+  assert.match(html, /id="returnBankMenuButton"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"/);
+  assert.match(html, /id="returnBankMenuValue">Automático<\/span>/);
+  assert.match(html, /data-return-bank="auto">✓ Automático — detectar pelo arquivo<\/button>/);
+  assert.match(html, /data-return-bank="bradesco">Bradesco \(237\) — CNAB 240<\/button>/);
+  assert.match(html, /disabled>Outros bancos — em breve, quando o layout for mapeado<\/button>/);
   assert.doesNotMatch(html, /Remessa\/Retorno<\/button>/);
   // Caixa montada do registro: banco novo mapeado aparece sozinho.
   assert.match(app, /Core\.listRemessaRetornoBanks\(\)/);
-  assert.match(app, /returnBankSelect\.value = "auto"/);
+  assert.match(app, /let selectedReturnBankId = "auto";/);
   assert.match(app, /detectado automaticamente/);
-  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
-  assert.match(returnBlock, /returnBankSelect\.addEventListener\("change"[\s\S]*clearReturnReading\(\)/);
-  assert.match(css, /\.return-bank-field \{[^}]*display: grid/);
-  assert.match(css, /\.return-bank-field select \{ min-height: var\(--touch-height\); \}/);
+  const returnBlock = app.slice(app.indexOf("Remessa | Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(returnBlock, /returnBankMenu\.addEventListener\("click"[\s\S]*clearReturnReading\(\)/);
+  // Quatro botões em linha, nesta ordem: Banco, Visualização,
+  // Vencimento e Filtro (2 x 2 no celular).
+  const order = ["returnBankMenuButton", "returnViewMenuButton",
+    "returnDueMenuButton", "returnFilterMenuButton"].map((id) => html.indexOf(id));
+  assert.ok(order.every((pos) => pos >= 0), "quatro botões presentes");
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), "ordem Banco/Visualização/Vencimento/Filtro");
+  assert.match(css, /\.return-controls \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.return-controls \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
+  assert.match(css, /\.return-menu-option\[aria-checked="true"\]/);
+  // Menus: clicar abre, fora/Esc fecha, setas navegam.
+  assert.match(app, /closeReturnMenus\(\)/);
+  assert.match(app, /event\.key === "ArrowDown"/);
+  assert.match(app, /!event\.target\.closest\("\.return-menu"\)/);
   assert.match(css, /\.quick-tool-button \{[^}]*min-height: 36px/);
   assert.match(css, /\.quick-tool-button \{[^}]*font-size: 10\.5px/);
 });
@@ -354,7 +384,7 @@ test("Remessa|Retorno: vários arquivos separados e identificados, sem misturar"
   // Selecionar/arrastar vários de uma vez.
   assert.match(html, /id="returnFileInput" type="file" multiple/);
   assert.match(html, /um ou vários arquivos de remessa\/retorno/);
-  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  const returnBlock = app.slice(app.indexOf("Remessa | Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
   assert.match(returnBlock, /const readReturnFiles = async \(files\)/);
   assert.match(returnBlock, /readReturnFiles\(event\.dataTransfer && event\.dataTransfer\.files\)/);
   assert.doesNotMatch(returnBlock, /files\[0\]/);
@@ -392,57 +422,108 @@ test("Remessa|Retorno: vários arquivos separados e identificados, sem misturar"
   assert.equal(readings[1].totals.errorCount, 1);
 });
 
-test("Remessa|Retorno: alternância Lista analítica / Cards sintética", () => {
+test("Remessa | Retorno: botão Visualização alterna Lista analítica / Cards sintética", () => {
   const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
   const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
-  assert.match(html, /id="returnViewCardsButton"[^>]*aria-pressed="true">🗂️ Cards \(sintética\)<\/button>/);
-  assert.match(html, /id="returnViewListButton"[^>]*aria-pressed="false">☰ Lista \(analítica\)<\/button>/);
-  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(html, /id="returnViewMenuButton"[^>]*aria-haspopup="menu"/);
+  assert.match(html, /id="returnViewMenuValue">🗂️ Cards<\/span>/);
+  assert.match(html, /data-return-view="cards">✓ 🗂️ Cards \(sintética\)<\/button>/);
+  assert.match(html, /data-return-view="list">☰ Lista \(analítica\)<\/button>/);
+  const returnBlock = app.slice(app.indexOf("Remessa | Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
   assert.match(returnBlock, /let returnViewMode = "cards"/);
-  assert.match(returnBlock, /setReturnViewMode\("list"\)/);
+  assert.match(returnBlock, /setReturnViewMode\(option\.dataset\.returnView\)/);
   assert.match(returnBlock, /returnViewMode === "list" \? listHtml/);
-  // Colunas analíticas pedidas, valendo p/ remessa, retorno e DDA
-  // (mesma seção por arquivo) e com sincronizar na linha.
-  for (const col of ["Fornecedor/Favorecido", "Valor", "Vencimento", "Pagamento",
-    "Tipo", "Situação/Ocorrência", "Arquivo"]) {
-    assert.ok(returnBlock.includes(`>${col}</th>`) || returnBlock.includes(`>${col}</th>`.replace(">", " class=\"return-list-amount\">")), col);
+  // Colunas analíticas pedidas, nesta ordem, valendo p/ remessa,
+  // retorno e DDA (mesma seção por arquivo): Banco, Arquivo, Tipo,
+  // Vencimento, Nome, Valor, Processo, Situação, Observação, Ação.
+  const cols = ["Banco", "Arquivo", "Tipo", "Vencimento", "Nome", "Valor",
+    "Processo", "Situação", "Observação", "Ação"];
+  const positions = cols.map((col) => returnBlock.indexOf(`"${col}"]`));
+  assert.ok(positions.every((pos) => pos >= 0), "colunas definidas");
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b),
+    "ordem padrão das colunas");
+  assert.match(returnBlock, /returnListColumnOrder\.map\(\(key\) => cells\[key\]\)/);
+  // Colunas arrastáveis pelo título, com ‹ › e Alt+setas; ordem
+  // guardada no navegador, fora do backup de lançamentos.
+  assert.match(returnBlock, /draggable="true"[^>]*data-return-column=/);
+  assert.match(returnBlock, /addEventListener\("dragstart"/);
+  assert.match(returnBlock, /addEventListener\("drop"/);
+  assert.match(returnBlock, /data-return-column-move=/);
+  assert.match(returnBlock, /event\.altKey/);
+  assert.match(returnBlock, /levfin_return_list_columns_v1/);
+  assert.match(returnBlock, /setSetting\(RETURN_LIST_COLUMNS_KEY/);
+  assert.doesNotMatch(returnBlock, /localStorage|indexedDB/i);
+  assert.match(css, /\.return-list th\[data-return-column\] \{ cursor: grab; \}/);
+  assert.match(returnBlock, /colspan="10"/);
+  // Informação abaixo de cada título.
+  for (const cls of ["return-list-bank", "return-list-file", "return-list-kind",
+    "return-list-date", "return-list-name", "return-list-amount",
+    "return-list-process", "return-list-situation",
+    "return-list-observation", "return-list-action"]) {
+    assert.ok(returnBlock.includes(cls), cls);
   }
-  assert.match(returnBlock, /syncHtmlFor\(item, itemIndex\)/);
+  // Tipo é remessa/retorno (DDA quando capturado); Processo diz se
+  // foi com erro ou sem; Situação traz a ocorrência (ex.: BD).
+  assert.match(returnBlock, /reading\.kind === "remessa" \? "📤 Remessa" : "📥 Retorno"/);
+  assert.match(returnBlock, /item\.status === "erro" \? "⛔ Com erro"/);
+  assert.match(returnBlock, /item\.status === "sucesso" \? "✅ Sem erro"/);
+  assert.match(returnBlock, /occ\.success \? "✅" : "⛔"/);
+  // Observação diz onde foi lançado; Ação é só o botão sincronizar.
+  assert.match(returnBlock, /Lançado em "/);
+  assert.match(returnBlock, /return-list-observation">\$\{info\.observation \|\| "—"\}/);
+  assert.match(returnBlock, /return-list-action">\$\{info\.action \|\| "—"\}/);
+  assert.match(returnBlock, /data-return-sync="\$\{fileIndex\}:\$\{itemIndex\}"/);
+  // Títulos centralizados e rolagem horizontal quando não couber.
+  assert.match(css, /\.return-list th \{[\s\S]*?text-align: center/);
+  assert.match(css, /\.return-list-wrap \{ overflow-x: auto/);
+  assert.match(css, /\.return-list \{[^}]*min-width: 1180px/);
   assert.match(css, /\.return-list-wrap \{ overflow-x: auto/);
   assert.match(css, /\.return-list tr\.is-erro td \{ background: var\(--red-pale\); \}/);
-  assert.match(css, /\.return-view-toggle \.button\.is-active \{[^}]*var\(--primary-bg\)/);
+  assert.match(css, /\.return-menu-button\[aria-expanded="true"\] \{[^}]*var\(--green-pale\)/);
 });
 
-test("Remessa|Retorno: separado por vencimento, ordenar e filtrar", () => {
+test("Remessa | Retorno: botões Vencimento e Filtro, separado por vencimento", () => {
   const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
   const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
-  assert.match(html, /id="returnDueAscButton"[^>]*aria-pressed="true"[^>]*>↑ Menor → maior<\/button>/);
-  assert.match(html, /id="returnDueDescButton"[^>]*aria-pressed="false"[^>]*>↓ Maior → menor<\/button>/);
-  assert.match(html, /id="returnDueFilterSelect"/);
-  assert.match(html, /Todos os vencimentos/);
-  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(html, /id="returnDueMenuButton"[^>]*aria-haspopup="menu"/);
+  assert.match(html, /id="returnDueMenuValue">↑ Menor → maior<\/span>/);
+  assert.match(html, /data-return-due-sort="asc">✓ ↑ Menor → maior<\/button>/);
+  assert.match(html, /data-return-due-sort="desc">↓ Maior → menor<\/button>/);
+  assert.match(html, /id="returnFilterMenuButton"[^>]*aria-haspopup="menu"/);
+  assert.match(html, /id="returnFilterMenuValue">Todos<\/span>/);
+  assert.match(html, /data-return-due-filter="">✓ Todos os vencimentos<\/button>/);
+  const returnBlock = app.slice(app.indexOf("Remessa | Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
   assert.match(returnBlock, /let returnDueSort = "asc"/);
   // Leitura nova abre do menor para o maior, sem filtro.
-  assert.match(returnBlock, /lastReturnEntries = entries;[\s\S]*?returnDueSort = "asc";[\s\S]*?returnDueFilter = "";/);
-  assert.match(returnBlock, /setReturnDueSort\("desc"\)/);
-  assert.match(returnBlock, /returnDueFilterSelect\.addEventListener\("change"/);
+  assert.match(returnBlock, /lastReturnEntries = entries;[\s\S]*?returnDueSort = "asc";[\s\S]*?returnDueFilters\.clear\(\);/);
+  assert.match(returnBlock, /setReturnDueSort\(option\.dataset\.returnDueSort\)/);
+  assert.match(returnBlock, /returnFilterMenu\.addEventListener\("click"/);
+  assert.match(returnBlock, /data-return-due-filter="\$\{escapeHTML\(due\)\}"/);
+  // Filtro com seleção múltipla: marca/desmarca mais de um
+  // vencimento, menu continua aberto, "Todos" limpa.
+  assert.match(returnBlock, /const returnDueFilters = new Set\(\);/);
+  assert.match(returnBlock, /returnDueFilters\.add\(due\)/);
+  assert.match(returnBlock, /returnDueFilters\.delete\(due\)/);
+  assert.match(returnBlock, /role="menuitemcheckbox"/);
+  assert.match(returnBlock, /\$\{returnDueFilters\.size\} vencimentos/);
+  assert.match(returnBlock, /if \(returnDueFilters\.size && !returnDueFilters\.has\(due\)\) return;/);
   // Agrupamento por vencimento nos cards e na lista, sem vencimento
   // por último, filtro antes de agrupar.
   assert.match(returnBlock, /const dueGroups/);
-  assert.match(returnBlock, /if \(returnDueFilter && due !== returnDueFilter\) return;/);
+  assert.match(returnBlock, /returnDueFilters\.has\(due\)/);
   assert.match(returnBlock, /return-due-group-head/);
   assert.match(returnBlock, /return-due-group-row/);
   assert.match(returnBlock, /Sem vencimento/);
-  assert.match(returnBlock, /Nenhum lançamento neste vencimento neste arquivo/);
+  assert.match(returnBlock, /Nenhum lançamento nestes vencimentos neste arquivo/);
   assert.match(css, /\.return-due-group-head \{/);
   assert.match(css, /\.return-list tr\.return-due-group-row td \{/);
 });
 
 test("remessa seleciona Remessa + data = vencimento; retorno valida Pago, com confirmação", () => {
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
-  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  const returnBlock = app.slice(app.indexOf("Remessa | Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
   // Prepara: sai do Pendente, método Remessa, data da remessa é o
   // vencimento, situação pela ocorrência.
   assert.match(returnBlock, /const remittanceDateISO = payment\.dueDate \|\| item\.dueDate/);

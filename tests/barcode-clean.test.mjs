@@ -49,7 +49,7 @@ test("código de barras sai da página: botão fixo abre janela e recolhe ao cop
   assert.match(app, /Core\.cleanBarcode\(barcodeInput\.value\)/);
 });
 
-test("Remessa|Retorno: botão fixo menor abre janela com detecção automática do banco", () => {
+test("Remessa | Retorno: botão fixo menor abre janela com detecção automática do banco", () => {
   const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
   // Discreto e no mesmo padrão visual: "Rem. | Ret." em uma linha,
@@ -60,9 +60,9 @@ test("Remessa|Retorno: botão fixo menor abre janela com detecção automática 
   assert.match(html, /class="button primary quick-tool-button" id="openBarcodeButton"[^>]*aria-label="Código de barras sem espaços"[^>]*>🧾 Cód\. barras<\/button>/);
   assert.match(css2, /\.quick-tools \{[^}]*justify-items: stretch/);
   assert.match(css2, /\.quick-tool-button \{[^}]*width: 118px;[^}]*height: 36px;[^}]*min-height: 36px/);
-  assert.match(html, /id="returnBankSelect"/);
-  assert.match(html, /<option value="auto" selected>Automático — detectar pelo arquivo<\/option>/);
-  assert.match(html, /<option value="bradesco">Bradesco \(237\) — CNAB 240<\/option>/);
+  assert.match(html, /id="returnBankMenuButton"/);
+  assert.match(html, /data-return-bank="auto">✓ Automático — detectar pelo arquivo<\/button>/);
+  assert.match(html, /data-return-bank="bradesco">Bradesco \(237\) — CNAB 240<\/button>/);
   assert.match(html, /<dialog[^>]*id="returnFileDialog"/);
   assert.match(html, /id="returnDropZone"/);
   assert.match(html, /id="returnFileInput" type="file" multiple/);
