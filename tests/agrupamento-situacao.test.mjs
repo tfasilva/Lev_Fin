@@ -85,7 +85,7 @@ test("subtotal fecha cada grupo do dia, sem faixa única no fim do dia", () => {
   assert.match(app, /const remDateOrder = paymentRemittanceDate\(a\)\.localeCompare\(paymentRemittanceDate\(b\)\);/);
   // Atualização ao vivo usa a mesma chave (máscara/Pendente intactos).
   assert.match(app, /const key = paymentGroupKey\(payment\);/);
-  assert.match(sw, /levfin-v41-20261215-remessa-retorno-profissional/);
+  assert.match(sw, /levfin-v42-20261215-remessa-retorno-colunas/);
 });
 
 test("alinhamento: célula do método não vira flex e caixas têm a mesma régua", () => {

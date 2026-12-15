@@ -624,10 +624,21 @@
     dialog.pdf-dialog.quick-tool-dialog.return-file-dialog {
       width: min(1440px, calc(100vw - 32px));
       max-height: min(94dvh, 980px);
+      /* A rolagem horizontal é só da lista (barra visível nela),
+         nunca da janela inteira com corte na direita. */
+      overflow-x: hidden;
     }
     .return-file-dialog .pdf-dialog-content { padding: 22px 24px; }
     .return-file-dialog .print-dialog-heading h3 { font-size: 19px; }
-    .return-file-results { display: grid; gap: 12px; margin-top: 14px; min-width: 0; }
+    /* minmax(0, 1fr) + min-width: 0 nos filhos: sem isso o item
+       do grid estica até a largura da tabela, a lista vaza para
+       fora da janela e as colunas da direita ficam cortadas sem
+       barra acessível (a barra ia parar no fim da janela). */
+    .return-file-results {
+      display: grid; gap: 12px; margin-top: 14px; min-width: 0;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .return-file-results > * { min-width: 0; max-width: 100%; }
     .return-summary-card.is-info { background: var(--blue-pale); border-color: var(--blue); }
     .return-banner.is-info { background: var(--blue-pale); border-color: var(--blue); }
     /* Visualização Cards/Lista, vencimento e filtro vivem nos
@@ -637,11 +648,35 @@
        centralizados, informação abaixo de cada título e rolagem
        horizontal quando não couber (celular incluído). */
     .return-list-wrap {
-      overflow-x: auto; border: 1px solid var(--line);
+      /* Barra horizontal sempre visível e alcançável logo abaixo
+         da lista; todas as colunas chegam rolando para o lado. */
+      overflow-x: scroll; overflow-y: hidden;
+      min-width: 0; max-width: 100%;
+      border: 1px solid var(--line);
       border-radius: var(--radius); background: var(--paper);
       box-shadow: var(--shadow-sm);
+      scrollbar-width: auto;
+      scrollbar-color: var(--muted) var(--canvas-subtle);
+      overscroll-behavior-x: contain;
     }
-    .return-list { width: 100%; min-width: 1180px; border-collapse: collapse; font-size: 12.5px; }
+    .return-list-wrap::-webkit-scrollbar { height: 14px; }
+    .return-list-wrap::-webkit-scrollbar-track {
+      background: var(--canvas-subtle); border-radius: 0 0 var(--radius) var(--radius);
+    }
+    .return-list-wrap::-webkit-scrollbar-thumb {
+      background: var(--muted); border-radius: 7px;
+      border: 3px solid var(--canvas-subtle);
+    }
+    .return-list-wrap:focus-visible {
+      outline: 2px solid var(--focus-ring); outline-offset: 2px;
+    }
+    /* Largura de cada coluna vem do <colgroup> (preferência
+       guardada); a tabela soma as larguras e, se sobrar janela,
+       preenche sem encolher coluna nenhuma. */
+    .return-list {
+      min-width: 100%; table-layout: fixed;
+      border-collapse: collapse; font-size: 12.5px;
+    }
     .return-list th, .return-list td {
       padding: 9px 10px; text-align: center; vertical-align: top;
       border-bottom: 1px solid var(--line-subtle); color: var(--ink);
@@ -651,13 +686,37 @@
     .return-list tbody tr:hover td { background: var(--green-pale); }
     .return-list tbody tr.is-erro:hover td { background: var(--red-pale); }
     .return-list th {
-      position: sticky; top: 0; z-index: 1;
+      position: relative;
       background: var(--paper-elevated); color: var(--muted);
       font-size: 11.5px; text-transform: uppercase; letter-spacing: .02em;
-      text-align: center; white-space: nowrap;
+      text-align: center; overflow-wrap: anywhere;
     }
-    .return-list th[data-return-column] { cursor: grab; }
+    .return-list th[data-return-column] {
+      cursor: grab; user-select: none; -webkit-user-select: none;
+      /* Arrastar o título reordena também no toque. */
+      touch-action: none;
+    }
     .return-list th[data-return-column]:active { cursor: grabbing; }
+    .return-col-label { display: block; padding: 0 8px; }
+    /* Bordinha direita do título: arrastar redimensiona a coluna.
+       Área de toque larga, linha discreta que acende ao passar. */
+    .return-col-resize {
+      position: absolute; top: 0; right: -6px; z-index: 2;
+      width: 12px; height: 100%; cursor: col-resize;
+      touch-action: none;
+    }
+    .return-col-resize::after {
+      content: ""; position: absolute; top: 18%; bottom: 18%;
+      left: 50%; width: 2px; margin-left: -1px; border-radius: 1px;
+      background: var(--line);
+    }
+    .return-col-resize:hover::after, .return-col-resize:focus-visible::after,
+    .return-list th.is-resizing .return-col-resize::after {
+      background: var(--green); width: 3px; margin-left: -1.5px;
+    }
+    .return-col-resize:focus-visible {
+      outline: 2px solid var(--focus-ring); outline-offset: -2px;
+    }
     .return-list th[data-return-column]:focus-visible {
       outline: 2px solid var(--focus-ring); outline-offset: -2px;
     }
@@ -665,33 +724,21 @@
     .return-list th.is-drop-target {
       background: var(--green-pale); box-shadow: inset 3px 0 0 var(--green);
     }
-    .return-col-move {
-      border: 0; background: transparent; color: var(--muted);
-      font-size: 14px; font-weight: 800; line-height: 1;
-      padding: 2px 3px; cursor: pointer; vertical-align: middle;
-    }
-    .return-col-move:hover, .return-col-move:focus-visible {
-      color: var(--green-badge-text);
-      outline: 2px solid var(--focus-ring); outline-offset: 0;
-    }
     .return-list td.return-list-amount {
-      text-align: right; font-weight: 800; white-space: nowrap;
+      text-align: right; font-weight: 800;
       font-variant-numeric: tabular-nums;
     }
-    .return-list td.return-list-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .return-list td { overflow-wrap: anywhere; }
+    .return-list td.return-list-date { font-variant-numeric: tabular-nums; }
     .return-list td.return-list-bank, .return-list td.return-list-kind,
-    .return-list td.return-list-process { white-space: nowrap; font-weight: 700; }
-    .return-list td.return-list-name {
-      min-width: 170px; text-align: left; font-weight: 700; overflow-wrap: anywhere;
-    }
-    .return-list td.return-list-file {
-      min-width: 130px; color: var(--muted); overflow-wrap: anywhere;
-    }
+    .return-list td.return-list-process { font-weight: 700; }
+    .return-list td.return-list-name { text-align: left; font-weight: 700; }
+    .return-list td.return-list-file { color: var(--muted); }
     .return-list td.return-list-situation,
-    .return-list td.return-list-observation {
-      min-width: 190px; text-align: left; overflow-wrap: anywhere;
+    .return-list td.return-list-observation { text-align: left; }
+    .return-list td.return-list-process .return-badge {
+      white-space: normal; text-align: center; justify-content: center;
     }
-    .return-list td.return-list-action { min-width: 150px; }
     .return-list td.return-list-action .button {
       min-height: 36px; white-space: normal; line-height: 1.25;
     }

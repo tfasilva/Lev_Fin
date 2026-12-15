@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v41-20261215-remessa-retorno-profissional";
+const CACHE_NAME = "levfin-v42-20261215-remessa-retorno-colunas";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261215-remessa-retorno-profissional",
-  "./core/ocr-print.js?v=20261215-remessa-retorno-profissional",
-  "./core/levantamento-app.js?v=20261215-remessa-retorno-profissional",
-  "./core/levantamento.css?v=20261215-remessa-retorno-profissional",
-  "./core/levantamento.html?v=20261215-remessa-retorno-profissional",
+  "./core/finance-core.js?v=20261215-remessa-retorno-colunas",
+  "./core/ocr-print.js?v=20261215-remessa-retorno-colunas",
+  "./core/levantamento-app.js?v=20261215-remessa-retorno-colunas",
+  "./core/levantamento.css?v=20261215-remessa-retorno-colunas",
+  "./core/levantamento.html?v=20261215-remessa-retorno-colunas",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261215-remessa-retorno-profissional",
+  "./host/pages/pages-bootstrap.js?v=20261215-remessa-retorno-colunas",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",
