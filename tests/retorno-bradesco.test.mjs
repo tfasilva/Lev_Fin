@@ -137,14 +137,114 @@ test("retorno Bradesco: janela lê e organiza com ícones/cores, sem gravar nada
   const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
   assert.match(html, /id="returnFileResults"/);
-  assert.match(html, /nada é gravado nos lançamentos/);
+  assert.match(html, /nada é gravado sozinho/);
   assert.match(app, /Core\.parseBradescoReturnFile\(text\)/);
   assert.match(app, /file\.arrayBuffer\(\)/);
   assert.match(app, /Arquivo de remessa — ainda sem retorno do banco/);
   assert.match(app, /com erro\/rejeição no processamento/);
   const returnBlock = app.slice(app.indexOf("Arquivo retorno Bradesco (CNAB 240)"), app.indexOf('$("newReportButton")'));
-  assert.doesNotMatch(returnBlock, /saveReport|scheduleAutoSave|localStorage|indexedDB/i);
+  // Baixa só pelo botão de sincronizar, com confirmação antes de salvar.
+  assert.match(returnBlock, /data-return-sync/);
+  assert.match(returnBlock, /window\.confirm\([\s\S]*Dar baixa \(Pago\)/);
+  assert.ok(returnBlock.indexOf("window.confirm") < returnBlock.indexOf("scheduleAutoSave()"));
+  assert.doesNotMatch(returnBlock, /localStorage|indexedDB/i);
   assert.match(css, /\.return-item\.is-erro \{[^}]*var\(--red\)/);
   assert.match(css, /\.return-item\.is-sucesso \{[^}]*var\(--green\)/);
   assert.match(css, /\.return-summary-card\.is-pendente/);
+});
+
+function segmentG(lot, seq, name, cents, movement = "01") {
+  return line([
+    [1, "237"], [4, lot], [8, "3"], [9, num(seq, 5)], [14, "G"],
+    [16, movement], [18, "237".padEnd(44, "0")],
+    [78, name.padEnd(30, " ")], [108, "20012027"], [116, num(cents, 15)],
+    [148, "DOC-DDA-SINTETICO".padEnd(15, " ")], [232, "20012027"], [240, "1"]
+  ]);
+}
+function segmentY(lot, seq) {
+  return line([[1, "237"], [4, lot], [8, "3"], [9, num(seq, 5)], [14, "Y"], [16, "01"], [18, "53"]]);
+}
+function segmentH(lot, seq) {
+  return line([[1, "237"], [4, lot], [8, "3"], [9, num(seq, 5)], [14, "H"], [16, "01"],
+    [34, "SACADOR SINTETICO".padEnd(40, " ")]]);
+}
+function segmentZ(lot, seq) {
+  return line([[1, "237"], [4, lot], [8, "3"], [9, num(seq, 5)], [14, "Z"],
+    [15, "AUTENTICACAO-SINTETICA".padEnd(64, " ")], [231, "00"]]);
+}
+
+test("retorno Bradesco: captura DDA (G+H+Y) não vira sucesso nem erro", () => {
+  const text = [
+    header("2"),
+    line([[1, "237"], [4, "0001"], [8, "1"], [9, "I"], [10, "03"], [14, "022"]]),
+    segmentG("0001", 1, "CEDENTE SINTETICO", 45678),
+    segmentY("0001", 2),
+    segmentG("0001", 3, "OUTRO CEDENTE SINTETICO", 10000, "31"),
+    segmentH("0001", 4),
+    segmentY("0001", 5),
+    lotTrailer("0001", 7, 0),
+    fileTrailer(1, 9)
+  ].join("\n");
+  const reading = Core.parseBradescoReturnFile(text);
+  assert.equal(reading.ok, true);
+  assert.equal(reading.totals.count, 2);
+  assert.equal(reading.totals.ddaCount, 2);
+  assert.equal(reading.totals.ddaCents, 55678);
+  assert.equal(reading.totals.successCount, 0);
+  assert.equal(reading.totals.errorCount, 0);
+  assert.equal(reading.warnings.length, 0);
+  assert.equal(reading.items[0].status, "dda");
+  assert.equal(reading.items[0].statusLabel, "Entrada de título DDA");
+  assert.equal(reading.items[0].dueDate, "2027-01-20");
+  assert.equal(reading.items[0].syncAction, "");
+  assert.equal(reading.items[1].guarantorName, "SACADOR SINTETICO");
+});
+
+test("retorno Bradesco: Z é autenticação do pagamento, sem aviso de segmento", () => {
+  const text = [
+    header("2"), lotHeader("0001", "30"),
+    segmentJ("0001", 1, "BOLETO OK SINTETICO", 10000, "00"),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "BOLETO OK SINTETICO"),
+    segmentZ("0001", 3),
+    lotTrailer("0001", 5, 10000), fileTrailer(1, 7)
+  ].join("\n");
+  const reading = Core.parseBradescoReturnFile(text);
+  assert.equal(reading.totals.count, 1);
+  assert.equal(reading.warnings.length, 0);
+  assert.equal(reading.items[0].authentication, "AUTENTICACAO-SINTETICA");
+  assert.equal(reading.items[0].syncAction, "baixa");
+});
+
+test("retorno x parcela: casa, já baixada, ambígua e sem correspondência", () => {
+  const items = [
+    { syncAction: "baixa", name: "FORNECEDOR SINTETICO", amountCents: 10000, dueDate: "2027-01-20", documentRef: "" },
+    { syncAction: "autorizado", name: "OUTRO FORNECEDOR", amountCents: 20000, dueDate: "2027-01-20", documentRef: "" },
+    { syncAction: "baixa", name: "REPETIDO SINTETICO", amountCents: 30000, dueDate: "2027-01-20", documentRef: "" },
+    { syncAction: "baixa", name: "SEM PARCELA SINTETICA", amountCents: 40000, dueDate: "2027-01-20", documentRef: "" },
+    { syncAction: "", name: "FORNECEDOR SINTETICO", amountCents: 10000, dueDate: "2027-01-20", documentRef: "" }
+  ];
+  const companies = [{ name: "Empresa Sintética", payments: [
+    { supplier: "Fornecedor Sintetico", history: "NF 1", dueDate: "2027-01-20", amountCents: 10000, statusKind: "open" },
+    { supplier: "Outro Fornecedor", history: "", dueDate: "2027-01-20", amountCents: 20000, statusKind: "paid" },
+    { supplier: "Repetido Sintetico", history: "", dueDate: "2027-01-20", amountCents: 30000, statusKind: "open" },
+    { supplier: "Repetido Sintetico", history: "", dueDate: "2027-01-20", amountCents: 30000, statusKind: "open" }
+  ]}];
+  const matches = Core.matchReturnItemsToPayments(items, companies);
+  assert.equal(matches[0].state, "matched");
+  assert.equal(matches[1].state, "already-paid");
+  assert.equal(matches[2].state, "ambiguous");
+  assert.equal(matches[3].state, "none");
+  assert.equal(matches[4], undefined);
+});
+
+test("retorno: BD sincroniza como autorizado, nunca como baixa", () => {
+  const text = [
+    header("2"), lotHeader("0001", "31"),
+    segmentJ("0001", 1, "BOLETO AGENDADO SINTETICO", 10000, "BD"),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "BOLETO AGENDADO SINTETICO"),
+    lotTrailer("0001", 4, 10000), fileTrailer(1, 6)
+  ].join("\n");
+  const reading = Core.parseBradescoReturnFile(text);
+  assert.equal(reading.items[0].status, "sucesso");
+  assert.equal(reading.items[0].syncAction, "autorizado");
 });
