@@ -4906,6 +4906,9 @@
         const returnDropZoneHint = $("returnDropZoneHint");
         const returnViewCardsButton = $("returnViewCardsButton");
         const returnViewListButton = $("returnViewListButton");
+        const returnDueAscButton = $("returnDueAscButton");
+        const returnDueDescButton = $("returnDueDescButton");
+        const returnDueFilterSelect = $("returnDueFilterSelect");
         bindQuickDialogClose(returnFileDialog, $("closeReturnFileButton"));
         if ($("openReturnFileButton")) $("openReturnFileButton").addEventListener("click", () => {
           openQuickDialog(returnFileDialog);
@@ -4959,8 +4962,14 @@
           /* Cards (sintética, padrão) ou Lista (analítica): a escolha
              vale para remessa, retorno e DDA, em todos os arquivos. */
           let returnViewMode = "cards";
+          /* Separado por vencimento: ordenação menor→maior (padrão)
+             ou maior→menor, e filtro por um vencimento específico. */
+          let returnDueSort = "asc";
+          let returnDueFilter = "";
           const clearReturnReading = () => {
             lastReturnEntries = [];
+            returnDueFilter = "";
+            if (returnDueFilterSelect) returnDueFilterSelect.value = "";
             returnFileStatus.textContent = "Nenhum arquivo selecionado.";
             if (returnFileResults) {
               returnFileResults.innerHTML = "";
@@ -5093,9 +5102,34 @@
               }
               return syncHtml;
             };
-            const ordered = reading.items.map((item, itemIndex) => ({ item, itemIndex }))
-              .sort((a, b) => (a.item.status === "erro" ? 0 : 1) - (b.item.status === "erro" ? 0 : 1));
-            const itemsHtml = ordered.map(({ item, itemIndex }) => {
+            /* Agrupa por vencimento dentro do arquivo: grupos na
+               ordem escolhida (sem vencimento sempre por último),
+               erro primeiro dentro do mesmo vencimento, filtro
+               aplicado antes de agrupar. */
+            const dueGroups = (() => {
+              const byDue = new Map();
+              reading.items.forEach((item, itemIndex) => {
+                const due = item.dueDate || "";
+                if (returnDueFilter && due !== returnDueFilter) return;
+                if (!byDue.has(due)) byDue.set(due, []);
+                byDue.get(due).push({ item, itemIndex });
+              });
+              const direction = returnDueSort === "desc" ? -1 : 1;
+              return [...byDue.entries()]
+                .sort(([a], [b]) => !a ? 1 : !b ? -1 : direction * a.localeCompare(b))
+                .map(([dueDate, entries]) => ({
+                  dueDate,
+                  entries: entries.sort((a, b) =>
+                    (a.item.status === "erro" ? 0 : 1) - (b.item.status === "erro" ? 0 : 1)),
+                  totalCents: entries.reduce((sum, e) => sum + e.item.amountCents, 0),
+                  errorCount: entries.filter((e) => e.item.status === "erro").length
+                }));
+            })();
+            const dueGroupLabel = (group) => group.dueDate
+              ? `📅 Vencimento ${Core.dateBR(group.dueDate)}` : "📅 Sem vencimento";
+            const dueGroupSummary = (group) =>
+              `${group.entries.length} lançamento(s) · ${formatCentsBR(group.totalCents)}${group.errorCount ? ` · ⛔ ${group.errorCount} com erro` : ""}`;
+            const itemCardHtml = ({ item, itemIndex }) => {
               const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
               const meta = [
                 `🏷️ ${item.typeLabel}${item.formLabel ? ` · ${item.formLabel}` : ""}`,
@@ -5119,10 +5153,10 @@
                 ${occurrences}
                 ${syncHtml}
               </article>`;
-            }).join("");
+            };
             /* Lista analítica: mesmas informações dos cards, em
                colunas alinhadas; sincronizar continua na linha. */
-            const rowsHtml = ordered.map(({ item, itemIndex }) => {
+            const itemRowHtml = ({ item, itemIndex }) => {
               const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
               const occurrences = item.occurrences.length
                 ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
@@ -5137,10 +5171,18 @@
                 <td><span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span>${occurrences}${syncHtmlFor(item, itemIndex)}</td>
                 <td class="return-list-file">${escapeHTML(entry.fileName)}</td>
               </tr>`;
-            }).join("");
-            const listHtml = `<div class="return-list-wrap"><table class="return-list">
+            };
+            const filterEmptyHtml = dueGroups.length ? "" :
+              `<p class="return-filter-empty">Nenhum lançamento neste vencimento neste arquivo (filtro ativo).</p>`;
+            const itemsHtml = filterEmptyHtml + dueGroups.map((group) =>
+              `<div class="return-due-group-head"><strong>${escapeHTML(dueGroupLabel(group))}</strong><span>${escapeHTML(dueGroupSummary(group))}</span></div>` +
+              group.entries.map(itemCardHtml).join("")).join("");
+            const rowsHtml = dueGroups.map((group) =>
+              `<tr class="return-due-group-row"><td colspan="7">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
+              group.entries.map(itemRowHtml).join("")).join("");
+            const listHtml = dueGroups.length ? `<div class="return-list-wrap"><table class="return-list">
               <thead><tr><th>Fornecedor/Favorecido</th><th class="return-list-amount">Valor</th><th>Vencimento</th><th>Pagamento</th><th>Tipo</th><th>Situação/Ocorrência</th><th>Arquivo</th></tr></thead>
-              <tbody>${rowsHtml}</tbody></table></div>`;
+              <tbody>${rowsHtml}</tbody></table></div>` : filterEmptyHtml;
             const warnings = reading.warnings.filter((warning) =>
               !warning.startsWith("Este arquivo é a remessa"));
             const warningsHtml = warnings.length
@@ -5153,8 +5195,26 @@
               ${returnViewMode === "list" ? listHtml : `<div class="return-items">${itemsHtml}</div>`}
               ${warningsHtml}</section>`;
           };
+          const refreshReturnDueFilterOptions = () => {
+            if (!returnDueFilterSelect) return;
+            const counts = new Map();
+            lastReturnEntries.forEach((entry) => {
+              if (!entry.reading.ok) return;
+              entry.reading.items.forEach((item) => {
+                if (item.dueDate) counts.set(item.dueDate, (counts.get(item.dueDate) || 0) + 1);
+              });
+            });
+            const dates = [...counts.keys()].sort();
+            if (returnDueFilter && !counts.has(returnDueFilter)) returnDueFilter = "";
+            returnDueFilterSelect.innerHTML =
+              `<option value="">Todos os vencimentos</option>` +
+              dates.map((due) =>
+                `<option value="${escapeHTML(due)}">${escapeHTML(Core.dateBR(due))} (${counts.get(due)})</option>`).join("");
+            returnDueFilterSelect.value = returnDueFilter;
+          };
           const renderReturnReadings = () => {
             if (!returnFileResults) return;
+            refreshReturnDueFilterOptions();
             const { matchCompanies, matchesByKey } = computeReturnMatches();
             const sections = lastReturnEntries.map((entry, fileIndex) =>
               renderReturnFileSection(entry, fileIndex, matchCompanies, matchesByKey)).join("");
@@ -5192,6 +5252,11 @@
               }
             }
             lastReturnEntries = entries;
+            /* Leitura nova abre alinhada do menor para o maior
+               vencimento, sem filtro; ele inverte/filtra depois. */
+            returnDueSort = "asc";
+            returnDueFilter = "";
+            refreshReturnDueSortButtons();
             const readCount = entries.filter((entry) => entry.reading.ok).length;
             const itemCount = entries.reduce((sum, entry) =>
               sum + (entry.reading.ok ? entry.reading.totals.count : 0), 0);
@@ -5246,6 +5311,27 @@
           };
           if (returnViewCardsButton) returnViewCardsButton.addEventListener("click", () => setReturnViewMode("cards"));
           if (returnViewListButton) returnViewListButton.addEventListener("click", () => setReturnViewMode("list"));
+          const refreshReturnDueSortButtons = () => {
+            if (returnDueAscButton) {
+              returnDueAscButton.classList.toggle("is-active", returnDueSort === "asc");
+              returnDueAscButton.setAttribute("aria-pressed", String(returnDueSort === "asc"));
+            }
+            if (returnDueDescButton) {
+              returnDueDescButton.classList.toggle("is-active", returnDueSort === "desc");
+              returnDueDescButton.setAttribute("aria-pressed", String(returnDueSort === "desc"));
+            }
+          };
+          const setReturnDueSort = (sort) => {
+            returnDueSort = sort === "desc" ? "desc" : "asc";
+            refreshReturnDueSortButtons();
+            if (lastReturnEntries.length) renderReturnReadings();
+          };
+          if (returnDueAscButton) returnDueAscButton.addEventListener("click", () => setReturnDueSort("asc"));
+          if (returnDueDescButton) returnDueDescButton.addEventListener("click", () => setReturnDueSort("desc"));
+          if (returnDueFilterSelect) returnDueFilterSelect.addEventListener("change", () => {
+            returnDueFilter = returnDueFilterSelect.value || "";
+            if (lastReturnEntries.length) renderReturnReadings();
+          });
           /* Sincronizar com a parcela encontrada: só com confirmação
              dele, nunca automático; já baixada não baixa de novo. */
           if (returnFileResults) returnFileResults.addEventListener("click", async (event) => {

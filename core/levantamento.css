@@ -574,6 +574,21 @@
     .return-list tr.is-sem-ocorrencia td:first-child { box-shadow: inset 4px 0 0 var(--amber); }
     .return-list tr.is-dda td:first-child { box-shadow: inset 4px 0 0 var(--blue); }
     .return-list .return-sync { margin-top: 6px; }
+    /* Separação por vencimento (cards e lista) e filtro/ordenação. */
+    .return-view-toggle select { width: auto; min-height: 36px; }
+    .return-due-group-head {
+      display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+      padding: 8px 12px; border-radius: var(--radius);
+      background: var(--blue-pale); border: 1px solid var(--blue);
+      color: var(--ink); font-size: 13px;
+    }
+    .return-due-group-head strong { font-variant-numeric: tabular-nums; }
+    .return-due-group-head span { color: var(--muted); font-size: 12.5px; }
+    .return-list tr.return-due-group-row td {
+      background: var(--blue-pale); font-weight: 700; font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .return-filter-empty { color: var(--muted); font-size: 13px; margin: 0; }
     .return-banner {
       display: flex; gap: 10px; align-items: flex-start;
       padding: 12px 14px; border-radius: var(--radius);

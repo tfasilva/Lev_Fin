@@ -504,6 +504,15 @@
         <button class="button small is-active" id="returnViewCardsButton" type="button" aria-pressed="true">🗂️ Cards (sintética)</button>
         <button class="button small" id="returnViewListButton" type="button" aria-pressed="false">☰ Lista (analítica)</button>
       </div>
+      <div class="return-view-toggle" role="group" aria-label="Ordenar e filtrar por vencimento">
+        <span>Vencimento:</span>
+        <button class="button small is-active" id="returnDueAscButton" type="button" aria-pressed="true" title="Menor vencimento primeiro">↑ Menor → maior</button>
+        <button class="button small" id="returnDueDescButton" type="button" aria-pressed="false" title="Maior vencimento primeiro">↓ Maior → menor</button>
+        <label for="returnDueFilterSelect">Filtrar:</label>
+        <select id="returnDueFilterSelect">
+          <option value="">Todos os vencimentos</option>
+        </select>
+      </div>
       <div class="return-file-results hidden" id="returnFileResults"></div>
       <div class="pdf-dialog-actions">
         <button class="button small hidden" id="returnFileClearButton" type="button">Limpar leitura</button>

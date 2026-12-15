@@ -413,3 +413,29 @@ test("Remessa|Retorno: alternância Lista analítica / Cards sintética", () => 
   assert.match(css, /\.return-list tr\.is-erro td \{ background: var\(--red-pale\); \}/);
   assert.match(css, /\.return-view-toggle \.button\.is-active \{[^}]*var\(--primary-bg\)/);
 });
+
+test("Remessa|Retorno: separado por vencimento, ordenar e filtrar", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  assert.match(html, /id="returnDueAscButton"[^>]*aria-pressed="true"[^>]*>↑ Menor → maior<\/button>/);
+  assert.match(html, /id="returnDueDescButton"[^>]*aria-pressed="false"[^>]*>↓ Maior → menor<\/button>/);
+  assert.match(html, /id="returnDueFilterSelect"/);
+  assert.match(html, /Todos os vencimentos/);
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(returnBlock, /let returnDueSort = "asc"/);
+  // Leitura nova abre do menor para o maior, sem filtro.
+  assert.match(returnBlock, /lastReturnEntries = entries;[\s\S]*?returnDueSort = "asc";[\s\S]*?returnDueFilter = "";/);
+  assert.match(returnBlock, /setReturnDueSort\("desc"\)/);
+  assert.match(returnBlock, /returnDueFilterSelect\.addEventListener\("change"/);
+  // Agrupamento por vencimento nos cards e na lista, sem vencimento
+  // por último, filtro antes de agrupar.
+  assert.match(returnBlock, /const dueGroups/);
+  assert.match(returnBlock, /if \(returnDueFilter && due !== returnDueFilter\) return;/);
+  assert.match(returnBlock, /return-due-group-head/);
+  assert.match(returnBlock, /return-due-group-row/);
+  assert.match(returnBlock, /Sem vencimento/);
+  assert.match(returnBlock, /Nenhum lançamento neste vencimento neste arquivo/);
+  assert.match(css, /\.return-due-group-head \{/);
+  assert.match(css, /\.return-list tr\.return-due-group-row td \{/);
+});
