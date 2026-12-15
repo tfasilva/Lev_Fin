@@ -927,6 +927,310 @@
     return String(value == null ? "" : value).replace(/[\s.\-]/g, "");
   }
 
+
+  /* Leitor de arquivo retorno/remessa Bradesco — CNAB 240 (15/12/2026).
+     Mapeado dos arquivos reais do Thiago (segmentos O, J+J-52 e A+B/Pix),
+     sem guardar dado nenhum: a leitura é só conferência na janela, não
+     entra em lançamento, histórico nem backup.
+     - Header de arquivo: posição 143 = 1 remessa / 2 retorno.
+     - Ocorrências do retorno: posições 231–240 de cada detalhe
+       (até 5 códigos de 2). Em remessa vêm em branco — o leitor avisa
+       que ainda não há ocorrência do banco, em vez de fingir sucesso.
+     - Valores CNAB já vêm em centavos (últimos 2 dígitos). */
+  const BRADESCO_OCCURRENCES = {
+    "00": "Crédito/débito efetuado",
+    "01": "Insuficiência de fundos — débito não efetuado",
+    "02": "Crédito/débito cancelado pelo pagador",
+    "03": "Débito autorizado pela agência — efetuado",
+    AA: "Controle inválido",
+    AB: "Tipo de operação inválido",
+    AC: "Tipo de serviço inválido",
+    AD: "Forma de lançamento inválida",
+    AE: "Tipo/número de inscrição inválido",
+    AF: "Código de convênio inválido",
+    AG: "Agência/conta/DV inválido",
+    AH: "Número sequencial do registro no lote inválido",
+    AI: "Código de segmento de detalhe inválido",
+    AJ: "Tipo de movimento inválido",
+    AK: "Código da câmara de compensação inválido",
+    AL: "Código do banco do favorecido inválido",
+    AM: "Agência do favorecido inválida",
+    AN: "Conta/DV do favorecido inválido",
+    AO: "Nome do favorecido não informado",
+    AP: "Data de lançamento inválida",
+    AQ: "Tipo/quantidade de moeda inválido",
+    AR: "Valor do lançamento inválido",
+    AS: "Aviso ao favorecido — identificação inválida",
+    AT: "Tipo/número de inscrição do favorecido inválido",
+    AU: "Logradouro do favorecido não informado",
+    AV: "Número do local do favorecido não informado",
+    AW: "Cidade do favorecido não informada",
+    AX: "CEP/complemento inválido",
+    AY: "Sigla do estado inválida",
+    AZ: "Código/nome do banco depositário inválido",
+    BA: "Código/nome da agência depositária não informado",
+    BB: "Seu número inválido",
+    BC: "Nosso número inválido",
+    BD: "Inclusão efetuada com sucesso",
+    BE: "Alteração efetuada com sucesso",
+    BF: "Exclusão efetuada com sucesso",
+    BG: "Agência/conta legalmente bloqueada",
+    CA: "Código de barras — código do banco inválido",
+    CB: "Código de barras — código da moeda inválido",
+    CC: "Código de barras — dígito verificador geral inválido",
+    CD: "Código de barras — valor do título inválido",
+    CE: "Código de barras — campo livre inválido",
+    CF: "Valor do documento inválido",
+    CG: "Valor do abatimento inválido",
+    CH: "Valor do desconto inválido",
+    CI: "Valor da mora inválido",
+    CJ: "Valor da multa inválido",
+    HA: "Lote não aceito",
+    HB: "Inscrição da empresa inválida para o contrato",
+    HC: "Convênio da empresa inexistente/inválido para o contrato",
+    HD: "Agência/conta da empresa inexistente/inválida para o contrato",
+    HE: "Tipo de serviço inválido para o contrato",
+    HF: "Conta da empresa com saldo insuficiente",
+    HG: "Lote de serviço fora de sequência",
+    HH: "Lote de serviço inválido",
+    HI: "Arquivo não aceito",
+    HJ: "Tipo de registro inválido",
+    HK: "Código remessa/retorno inválido",
+    HL: "Versão de layout inválida",
+    TA: "Lote não aceito — totais do lote com diferença",
+    TB: "Lote não aceito — quantidade de registros com diferença"
+  };
+  const BRADESCO_SUCCESS_CODES = new Set(["00", "03", "BD", "BE", "BF"]);
+  const BRADESCO_FORM_LABELS = {
+    "01": "Crédito em conta corrente",
+    "02": "Cheque administrativo",
+    "03": "DOC/TED",
+    "05": "Crédito em poupança",
+    "10": "Ordem de pagamento",
+    "11": "Pagamento de contas/tributos com código de barras",
+    "12": "DARF normal",
+    "13": "GPS",
+    "14": "DARF simples",
+    "16": "IPTU",
+    "30": "Boleto de outro banco",
+    "31": "Boleto Bradesco",
+    "41": "TED — outra titularidade",
+    "43": "TED — mesma titularidade",
+    "45": "Pix — transferência",
+    "47": "Pix — QR Code"
+  };
+
+  function cnabField(line, from, to) {
+    return String(line || "").slice(from - 1, to);
+  }
+  function cnabText(line, from, to) {
+    return cnabField(line, from, to).replace(/\s+/g, " ").trim();
+  }
+  function cnabCents(line, from, to) {
+    const raw = cnabField(line, from, to).trim();
+    if (!/^\d+$/.test(raw)) return null;
+    const cents = Number(raw);
+    return Number.isSafeInteger(cents) ? cents : null;
+  }
+  function cnabDateISO(line, from) {
+    const raw = cnabField(line, from, from + 7);
+    if (!/^\d{8}$/.test(raw) || raw === "00000000") return "";
+    const iso = `${raw.slice(4, 8)}-${raw.slice(2, 4)}-${raw.slice(0, 2)}`;
+    return isValidISODate(iso) ? iso : "";
+  }
+  function cnabOccurrences(line) {
+    const raw = cnabField(line, 231, 240).toUpperCase();
+    const codes = [];
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      const code = raw.slice(i, i + 2).trim();
+      if (code) codes.push(code);
+    }
+    return codes;
+  }
+
+  function parseBradescoReturnFile(text) {
+    const result = {
+      ok: false, bank: "", kind: "", kindLabel: "", generatedDate: "",
+      lots: [], items: [], warnings: [], error: "",
+      totals: { count: 0, totalCents: 0, successCount: 0, successCents: 0,
+        errorCount: 0, errorCents: 0, pendingCount: 0, pendingCents: 0 }
+    };
+    const rawLines = String(text == null ? "" : text)
+      .split(/\r\n|\r|\n/)
+      .filter((line) => line.trim() !== "");
+    const lines = rawLines.map((line) => line.padEnd(240, " "));
+    if (!lines.length) {
+      result.error = "O arquivo está vazio. Selecione o arquivo retorno do Bradesco (CNAB 240).";
+      return result;
+    }
+    const short = rawLines.filter((line) => line.length < 240).length;
+    const header = lines[0];
+    result.bank = cnabField(header, 1, 3);
+    if (cnabField(header, 8, 8) !== "0" || !/^\d{3}$/.test(result.bank)) {
+      result.error = "Este arquivo não parece CNAB 240 (header de arquivo não encontrado). Confira se é o arquivo retorno do Bradesco.";
+      return result;
+    }
+    if (result.bank !== "237") {
+      result.error = `Este arquivo é do banco ${result.bank}, não do Bradesco (237). Por ora o leitor é só Bradesco; outros bancos entram depois, se o modelo for diferente.`;
+      return result;
+    }
+    const kindCode = cnabField(header, 143, 143);
+    result.kind = kindCode === "2" ? "retorno" : kindCode === "1" ? "remessa" : "";
+    if (!result.kind) {
+      result.error = "Não deu para identificar se o arquivo é remessa ou retorno (posição 143 do header). Confira o arquivo com o banco.";
+      return result;
+    }
+    result.kindLabel = result.kind === "retorno" ? "Arquivo retorno" : "Arquivo de remessa";
+    result.generatedDate = cnabDateISO(header, 144);
+    if (short) result.warnings.push(`${short} registro(s) com menos de 240 posições — lidos completando com espaços; confira se o arquivo não foi cortado.`);
+
+    let currentLot = null;
+    let lastItem = null;
+    lines.forEach((line, index) => {
+      const type = cnabField(line, 8, 8);
+      if (cnabField(line, 1, 3) !== "237") {
+        result.warnings.push(`Linha ${index + 1} com banco diferente de 237 — ignorada na leitura.`);
+        return;
+      }
+      if (type === "1") {
+        const form = cnabField(line, 12, 13);
+        currentLot = {
+          number: cnabField(line, 4, 7),
+          service: cnabField(line, 10, 11),
+          form,
+          formLabel: BRADESCO_FORM_LABELS[form] || `Forma de lançamento ${form}`,
+          itemCount: 0, totalCents: 0,
+          trailerCount: null, trailerCents: null
+        };
+        result.lots.push(currentLot);
+        lastItem = null;
+        return;
+      }
+      if (type === "5") {
+        if (currentLot) {
+          currentLot.trailerCount = cnabCents(line, 18, 23);
+          currentLot.trailerCents = cnabCents(line, 24, 41);
+        }
+        lastItem = null;
+        return;
+      }
+      if (type !== "3") return;
+      const segment = cnabField(line, 14, 14).toUpperCase();
+      /* Complementos do lançamento anterior: J-52 traz o cedente do
+         boleto e B traz o documento do favorecido (Pix/transferência).
+         Não contam como lançamento novo. */
+      if (segment === "J" && cnabField(line, 18, 19) === "52") {
+        if (lastItem) {
+          const cedente = cnabText(line, 92, 131);
+          if (cedente && !lastItem.name) lastItem.name = cedente;
+          lastItem.payerName = cnabText(line, 36, 75);
+        }
+        return;
+      }
+      if (segment === "B") {
+        if (lastItem) {
+          lastItem.documentRef = lastItem.documentRef || cnabText(line, 211, 225);
+          lastItem.dueDate = lastItem.dueDate || cnabDateISO(line, 128);
+        }
+        return;
+      }
+      let item = null;
+      if (segment === "A") {
+        const realDate = cnabDateISO(line, 155);
+        const realCents = cnabCents(line, 163, 177);
+        item = {
+          segment, typeLabel: currentLot && currentLot.form === "45" ? "Pix" : "Transferência/crédito",
+          name: cnabText(line, 44, 73),
+          documentRef: cnabText(line, 74, 93),
+          dueDate: cnabDateISO(line, 94),
+          paymentDate: realDate || cnabDateISO(line, 94),
+          amountCents: (realCents ? realCents : cnabCents(line, 120, 134)) || 0,
+          barcode: ""
+        };
+      } else if (segment === "J") {
+        item = {
+          segment, typeLabel: "Boleto",
+          name: cnabText(line, 62, 91),
+          documentRef: cnabText(line, 183, 202),
+          dueDate: cnabDateISO(line, 92),
+          paymentDate: cnabDateISO(line, 145),
+          amountCents: cnabCents(line, 153, 167) || cnabCents(line, 100, 114) || 0,
+          titleCents: cnabCents(line, 100, 114),
+          barcode: cnabField(line, 18, 61).trim()
+        };
+      } else if (segment === "O") {
+        item = {
+          segment, typeLabel: "Conta/tributo",
+          name: cnabText(line, 62, 91),
+          documentRef: cnabText(line, 158, 177),
+          dueDate: cnabDateISO(line, 92),
+          paymentDate: cnabDateISO(line, 100),
+          amountCents: cnabCents(line, 108, 122) || 0,
+          barcode: cnabField(line, 18, 61).trim()
+        };
+      } else {
+        result.warnings.push(`Segmento ${segment || "?"} na linha ${index + 1} ainda não é lido por este leitor — lançamento não listado.`);
+        lastItem = null;
+        return;
+      }
+      item.lot = currentLot ? currentLot.number : cnabField(line, 4, 7);
+      item.formLabel = currentLot ? currentLot.formLabel : "";
+      item.occurrences = cnabOccurrences(line).map((code) => ({
+        code,
+        label: BRADESCO_OCCURRENCES[code] || `Ocorrência ${code} (consultar tabela do Bradesco)`,
+        success: BRADESCO_SUCCESS_CODES.has(code)
+      }));
+      if (result.kind === "remessa") {
+        item.status = "remessa";
+        item.statusLabel = "Remessa — aguardando retorno do banco";
+      } else if (!item.occurrences.length) {
+        item.status = "sem-ocorrencia";
+        item.statusLabel = "Sem ocorrência no retorno — conferir com o banco";
+      } else if (item.occurrences.some((occ) => !occ.success)) {
+        item.status = "erro";
+        item.statusLabel = "Erro/rejeição no processamento";
+      } else {
+        item.status = "sucesso";
+        item.statusLabel = "Processado com sucesso";
+      }
+      result.items.push(item);
+      lastItem = item;
+      if (currentLot) {
+        currentLot.itemCount += 1;
+        currentLot.totalCents += item.amountCents;
+      }
+    });
+
+    if (!result.items.length) {
+      result.error = "Nenhum lançamento foi encontrado neste arquivo (segmentos A, J ou O). Confira se é o arquivo retorno/remessa de pagamentos do Bradesco.";
+      return result;
+    }
+    result.lots.forEach((lot) => {
+      if (lot.trailerCents !== null && lot.trailerCents !== lot.totalCents) {
+        result.warnings.push(`Lote ${lot.number}: total do trailer (${formatCentsBR(lot.trailerCents)}) diferente da soma dos lançamentos lidos (${formatCentsBR(lot.totalCents)}) — conferir.`);
+      }
+    });
+    if (result.kind === "remessa") {
+      result.warnings.push("Este arquivo é a remessa enviada ao banco (código 1 no header), ainda sem as ocorrências do retorno. Os lançamentos abaixo são os enviados; erro de processamento só aparece no arquivo retorno (código 2).");
+    }
+    result.items.forEach((item) => {
+      result.totals.count += 1;
+      result.totals.totalCents += item.amountCents;
+      if (item.status === "sucesso") {
+        result.totals.successCount += 1;
+        result.totals.successCents += item.amountCents;
+      } else if (item.status === "erro") {
+        result.totals.errorCount += 1;
+        result.totals.errorCents += item.amountCents;
+      } else {
+        result.totals.pendingCount += 1;
+        result.totals.pendingCents += item.amountCents;
+      }
+    });
+    result.ok = true;
+    return result;
+  }
+
   const api = {
     parseMoneyToCents,
     centsFromValue,
@@ -967,7 +1271,8 @@
     WHATSAPP_SEPARATOR,
     whatsappBalanceObservationLines,
     whatsappCompanyReportLines,
-    cleanBarcode
+    cleanBarcode,
+    parseBradescoReturnFile
   };
 
   global.LevFinCore = api;

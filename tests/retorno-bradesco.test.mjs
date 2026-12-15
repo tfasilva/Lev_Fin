@@ -1,0 +1,150 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+
+const require = createRequire(import.meta.url);
+const Core = require("../core/finance-core.js");
+
+/* Fixtures 100% sintéticas no formato CNAB 240 mapeado dos arquivos
+   de exemplo: nenhum dado real entra em teste. */
+function line(edits) {
+  const chars = Array(240).fill(" ");
+  for (const [from, value] of edits) {
+    const text = String(value);
+    for (let i = 0; i < text.length; i += 1) chars[from - 1 + i] = text[i];
+  }
+  return chars.join("");
+}
+const num = (value, size) => String(value).padStart(size, "0");
+function header(kind) {
+  return line([[1, "237"], [4, "0000"], [8, "0"], [143, kind], [144, "15012027"], [164, "089"]]);
+}
+function lotHeader(number, form, service = "20") {
+  return line([[1, "237"], [4, number], [8, "1"], [9, "C"], [10, service], [12, form], [14, "040"]]);
+}
+function lotTrailer(number, count, cents) {
+  return line([[1, "237"], [4, number], [8, "5"], [18, num(count, 6)], [24, num(cents, 18)]]);
+}
+function fileTrailer(lots, records) {
+  return line([[1, "237"], [4, "9999"], [8, "9"], [18, num(lots, 6)], [24, num(records, 6)]]);
+}
+function segmentJ(lot, seq, name, cents, occurrences = "") {
+  return line([
+    [1, "237"], [4, lot], [8, "3"], [9, num(seq, 5)], [14, "J"], [15, "0"], [16, "09"],
+    [18, "237".padEnd(44, "0")], [62, name.padEnd(30, " ")],
+    [92, "20012027"], [100, num(cents, 15)], [145, "20012027"], [153, num(cents, 15)],
+    [183, "DOC-SINTETICO".padEnd(20, " ")], [231, occurrences.padEnd(10, " ")]
+  ]);
+}
+function segmentJ52(lot, seq, payer, cedente) {
+  return line([
+    [1, "237"], [4, lot], [8, "3"], [9, num(seq, 5)], [14, "J"], [18, "52"],
+    [20, "2"], [36, payer.padEnd(40, " ")], [76, "2"], [92, cedente.padEnd(40, " ")]
+  ]);
+}
+function segmentO(lot, seq, name, cents, occurrences = "") {
+  return line([
+    [1, "237"], [4, lot], [8, "3"], [9, num(seq, 5)], [14, "O"], [15, "0"], [16, "09"],
+    [18, "237".padEnd(44, "0")], [62, name.padEnd(30, " ")],
+    [92, "20012027"], [100, "20012027"], [108, num(cents, 15)],
+    [231, occurrences.padEnd(10, " ")]
+  ]);
+}
+function segmentA(lot, seq, name, cents, occurrences = "") {
+  return line([
+    [1, "237"], [4, lot], [8, "3"], [9, num(seq, 5)], [14, "A"], [15, "0"], [16, "09"],
+    [44, name.padEnd(30, " ")], [74, "PIX-SINTETICO".padEnd(20, " ")],
+    [94, "20012027"], [102, "BRL"], [120, num(cents, 15)],
+    [231, occurrences.padEnd(10, " ")]
+  ]);
+}
+function segmentB(lot, seq) {
+  return line([[1, "237"], [4, lot], [8, "3"], [9, num(seq, 5)], [14, "B"], [18, "2"]]);
+}
+
+test("retorno Bradesco: remessa avisa que ainda não há ocorrência do banco", () => {
+  const text = [
+    header("1"),
+    lotHeader("0001", "31"),
+    segmentJ("0001", 1, "FORNECEDOR SINTETICO", 123456),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "FORNECEDOR SINTETICO"),
+    lotTrailer("0001", 4, 123456),
+    lotHeader("0002", "11", "22"),
+    segmentO("0002", 1, "CONCESSIONARIA SINTETICA", 7890),
+    lotTrailer("0002", 3, 7890),
+    lotHeader("0003", "45"),
+    segmentA("0003", 1, "FAVORECIDO SINTETICO", 50000),
+    segmentB("0003", 2),
+    lotTrailer("0003", 4, 50000),
+    fileTrailer(3, 13)
+  ].join("\r\n");
+  const reading = Core.parseBradescoReturnFile(text);
+  assert.equal(reading.ok, true);
+  assert.equal(reading.kind, "remessa");
+  assert.equal(reading.totals.count, 3);
+  assert.equal(reading.totals.totalCents, 181346);
+  assert.equal(reading.totals.pendingCount, 3);
+  assert.equal(reading.totals.errorCount, 0);
+  assert.deepEqual(reading.items.map((item) => item.typeLabel), ["Boleto", "Conta/tributo", "Pix"]);
+  assert.ok(reading.items.every((item) => item.status === "remessa"));
+  assert.match(reading.warnings.join(" "), /remessa enviada ao banco/);
+  assert.equal(reading.items[0].name, "FORNECEDOR SINTETICO");
+  assert.equal(reading.items[0].dueDate, "2027-01-20");
+});
+
+test("retorno Bradesco: retorno separa sucesso, erro com motivo e sem ocorrência", () => {
+  const text = [
+    header("2"),
+    lotHeader("0001", "30"),
+    segmentJ("0001", 1, "BOLETO OK SINTETICO", 10000, "00"),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "BOLETO OK SINTETICO"),
+    segmentJ("0001", 3, "BOLETO ERRO SINTETICO", 20000, "01"),
+    segmentJ52("0001", 4, "EMPRESA SINTETICA", "BOLETO ERRO SINTETICO"),
+    segmentJ("0001", 5, "BOLETO SEM OCORRENCIA", 30000),
+    segmentJ52("0001", 6, "EMPRESA SINTETICA", "BOLETO SEM OCORRENCIA"),
+    lotTrailer("0001", 8, 60000),
+    fileTrailer(1, 10)
+  ].join("\n");
+  const reading = Core.parseBradescoReturnFile(text);
+  assert.equal(reading.ok, true);
+  assert.equal(reading.kind, "retorno");
+  assert.equal(reading.totals.successCount, 1);
+  assert.equal(reading.totals.successCents, 10000);
+  assert.equal(reading.totals.errorCount, 1);
+  assert.equal(reading.totals.errorCents, 20000);
+  assert.equal(reading.totals.pendingCount, 1);
+  const erro = reading.items.find((item) => item.status === "erro");
+  assert.equal(erro.occurrences[0].code, "01");
+  assert.match(erro.occurrences[0].label, /Insuficiência de fundos/);
+  const ok = reading.items.find((item) => item.status === "sucesso");
+  assert.match(ok.occurrences[0].label, /efetuado/);
+});
+
+test("retorno Bradesco: arquivo inválido ou de outro banco avisa sem quebrar", () => {
+  assert.equal(Core.parseBradescoReturnFile("").ok, false);
+  assert.match(Core.parseBradescoReturnFile("texto qualquer\nsem layout").error, /não parece CNAB 240/);
+  const outroBanco = [header("2").replace(/^237/, "341")].join("\n");
+  const reading = Core.parseBradescoReturnFile(outroBanco);
+  assert.equal(reading.ok, false);
+  assert.match(reading.error, /banco 341, não do Bradesco/);
+  const semLancamento = [header("2"), fileTrailer(0, 2)].join("\n");
+  assert.match(Core.parseBradescoReturnFile(semLancamento).error, /Nenhum lançamento/);
+});
+
+test("retorno Bradesco: janela lê e organiza com ícones/cores, sem gravar nada", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  assert.match(html, /id="returnFileResults"/);
+  assert.match(html, /nada é gravado nos lançamentos/);
+  assert.match(app, /Core\.parseBradescoReturnFile\(text\)/);
+  assert.match(app, /file\.arrayBuffer\(\)/);
+  assert.match(app, /Arquivo de remessa — ainda sem retorno do banco/);
+  assert.match(app, /com erro\/rejeição no processamento/);
+  const returnBlock = app.slice(app.indexOf("Arquivo retorno Bradesco (CNAB 240)"), app.indexOf('$("newReportButton")'));
+  assert.doesNotMatch(returnBlock, /saveReport|scheduleAutoSave|localStorage|indexedDB/i);
+  assert.match(css, /\.return-item\.is-erro \{[^}]*var\(--red\)/);
+  assert.match(css, /\.return-item\.is-sucesso \{[^}]*var\(--green\)/);
+  assert.match(css, /\.return-summary-card\.is-pendente/);
+});

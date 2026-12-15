@@ -47,17 +47,16 @@ test("código de barras sai da página: botão fixo abre janela e recolhe ao cop
   assert.match(app, /Core\.cleanBarcode\(barcodeInput\.value\)/);
 });
 
-test("retorno Bradesco: estrutura pronta sem ler o arquivo (aguardando exemplo)", () => {
+test("retorno Bradesco: botão fixo abre janela de leitura organizada", () => {
   const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
   assert.match(html, /id="openReturnFileButton"[^>]*aria-controls="returnFileDialog"/);
   assert.match(html, /<dialog[^>]*id="returnFileDialog"/);
   assert.match(html, /id="returnDropZone"/);
   assert.match(html, /id="returnFileInput" type="file"/);
-  assert.match(html, /Aguardando o arquivo de exemplo/);
-  // Selecionar/arrastar só mostra nome/tamanho; conteúdo não é lido.
+  assert.match(html, /id="returnFileResults"/);
+  // Selecionar/arrastar lê o CNAB 240 e organiza; nada é gravado.
   assert.match(app, /returnDropZone\.addEventListener\("drop"/);
-  assert.match(app, /Leitura ainda não ativada/);
-  const returnBlock = app.slice(app.indexOf("Arquivo retorno (Bradesco)"), app.indexOf('$("newReportButton")'));
-  assert.doesNotMatch(returnBlock, /\.text\(\)|FileReader|readAsText|arrayBuffer/);
+  assert.match(app, /Core\.parseBradescoReturnFile\(text\)/);
+  assert.doesNotMatch(html, /Aguardando o arquivo de exemplo/);
 });

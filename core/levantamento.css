@@ -506,6 +506,65 @@
       outline-offset: 2px;
     }
     .return-file-status { margin: 12px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+
+    /* Leitura do retorno Bradesco: resumo com ícones/cores por situação
+       (sucesso verde, erro vermelho, remessa/sem ocorrência âmbar) e
+       um cartão por lançamento, legível no celular. */
+    .return-file-dialog { width: min(860px, calc(100vw - 24px)); }
+    .return-file-results { display: grid; gap: 12px; margin-top: 14px; }
+    .return-banner {
+      display: flex; gap: 10px; align-items: flex-start;
+      padding: 12px 14px; border-radius: var(--radius);
+      border: 1px solid var(--line); background: var(--paper);
+      color: var(--ink); font-size: 13.5px; line-height: 1.45;
+    }
+    .return-banner .return-banner-icon { font-size: 20px; line-height: 1.2; }
+    .return-banner.is-retorno { background: var(--blue-pale); border-color: var(--blue); }
+    .return-banner.is-remessa { background: var(--amber-pale); border-color: var(--amber); }
+    .return-banner.is-erro { background: var(--red-pale); border-color: var(--red); }
+    .return-banner.is-ok { background: var(--green-pale); border-color: var(--green); }
+    .return-summary {
+      display: grid; gap: 10px;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    }
+    .return-summary-card {
+      display: grid; gap: 2px; justify-items: center; text-align: center;
+      padding: 12px 8px; border-radius: var(--radius);
+      border: 1px solid var(--line); background: var(--paper);
+    }
+    .return-summary-card .return-summary-icon { font-size: 20px; }
+    .return-summary-card strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+    .return-summary-card span { color: var(--muted); font-size: 12px; }
+    .return-summary-card.is-sucesso { background: var(--green-pale); border-color: var(--green); }
+    .return-summary-card.is-erro { background: var(--red-pale); border-color: var(--red); }
+    .return-summary-card.is-pendente { background: var(--amber-pale); border-color: var(--amber); }
+    .return-summary-card.is-total { background: var(--blue-pale); border-color: var(--blue); }
+    .return-items { display: grid; gap: 10px; }
+    .return-item {
+      display: grid; gap: 6px; padding: 12px 14px;
+      border-radius: var(--radius); border: 1px solid var(--line);
+      border-left: 6px solid var(--line); background: var(--paper);
+    }
+    .return-item.is-sucesso { border-left-color: var(--green); }
+    .return-item.is-erro { border-left-color: var(--red); background: var(--red-pale); }
+    .return-item.is-remessa, .return-item.is-sem-ocorrencia { border-left-color: var(--amber); }
+    .return-item-head {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      justify-content: space-between;
+    }
+    .return-item-name { font-weight: 700; overflow-wrap: anywhere; }
+    .return-item-amount { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .return-item-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12.5px; }
+    .return-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: var(--amber-badge); color: var(--amber-badge-text);
+    }
+    .return-badge.is-sucesso { background: var(--green-badge); color: var(--green-badge-text); }
+    .return-badge.is-erro { background: var(--red-badge); color: var(--red-badge-text); }
+    .return-badge.is-info { background: var(--blue-badge); color: var(--blue-badge-text); }
+    .return-occurrences { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+    .return-warnings { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
     @media (max-width: 640px) {
       .quick-tools {
         right: max(12px, env(safe-area-inset-right));

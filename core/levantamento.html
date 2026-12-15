@@ -475,23 +475,24 @@
     </div>
   </dialog>
 
-  <dialog class="pdf-dialog quick-tool-dialog" id="returnFileDialog" aria-labelledby="returnFileTitle">
+  <dialog class="pdf-dialog quick-tool-dialog return-file-dialog" id="returnFileDialog" aria-labelledby="returnFileTitle">
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">
         <div>
           <h3 id="returnFileTitle">📄 Arquivo Retorno — Bradesco</h3>
-          <p>Selecione ou arraste o arquivo retorno para cá. A leitura organizada (para conferir se houve erro no processamento) entra depois que o arquivo de exemplo for mapeado; por enquanto esta janela só recebe o arquivo, sem ler nem gravar o conteúdo.</p>
+          <p>Selecione ou arraste o arquivo do Bradesco (CNAB 240) para conferir, lançamento a lançamento, se houve erro no processamento. A leitura é só conferência: nada é gravado nos lançamentos, no histórico nem no backup.</p>
         </div>
         <button class="button small print-dialog-close" id="closeReturnFileButton" type="button" aria-label="Fechar janela do arquivo retorno">Fechar</button>
       </div>
       <div class="return-dropzone" id="returnDropZone" tabindex="0" role="button" aria-label="Selecionar ou arrastar o arquivo retorno Bradesco">
         <strong>Clique para selecionar ou arraste o arquivo retorno</strong>
-        <span>Por ora só Bradesco. O arquivo não é lido nem gravado nesta etapa.</span>
+        <span>Por ora só Bradesco (CNAB 240): retorno ou remessa. Nada é gravado.</span>
       </div>
       <input class="hidden" id="returnFileInput" type="file">
-      <p class="return-file-status" id="returnFileStatus" aria-live="polite">Nenhum arquivo selecionado. Aguardando o arquivo de exemplo para ativar a leitura.</p>
+      <p class="return-file-status" id="returnFileStatus" aria-live="polite">Nenhum arquivo selecionado.</p>
+      <div class="return-file-results hidden" id="returnFileResults"></div>
       <div class="pdf-dialog-actions">
-        <button class="button small hidden" id="returnFileClearButton" type="button">Limpar seleção</button>
+        <button class="button small hidden" id="returnFileClearButton" type="button">Limpar leitura</button>
       </div>
     </div>
   </dialog>
