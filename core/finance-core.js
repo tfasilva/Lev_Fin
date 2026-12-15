@@ -1051,7 +1051,7 @@
 
   function parseBradescoReturnFile(text) {
     const result = {
-      ok: false, bank: "", kind: "", kindLabel: "", generatedDate: "",
+      ok: false, bank: "", bankName: "Bradesco", kind: "", kindLabel: "", generatedDate: "",
       lots: [], items: [], warnings: [], error: "",
       totals: { count: 0, totalCents: 0, successCount: 0, successCents: 0,
         errorCount: 0, errorCents: 0, pendingCount: 0, pendingCents: 0,
@@ -1243,11 +1243,16 @@
         item.statusLabel = "Processado com sucesso";
       }
       if (!item.isDDA) {
-        /* Baixa só quando o banco confirma débito efetuado (00/03);
-           inclusão efetuada (BD/BE) é agendamento aceito: sincroniza
-           como Autorizado, nunca como Pago. */
+        /* Desenho do Thiago (15/12/2026): é ao ler a REMESSA que a
+           parcela sai do método Pendente e seleciona Remessa + data
+           da remessa = vencimento no relatório (situação não muda:
+           quem autoriza é o Master). O RETORNO vem depois, para
+           verificar o pagamento: débito efetuado (00/03) valida
+           Pago; inclusão efetuada (BD/BE) é agendamento aceito,
+           sincroniza como Autorizado, nunca como Pago. */
         const codes = item.occurrences.map((occ) => occ.code);
-        item.syncAction = result.kind !== "retorno" || item.status !== "sucesso" ? ""
+        item.syncAction = result.kind === "remessa" ? "remessa"
+          : result.kind !== "retorno" || item.status !== "sucesso" ? ""
           : codes.some((code) => code === "00" || code === "03") ? "baixa"
           : codes.some((code) => code === "BD" || code === "BE") ? "autorizado" : "";
       }
@@ -1292,6 +1297,88 @@
     return result;
   }
 
+
+  /* Bancos de remessa/retorno (15/12/2026): o botão é genérico
+     ("Remessa|Retorno") e o banco é detectado automaticamente pelo
+     código nas posições 1–3 do header CNAB; a caixa dentro da
+     janela permite escolher manualmente como alternativa/confirmação.
+     Hoje só o Bradesco tem leitura mapeada (CNAB 240 acima). Para
+     cadastrar outro banco depois: mapear o layout DELE a partir de
+     arquivos reais, escrever o parser próprio e adicionar uma
+     entrada aqui com mapped: true e parse apontando para ele — a
+     caixa de seleção é montada deste registro e passa a mostrá-lo.
+     Nunca apontar o parser de um banco para outro nem marcar como
+     mapeado sem leitura conferida: banco não mapeado não lê arquivo. */
+  const REMESSA_RETORNO_BANKS = [
+    { id: "bradesco", code: "237", name: "Bradesco", layout: "CNAB 240",
+      mapped: true, parse: parseBradescoReturnFile }
+  ];
+
+  function listRemessaRetornoBanks() {
+    return REMESSA_RETORNO_BANKS.map((bank) => ({
+      id: bank.id, code: bank.code, name: bank.name,
+      layout: bank.layout, mapped: bank.mapped === true,
+      label: `${bank.name} (${bank.code}) — ${bank.layout}`
+    }));
+  }
+
+  /* Detecção automática: código do banco nas posições 1–3 do header
+     de arquivo CNAB (registro tipo 0 na posição 8). Só detecta; quem
+     lê é o parser do banco, e só se ele estiver mapeado. */
+  function detectRemessaRetornoBank(text) {
+    const firstLine = String(text == null ? "" : text)
+      .split(/\r\n|\r|\n/).find((line) => line.trim() !== "") || "";
+    const code = cnabField(firstLine.padEnd(240, " "), 1, 3);
+    if (cnabField(firstLine.padEnd(240, " "), 8, 8) !== "0" || !/^\d{3}$/.test(code)) {
+      return { code: "", bank: null, mapped: false };
+    }
+    const entry = REMESSA_RETORNO_BANKS.find((bank) => bank.code === code) || null;
+    return {
+      code,
+      bank: entry ? { id: entry.id, code: entry.code, name: entry.name, layout: entry.layout } : null,
+      mapped: Boolean(entry && entry.mapped === true && typeof entry.parse === "function")
+    };
+  }
+
+  function parseRemessaRetornoFile(text, bankId) {
+    const wanted = String(bankId == null ? "" : bankId).trim().toLowerCase();
+    const automatic = !wanted || wanted === "auto" || wanted === "automatico";
+    const detected = detectRemessaRetornoBank(text);
+    const bank = automatic
+      ? REMESSA_RETORNO_BANKS.find((entry) => entry.code === detected.code) || null
+      : REMESSA_RETORNO_BANKS.find((entry) =>
+          entry.id === wanted || entry.code === wanted) || null;
+    if (!bank || bank.mapped !== true || typeof bank.parse !== "function") {
+      const mappedNames = REMESSA_RETORNO_BANKS
+        .filter((entry) => entry.mapped === true)
+        .map((entry) => `${entry.name} (${entry.code})`).join(", ");
+      const error = automatic && detected.code
+        ? `Banco ${detected.code} detectado no arquivo, mas ele ainda não tem leitura de remessa/retorno mapeada — o arquivo não foi lido. Por ora, só ${mappedNames} tem leitura; outros bancos entram quando o layout deles for mapeado.`
+        : automatic
+          ? `Não deu para detectar o banco neste arquivo (header CNAB não encontrado), então ele não foi lido. Confira se é um arquivo de remessa/retorno ou selecione o banco manualmente na caixa — por ora, só ${mappedNames} tem leitura mapeada.`
+          : `Este banco ainda não tem leitura de remessa/retorno mapeada, então o arquivo não foi lido. Por ora, selecione um banco mapeado: ${mappedNames}.`;
+      return {
+        ok: false, bank: detected.code || "", bankName: "", selectedBank: null,
+        detectedBankCode: detected.code || "",
+        detection: automatic ? "automatica" : "manual",
+        kind: "", kindLabel: "", generatedDate: "", lots: [], items: [],
+        warnings: [], error,
+        totals: { count: 0, totalCents: 0, successCount: 0, successCents: 0,
+          errorCount: 0, errorCents: 0, pendingCount: 0, pendingCents: 0,
+          ddaCount: 0, ddaCents: 0 }
+      };
+    }
+    const reading = bank.parse(text);
+    reading.selectedBank = { id: bank.id, code: bank.code, name: bank.name, layout: bank.layout };
+    reading.bankName = bank.name;
+    reading.detectedBankCode = detected.code || bank.code;
+    reading.detection = automatic ? "automatica" : "manual";
+    if (!reading.ok && reading.bank && reading.bank !== bank.code) {
+      reading.error = `Este arquivo é do banco ${reading.bank}, mas o banco selecionado na janela é ${bank.name} (${bank.code}). Volte para "Automático" para detectar pelo arquivo ou selecione o banco dele — por ora só ${bank.name} tem leitura mapeada.`;
+    }
+    return reading;
+  }
+
   /* Correspondência retorno x parcela do levantamento (15/12/2026):
      só sugere sincronizar quando valor bate ao centavo E (vencimento
      igual com nome parecido OU referência do documento na descrição).
@@ -1325,6 +1412,9 @@
           const score = (docMatch ? 4 : 0) + (dueMatch ? 2 : 0) +
             (payDateMatch ? 1 : 0) + nameRatio;
           candidates.push({ itemIndex, companyIndex, paymentIndex, score,
+            remittanceType: payment.remittanceType || "",
+            remittanceDate: payment.remittanceDate || "",
+            dueDate: payment.dueDate || "",
             statusKind: payment.statusKind || (payment.status === "paid" ? "paid"
               : payment.status === "authorized" ? "authorized" : "open") });
         });
@@ -1349,9 +1439,14 @@
         const key = `${cand.companyIndex}:${cand.paymentIndex}`;
         if (results[cand.itemIndex] || usedPayments.has(key)) return;
         usedPayments.add(key);
+        const action = items[cand.itemIndex].syncAction;
         results[cand.itemIndex] = {
-          state: cand.statusKind === "paid" ? "already-paid"
-            : cand.statusKind === "authorized" && items[cand.itemIndex].syncAction === "autorizado"
+          state: action === "remessa"
+            ? (cand.remittanceType === "standard" &&
+                cand.remittanceDate === (cand.dueDate || items[cand.itemIndex].dueDate)
+                ? "already-remessa" : "matched")
+            : cand.statusKind === "paid" ? "already-paid"
+            : cand.statusKind === "authorized" && action === "autorizado"
               ? "already-authorized" : "matched",
           companyIndex: cand.companyIndex, paymentIndex: cand.paymentIndex,
           score: cand.score
@@ -1406,6 +1501,9 @@
     whatsappCompanyReportLines,
     cleanBarcode,
     parseBradescoReturnFile,
+    listRemessaRetornoBanks,
+    detectRemessaRetornoBank,
+    parseRemessaRetornoFile,
     matchReturnItemsToPayments
   };
 

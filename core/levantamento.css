@@ -449,11 +449,18 @@
       justify-items: end;
       gap: 6px;
     }
+    /* Discretos, letra pequena: "Rem." em cima e "Ret." embaixo no
+       de remessa/retorno (nome completo no title/aria-label). */
     .quick-tool-button {
+      display: grid;
+      justify-items: center;
+      align-content: center;
+      gap: 0;
       min-height: 36px;
-      padding: 0 11px;
-      font-size: 12px;
-      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 10.5px;
+      line-height: 1.2;
+      border-radius: 14px;
       box-shadow: var(--shadow-lg);
       font-weight: 700;
       white-space: nowrap;
@@ -482,8 +489,13 @@
       min-height: var(--control-height);
     }
     .barcode-count { color: var(--muted); font-size: 13px; white-space: nowrap; margin-right: auto; }
-    /* Arquivo retorno: área de selecionar/arrastar (leitura ainda não
-       ativada, aguardando o arquivo de exemplo). */
+    /* Remessa|Retorno: detecção automática do banco e caixa de escolha manual (caixa
+       montada do registro de bancos do núcleo) e área de
+       selecionar/arrastar o arquivo. */
+    .return-bank-field { display: grid; gap: 6px; margin-bottom: 14px; }
+    .return-bank-field label { font-weight: 700; }
+    .return-bank-field select { width: 100%; box-sizing: border-box; }
+    .return-bank-hint { color: var(--muted); font-size: 12.5px; }
     .return-dropzone {
       display: grid;
       gap: 4px;
@@ -508,11 +520,75 @@
     }
     .return-file-status { margin: 12px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 
-    /* Leitura do retorno Bradesco: resumo com ícones/cores por situação
+    /* Leitura da remessa/retorno: resumo com ícones/cores por situação
        (sucesso verde, erro vermelho, remessa/sem ocorrência âmbar) e
        um cartão por lançamento, legível no celular. */
     .return-file-dialog { width: min(860px, calc(100vw - 24px)); }
     .return-file-results { display: grid; gap: 12px; margin-top: 14px; }
+    /* Vários arquivos: cada um em sua seção identificada (nome, banco,
+       remessa/retorno/DDA, totais), sem misturar lançamentos. */
+    .return-file-section {
+      display: grid; gap: 12px; padding: 14px;
+      border: 1px solid var(--line); border-radius: var(--radius);
+      background: var(--paper);
+    }
+    .return-file-section.is-erro { border-color: var(--red); }
+    .return-file-head { display: grid; gap: 4px; }
+    .return-file-name { font-size: 15px; overflow-wrap: anywhere; }
+    .return-file-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12.5px; }
+    .return-banner.is-info { background: var(--blue-pale); border-color: var(--blue); }
+    /* Alternância Cards (sintética) / Lista (analítica). */
+    .return-view-toggle {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      margin-top: 12px; color: var(--muted); font-size: 12.5px; font-weight: 700;
+    }
+    .return-view-toggle .button { min-height: 36px; }
+    .return-view-toggle .button.is-active {
+      background: var(--primary-bg); border-color: var(--primary-bg); color: var(--on-primary);
+    }
+    /* Lista analítica: colunas alinhadas, rola na horizontal no
+       celular sem espremer valor/datas. */
+    .return-list-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+    .return-list { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 12.5px; }
+    .return-list th, .return-list td {
+      padding: 8px 10px; text-align: left; vertical-align: top;
+      border-bottom: 1px solid var(--line); color: var(--ink);
+    }
+    .return-list th {
+      background: var(--paper); color: var(--muted);
+      font-size: 11.5px; text-transform: uppercase; letter-spacing: .02em;
+      white-space: nowrap;
+    }
+    .return-list td.return-list-amount {
+      text-align: right; font-weight: 800; white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .return-list th.return-list-amount { text-align: right; }
+    .return-list td.return-list-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .return-list td.return-list-name { min-width: 180px; font-weight: 700; overflow-wrap: anywhere; }
+    .return-list td.return-list-file { color: var(--muted); overflow-wrap: anywhere; }
+    .return-list tr.is-erro td { background: var(--red-pale); }
+    .return-list tr.is-sucesso td:first-child { box-shadow: inset 4px 0 0 var(--green); }
+    .return-list tr.is-erro td:first-child { box-shadow: inset 4px 0 0 var(--red); }
+    .return-list tr.is-remessa td:first-child,
+    .return-list tr.is-sem-ocorrencia td:first-child { box-shadow: inset 4px 0 0 var(--amber); }
+    .return-list tr.is-dda td:first-child { box-shadow: inset 4px 0 0 var(--blue); }
+    .return-list .return-sync { margin-top: 6px; }
+    /* Separação por vencimento (cards e lista) e filtro/ordenação. */
+    .return-view-toggle select { width: auto; min-height: 36px; }
+    .return-due-group-head {
+      display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+      padding: 8px 12px; border-radius: var(--radius);
+      background: var(--blue-pale); border: 1px solid var(--blue);
+      color: var(--ink); font-size: 13px;
+    }
+    .return-due-group-head strong { font-variant-numeric: tabular-nums; }
+    .return-due-group-head span { color: var(--muted); font-size: 12.5px; }
+    .return-list tr.return-due-group-row td {
+      background: var(--blue-pale); font-weight: 700; font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .return-filter-empty { color: var(--muted); font-size: 13px; margin: 0; }
     .return-banner {
       display: flex; gap: 10px; align-items: flex-start;
       padding: 12px 14px; border-radius: var(--radius);
@@ -576,8 +652,11 @@
         right: max(12px, env(safe-area-inset-right));
         bottom: max(12px, env(safe-area-inset-bottom));
       }
-      .quick-tool-button { min-height: 40px; padding: 0 10px; font-size: 11.5px; max-width: calc(100vw - 24px); }
+      /* Celular: letra continua pequena, mas o alvo de toque fica
+         confortável (40px de altura mínima). */
+      .quick-tool-button { min-height: 40px; padding: 4px 10px; font-size: 10.5px; max-width: calc(100vw - 24px); }
       .barcode-actions .button { min-height: var(--touch-height); }
+      .return-bank-field select { min-height: var(--touch-height); }
     }
     @media print {
       .quick-tools, .quick-tool-dialog { display: none !important; }

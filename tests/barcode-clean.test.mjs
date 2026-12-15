@@ -40,6 +40,8 @@ test("código de barras sai da página: botão fixo abre janela e recolhe ao cop
   // Fixo no canto, acessível no celular (alvo de toque) e fora da impressão.
   assert.match(css, /\.quick-tools \{[^}]*position: fixed/);
   assert.match(css, /\.quick-tool-button \{[^}]*min-height: 36px/);
+  assert.match(css, /\.quick-tool-button \{[^}]*font-size: 10\.5px/);
+  assert.match(css, /\.quick-tool-button \{ min-height: 40px;[^}]*font-size: 10\.5px/);
   assert.match(css, /@media print \{[\s\S]*\.quick-tools/);
   // Abre a janela, foca o campo e, ao copiar, recolhe.
   assert.match(app, /openBarcodeButton[\s\S]*openQuickDialog\(barcodeDialog\)/);
@@ -47,16 +49,23 @@ test("código de barras sai da página: botão fixo abre janela e recolhe ao cop
   assert.match(app, /Core\.cleanBarcode\(barcodeInput\.value\)/);
 });
 
-test("retorno Bradesco: botão fixo abre janela de leitura organizada", () => {
+test("Remessa|Retorno: botão fixo menor abre janela com detecção automática do banco", () => {
   const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
-  assert.match(html, /id="openReturnFileButton"[^>]*aria-controls="returnFileDialog"/);
+  // Discreto: "Rem." em cima e "Ret." embaixo; nome completo no
+  // title (mouse) e no aria-label (leitor de tela).
+  assert.match(html, /id="openReturnFileButton"[^>]*aria-controls="returnFileDialog"[^>]*aria-label="Remessa e retorno[^"]*"[^>]*title="Remessa e retorno[^"]*"><span>📄 Rem\.<\/span><span>Ret\.<\/span><\/button>/);
+  assert.match(html, /id="openBarcodeButton"[^>]*aria-label="Código de barras sem espaços"[^>]*>🧾 Cód\. barras<\/button>/);
+  assert.match(html, /id="returnBankSelect"/);
+  assert.match(html, /<option value="auto" selected>Automático — detectar pelo arquivo<\/option>/);
+  assert.match(html, /<option value="bradesco">Bradesco \(237\) — CNAB 240<\/option>/);
   assert.match(html, /<dialog[^>]*id="returnFileDialog"/);
   assert.match(html, /id="returnDropZone"/);
-  assert.match(html, /id="returnFileInput" type="file"/);
+  assert.match(html, /id="returnFileInput" type="file" multiple/);
   assert.match(html, /id="returnFileResults"/);
   // Selecionar/arrastar lê o CNAB 240 e organiza; nada é gravado.
   assert.match(app, /returnDropZone\.addEventListener\("drop"/);
-  assert.match(app, /Core\.parseBradescoReturnFile\(text\)/);
+  assert.match(app, /Core\.parseRemessaRetornoFile\(text, bank \? bank\.id : "auto"\)/);
+  assert.match(app, /Core\.listRemessaRetornoBanks\(\)/);
   assert.doesNotMatch(html, /Aguardando o arquivo de exemplo/);
 });

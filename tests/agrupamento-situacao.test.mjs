@@ -15,14 +15,17 @@ const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 // Extrai a chave de grupo real do app e roda com dependências mínimas.
 const keyFnSource = app.match(/function paymentGroupKey\(payment\) \{[\s\S]*?\n      \}/)[0];
 const paymentGroupKey = new Function(
-  "statusRequiresRemittance",
+  "paymentShowsRemittance",
   "paymentRemittanceType",
   "methodRequiresDate",
   "paymentRemittanceDate",
   "manualTypeSuffix",
   `${keyFnSource}; return paymentGroupKey;`,
 )(
-  (status) => status === "pending" || status === "confirmation",
+  // Situação que exige método OU método já registrado (remessa
+  // sincronizada aparece no relatório mesmo Autorizado/Pago).
+  (payment) => payment.status === "pending" || payment.status === "confirmation" ||
+    (payment.remittanceType && payment.remittanceType !== "pending"),
   (payment) => payment.remittanceType || "pending",
   (type) => type === "standard" || type === "pix",
   (payment) => payment.remittanceDate || "",
@@ -82,7 +85,7 @@ test("subtotal fecha cada grupo do dia, sem faixa única no fim do dia", () => {
   assert.match(app, /const remDateOrder = paymentRemittanceDate\(a\)\.localeCompare\(paymentRemittanceDate\(b\)\);/);
   // Atualização ao vivo usa a mesma chave (máscara/Pendente intactos).
   assert.match(app, /const key = paymentGroupKey\(payment\);/);
-  assert.match(sw, /levfin-v37-20261215-remessa-retorno/);
+  assert.match(sw, /levfin-v38-20261215-remessa-retorno-banco/);
 });
 
 test("alinhamento: célula do método não vira flex e caixas têm a mesma régua", () => {

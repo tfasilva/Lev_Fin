@@ -1003,13 +1003,24 @@
         return `${base}${date ? ` - ${dateShort(date)}` : ""}`;
       }
 
+      /* Método registrado aparece no relatório mesmo quando a
+         situação não exige método (ex.: retorno sincronizado marca
+         Remessa + data e Autorizado/Pago — Thiago quer ver qual
+         remessa foi selecionada, fora do Pendente). Sem método
+         registrado e situação que não exige: continua não se aplica. */
+      function paymentShowsRemittance(payment) {
+        if (statusRequiresRemittance(payment.status)) return true;
+        const type = paymentRemittanceType(payment);
+        return !isPendingMethod(type) && Boolean(getRemittanceMethodConfig(type));
+      }
+
       /* Grupo da tela: dia + situação + método no banco (+ Pix/Boleto
          do manual, + data da remessa quando o método pede data).
          É a mesma separação do WhatsApp/PDF: cada grupo fecha com a
          sua linha de subtotal, separando do grupo seguinte. */
       function paymentGroupKey(payment) {
         const date = payment.dueDate || "";
-        if (!statusRequiresRemittance(payment.status)) return `${date}__${payment.status}__none`;
+        if (!paymentShowsRemittance(payment)) return `${date}__${payment.status}__none`;
         const type = paymentRemittanceType(payment) || "";
         const remDate = methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
         return `${date}__${payment.status}__${type}${manualTypeSuffix(payment)}__${remDate}`;
@@ -2085,7 +2096,7 @@
           const originalIndex = company.payments.indexOf(payment);
           const statusCfg = getStatusConfig(payment.status);
           const remType = paymentRemittanceType(payment);
-          const needsRemittance = statusRequiresRemittance(statusCfg.id);
+          const needsRemittance = paymentShowsRemittance(payment);
           const hidesDate = !needsRemittance || !methodRequiresDate(remType);
           const remClass = (hidesDate && remType !== "manual") ? "remittance-cell" : "remittance-cell has-date";
           const isFirstOfDate = index === 0 || paymentsToRender[index - 1].dueDate !== payment.dueDate;
@@ -2955,13 +2966,13 @@
             /* Método com ícone e formato exato do manual
                ("📝 Lançamento Manual - Por Pix/Boleto"), como no
                relatório do WhatsApp. */
-            const methodConfig = statusRequiresRemittance(payment.status)
+            const methodConfig = paymentShowsRemittance(payment)
               ? getRemittanceMethodConfig(paymentRemittanceType(payment)) : null;
             const remittanceDate = methodConfig && methodConfig.requiresDate
               ? paymentRemittanceDate(payment) : "";
             const methodText = methodConfig
               ? `${methodConfig.label}${manualTypeSuffix(payment)}${remittanceDate ? ` - ${dateBR(remittanceDate)}` : ""}`
-              : statusRequiresRemittance(payment.status)
+              : paymentShowsRemittance(payment)
                 ? PENDING_METHOD_LABEL
                 : `${getStatusConfig(payment.status).label || statusLabel(payment)} (não se aplica)`;
             return `
@@ -2978,7 +2989,7 @@
           /* Total do dia só com mais de um método/grupo, como no
              WhatsApp: com um único grupo ele só repetiria o subtotal. */
           const methodGroupCount = new Set(payments.map((payment) => {
-            const needsRemittance = statusRequiresRemittance(payment.status);
+            const needsRemittance = paymentShowsRemittance(payment);
             const type = needsRemittance ? paymentRemittanceType(payment) : "";
             const remittanceDate = needsRemittance && methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
             return `${payment.status}_${type}${manualTypeSuffix(payment)}_${remittanceDate}`;
@@ -3486,10 +3497,10 @@
         const focus = byDate.find((day) => day.date === focusDate);
         const items = focus ? [
           ...focus.payments.map((payment) => {
-            const methodConfig = statusRequiresRemittance(payment.status)
+            const methodConfig = paymentShowsRemittance(payment)
               ? getRemittanceMethodConfig(paymentRemittanceType(payment)) : null;
             const methodLabel = methodConfig ? methodConfig.label.replace(/^\S+\s+/, "") + manualTypeSuffix(payment)
-              : statusRequiresRemittance(payment.status) ? PENDING_METHOD_LABEL : "";
+              : paymentShowsRemittance(payment) ? PENDING_METHOD_LABEL : "";
             const statusLabel = getStatusConfig(payment.status).label.replace(/^\S+\s+/, "");
             return {
               cents: Core.amountCentsOf(payment),
@@ -3815,8 +3826,8 @@
               getStatusConfig(payment.status).label || payment.status || "",
               ensureDetailParts(payment).supplier || "",
               payment.history || "",
-              statusRequiresRemittance(payment.status) ? remittanceLabel(payment) : "",
-              statusRequiresRemittance(payment.status) && !isPendingMethod(paymentRemittanceType(payment)) ? dateBR(paymentRemittanceDate(payment)) : ""
+              paymentShowsRemittance(payment) ? remittanceLabel(payment) : "",
+              paymentShowsRemittance(payment) && !isPendingMethod(paymentRemittanceType(payment)) ? dateBR(paymentRemittanceDate(payment)) : ""
             ]);
           });
         });
@@ -4882,7 +4893,13 @@
           updateBarcode();
         }
 
-        /* Arquivo retorno Bradesco (CNAB 240): selecionar ou arrastar lê
+        /* Remessa|Retorno: o banco é detectado automaticamente pelo
+           código no header do arquivo (caminho principal); a caixa
+           dentro da janela, montada do registro do núcleo, permite
+           escolher manualmente como alternativa/confirmação. Hoje só
+           Bradesco (CNAB 240) tem leitura mapeada; banco detectado
+           sem layout mapeado avisa sem fingir leitura, e banco novo
+           entra no registro quando o layout dele for mapeado. Selecionar ou arrastar lê
            e organiza lançamento a lançamento, com ícones/cores por
            situação, para conferir erro de processamento. É só leitura
            de conferência: nada grava em lançamento/histórico/backup.
@@ -4895,12 +4912,50 @@
         const returnFileStatus = $("returnFileStatus");
         const returnFileResults = $("returnFileResults");
         const returnFileClearButton = $("returnFileClearButton");
+        const returnBankSelect = $("returnBankSelect");
+        const returnBankHint = $("returnBankHint");
+        const returnDropZoneHint = $("returnDropZoneHint");
+        const returnViewCardsButton = $("returnViewCardsButton");
+        const returnViewListButton = $("returnViewListButton");
+        const returnDueAscButton = $("returnDueAscButton");
+        const returnDueDescButton = $("returnDueDescButton");
+        const returnDueFilterSelect = $("returnDueFilterSelect");
         bindQuickDialogClose(returnFileDialog, $("closeReturnFileButton"));
         if ($("openReturnFileButton")) $("openReturnFileButton").addEventListener("click", () => {
           openQuickDialog(returnFileDialog);
           if (returnDropZone) returnDropZone.focus();
         });
         if (returnDropZone && returnFileInput && returnFileStatus) {
+          /* Caixa do banco montada do registro do núcleo: cadastrar
+             um banco mapeado lá faz ele aparecer aqui sozinho. A
+             opção desativada deixa claro que banco sem layout
+             mapeado ainda não lê arquivo — sem prometer leitura. */
+          const returnBanks = Core.listRemessaRetornoBanks();
+          if (returnBankSelect && returnBanks.length) {
+            returnBankSelect.innerHTML =
+              `<option value="auto">Automático — detectar pelo arquivo</option>` +
+              returnBanks.map((bank) =>
+                `<option value="${escapeHTML(bank.id)}"${bank.mapped ? "" : " disabled"}>${escapeHTML(bank.label)}${bank.mapped ? "" : " — layout ainda não mapeado"}</option>`
+              ).join("") +
+              `<option value="" disabled>Outros bancos — em breve, quando o layout for mapeado</option>`;
+            returnBankSelect.value = "auto";
+          }
+          /* null = automático (detectar pelo arquivo, caminho
+             principal); banco = escolha manual na caixa. */
+          const selectedReturnBank = () =>
+            returnBanks.find((bank) => returnBankSelect && bank.id === returnBankSelect.value) || null;
+          const refreshReturnBankHint = () => {
+            const bank = selectedReturnBank();
+            const mappedNames = returnBanks.filter((entry) => entry.mapped)
+              .map((entry) => `${entry.name} (${entry.layout})`).join(", ");
+            if (returnBankHint) returnBankHint.textContent = bank
+              ? `Banco escolhido manualmente: ${bank.name} (${bank.code}). Se o arquivo for de outro banco, a janela avisa; volte para "Automático" para detectar pelo arquivo.`
+              : `Automático: o banco é detectado pelo código no arquivo. Por ora, só ${mappedNames} tem leitura mapeada; banco detectado sem layout mapeado não é lido.`;
+            if (returnDropZoneHint) returnDropZoneHint.textContent = bank
+              ? `${bank.name} (${bank.layout}): remessa, retorno ou títulos DDA. Leitura de conferência; baixa só com a sua confirmação no botão de sincronizar.`
+              : `O banco é detectado pelo arquivo (por ora, leitura mapeada só de ${mappedNames}): remessa, retorno ou títulos DDA. Leitura de conferência; baixa só com a sua confirmação no botão de sincronizar.`;
+          };
+          refreshReturnBankHint();
           const formatReturnFileSize = (bytes) => {
             if (!Number.isFinite(bytes) || bytes < 0) return "";
             if (bytes < 1024) return `${bytes} B`;
@@ -4914,9 +4969,18 @@
             dda: { icon: "📬", badge: "is-info" },
             "sem-ocorrencia": { icon: "⚠️", badge: "" }
           };
-          let lastReturnReading = null;
+          let lastReturnEntries = [];
+          /* Cards (sintética, padrão) ou Lista (analítica): a escolha
+             vale para remessa, retorno e DDA, em todos os arquivos. */
+          let returnViewMode = "cards";
+          /* Separado por vencimento: ordenação menor→maior (padrão)
+             ou maior→menor, e filtro por um vencimento específico. */
+          let returnDueSort = "asc";
+          let returnDueFilter = "";
           const clearReturnReading = () => {
-            lastReturnReading = null;
+            lastReturnEntries = [];
+            returnDueFilter = "";
+            if (returnDueFilterSelect) returnDueFilterSelect.value = "";
             returnFileStatus.textContent = "Nenhum arquivo selecionado.";
             if (returnFileResults) {
               returnFileResults.innerHTML = "";
@@ -4924,13 +4988,88 @@
             }
             if (returnFileClearButton) returnFileClearButton.classList.add("hidden");
           };
-          const renderReturnReading = (reading) => {
-            if (!returnFileResults) return;
+          if (returnBankSelect) returnBankSelect.addEventListener("change", () => {
+            /* Trocar o banco limpa a leitura anterior: resultado de um
+               banco nunca fica exibido como se fosse de outro. */
+            returnFileInput.value = "";
+            clearReturnReading();
+            refreshReturnBankHint();
+            const bank = selectedReturnBank();
+            returnFileStatus.textContent = bank
+              ? `Banco selecionado manualmente: ${bank.name} (${bank.code}). Nenhum arquivo selecionado.`
+              : "Detecção automática do banco pelo arquivo. Nenhum arquivo selecionado.";
+          });
+          /* Vários arquivos de uma vez: cada um identificado (nome,
+             banco detectado/escolhido, remessa/retorno/DDA) e separado
+             na visualização, com totais e erros do próprio arquivo —
+             lançamentos de arquivos diferentes nunca se misturam. */
+          const returnFileKindLabel = (reading) => {
+            if (!reading.ok) return "⛔ Não lido";
+            const onlyDDA = reading.totals.ddaCount &&
+              reading.totals.ddaCount === reading.totals.count;
+            if (onlyDDA) return "📬 DDA — títulos capturados";
+            return reading.kind === "remessa" ? "📤 Remessa" : "📥 Retorno";
+          };
+          const returnFileHeaderHtml = (entry) => {
+            const reading = entry.reading;
+            const bankNote = reading.bankName
+              ? `🏦 ${reading.bankName} (${reading.detectedBankCode || reading.bank})${reading.detection === "automatica" ? " — detectado automaticamente" : " — escolhido manualmente"}`
+              : reading.detectedBankCode
+                ? `🏦 Banco ${reading.detectedBankCode} detectado — sem leitura mapeada`
+                : "🏦 Banco não detectado";
+            const meta = [
+              returnFileKindLabel(reading), bankNote,
+              reading.generatedDate ? `📅 ${Core.dateBR(reading.generatedDate)}` : "",
+              entry.sizeLabel || "",
+              reading.ok ? `${reading.totals.count} lançamento(s) · ${formatCentsBR(reading.totals.totalCents)}` : ""
+            ].filter(Boolean).map((part) => `<span>${escapeHTML(part)}</span>`).join("");
+            return `<div class="return-file-head">
+              <strong class="return-file-name">📄 ${escapeHTML(entry.fileName)}</strong>
+              <div class="return-file-meta">${meta}</div>
+            </div>`;
+          };
+          const computeReturnMatches = () => {
+            /* Correspondência com as parcelas considerando TODOS os
+               arquivos juntos: cada parcela casa uma vez só, mesmo se
+               o mesmo lançamento aparecer em dois arquivos. */
+            const matchCompanies = (state.draft.companies || []).map((company) => ({
+              name: company.name,
+              payments: (company.payments || []).map((payment) => ({
+                ...payment, statusKind: statusCountAs(payment.status)
+              }))
+            }));
+            const flatItems = [];
+            const flatKeys = [];
+            lastReturnEntries.forEach((entry, fileIndex) => {
+              if (!entry.reading.ok) return;
+              entry.reading.items.forEach((item, itemIndex) => {
+                flatItems.push(item);
+                flatKeys.push(`${fileIndex}:${itemIndex}`);
+              });
+            });
+            const flatMatches = Core.matchReturnItemsToPayments(flatItems, matchCompanies);
+            const matchesByKey = {};
+            flatKeys.forEach((key, flatIndex) => {
+              if (!flatMatches[flatIndex]) return;
+              const match = flatMatches[flatIndex];
+              /* Já Autorizada/Paga mas ainda no método Pendente: ainda
+                 dá para sincronizar e selecionar Remessa + data, sem
+                 duplicar a situação. */
+              if ((match.state === "already-authorized" || match.state === "already-paid")) {
+                const payment = matchCompanies[match.companyIndex]?.payments[match.paymentIndex];
+                if (payment && isPendingMethod(paymentRemittanceType(payment))) {
+                  match.state = "matched";
+                }
+              }
+              matchesByKey[key] = match;
+            });
+            return { matchCompanies, matchesByKey };
+          };
+          const renderReturnFileSection = (entry, fileIndex, matchCompanies, matchesByKey) => {
+            const reading = entry.reading;
             if (!reading.ok) {
-              returnFileResults.innerHTML =
-                `<div class="return-banner is-erro"><span class="return-banner-icon">⛔</span><div><strong>Não deu para ler este arquivo.</strong><br>${escapeHTML(reading.error)}</div></div>`;
-              returnFileResults.classList.remove("hidden");
-              return;
+              return `<section class="return-file-section is-erro">${returnFileHeaderHtml(entry)}
+                <div class="return-banner is-erro"><span class="return-banner-icon">⛔</span><div><strong>Não deu para ler este arquivo.</strong><br>${escapeHTML(reading.error)}</div></div></section>`;
             }
             const totals = reading.totals;
             const isRemessa = reading.kind === "remessa";
@@ -4963,18 +5102,63 @@
                 `${totals.pendingCount} · ${formatCentsBR(totals.pendingCents)}`,
                 isRemessa ? "Enviados na remessa" : "Sem ocorrência — conferir") : ""
             ].join("");
-            /* Erros primeiro: é o que ele abre o arquivo para ver. */
-            lastReturnReading = reading;
-            const matchCompanies = (state.draft.companies || []).map((company) => ({
-              name: company.name,
-              payments: (company.payments || []).map((payment) => ({
-                ...payment, statusKind: statusCountAs(payment.status)
-              }))
-            }));
-            const matches = Core.matchReturnItemsToPayments(reading.items, matchCompanies);
-            const ordered = reading.items.map((item, itemIndex) => ({ item, itemIndex }))
-              .sort((a, b) => (a.item.status === "erro" ? 0 : 1) - (b.item.status === "erro" ? 0 : 1));
-            const itemsHtml = ordered.map(({ item, itemIndex }) => {
+            /* Erros primeiro dentro do arquivo: é o que ele abre para ver. */
+            const syncHtmlFor = (item, itemIndex) => {
+              const match = matchesByKey[`${fileIndex}:${itemIndex}`];
+              let syncHtml = "";
+              if (item.syncAction && match) {
+                if (match.state === "matched") {
+                  const companyName = matchCompanies[match.companyIndex]?.name || "";
+                  const label = item.syncAction === "remessa"
+                    ? "🔄 Sincronizar Remessa no relatório"
+                    : item.syncAction === "baixa"
+                      ? "🔄 Validar e colocar Pago" : "🔄 Sincronizar como Autorizado";
+                  const effect = item.syncAction === "remessa"
+                    ? "sai do Pendente, método <strong>Remessa</strong>, data da remessa = vencimento (situação não muda)"
+                    : `método <strong>Remessa</strong>, data da remessa = vencimento, situação <strong>${item.syncAction === "baixa" ? "Pago" : "Autorizado"}</strong>`;
+                  syncHtml = `<div class="return-sync"><span>🔎 Parcela encontrada no levantamento${companyName ? ` (${escapeHTML(companyName)})` : ""}. Ao confirmar: ${effect}.</span><button class="button small primary" type="button" data-return-sync="${fileIndex}:${itemIndex}">${label}</button></div>`;
+                } else if (match.state === "already-remessa") {
+                  syncHtml = `<div class="return-sync"><span>✅ Parcela já está com Remessa selecionada (data = vencimento) — sem duplicar.</span></div>`;
+                } else if (match.state === "already-paid") {
+                  syncHtml = `<div class="return-sync"><span>✅ Parcela encontrada e já baixada (Pago) — sem duplicar.</span></div>`;
+                } else if (match.state === "already-authorized") {
+                  syncHtml = `<div class="return-sync"><span>✅ Parcela encontrada e já está Autorizada.</span></div>`;
+                } else if (match.state === "ambiguous") {
+                  syncHtml = `<div class="return-sync"><span>⚠️ Mais de uma parcela parecida no levantamento — sem sincronizar, confira manualmente.</span></div>`;
+                } else {
+                  syncHtml = `<div class="return-sync"><span>🔎 Parcela não encontrada no levantamento — só conferência.</span></div>`;
+                }
+              }
+              return syncHtml;
+            };
+            /* Agrupa por vencimento dentro do arquivo: grupos na
+               ordem escolhida (sem vencimento sempre por último),
+               erro primeiro dentro do mesmo vencimento, filtro
+               aplicado antes de agrupar. */
+            const dueGroups = (() => {
+              const byDue = new Map();
+              reading.items.forEach((item, itemIndex) => {
+                const due = item.dueDate || "";
+                if (returnDueFilter && due !== returnDueFilter) return;
+                if (!byDue.has(due)) byDue.set(due, []);
+                byDue.get(due).push({ item, itemIndex });
+              });
+              const direction = returnDueSort === "desc" ? -1 : 1;
+              return [...byDue.entries()]
+                .sort(([a], [b]) => !a ? 1 : !b ? -1 : direction * a.localeCompare(b))
+                .map(([dueDate, entries]) => ({
+                  dueDate,
+                  entries: entries.sort((a, b) =>
+                    (a.item.status === "erro" ? 0 : 1) - (b.item.status === "erro" ? 0 : 1)),
+                  totalCents: entries.reduce((sum, e) => sum + e.item.amountCents, 0),
+                  errorCount: entries.filter((e) => e.item.status === "erro").length
+                }));
+            })();
+            const dueGroupLabel = (group) => group.dueDate
+              ? `📅 Vencimento ${Core.dateBR(group.dueDate)}` : "📅 Sem vencimento";
+            const dueGroupSummary = (group) =>
+              `${group.entries.length} lançamento(s) · ${formatCentsBR(group.totalCents)}${group.errorCount ? ` · ⛔ ${group.errorCount} com erro` : ""}`;
+            const itemCardHtml = ({ item, itemIndex }) => {
               const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
               const meta = [
                 `🏷️ ${item.typeLabel}${item.formLabel ? ` · ${item.formLabel}` : ""}`,
@@ -4987,24 +5171,7 @@
                 ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
                     `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
                 : "";
-              const match = matches[itemIndex];
-              let syncHtml = "";
-              if (item.syncAction && match) {
-                if (match.state === "matched") {
-                  const companyName = matchCompanies[match.companyIndex]?.name || "";
-                  const label = item.syncAction === "baixa"
-                    ? "🔄 Sincronizar baixa (Pago)" : "🔄 Sincronizar como Autorizado";
-                  syncHtml = `<div class="return-sync"><span>🔎 Parcela encontrada no levantamento${companyName ? ` (${escapeHTML(companyName)})` : ""}.</span><button class="button small primary" type="button" data-return-sync="${itemIndex}">${label}</button></div>`;
-                } else if (match.state === "already-paid") {
-                  syncHtml = `<div class="return-sync"><span>✅ Parcela encontrada e já baixada (Pago) — sem duplicar.</span></div>`;
-                } else if (match.state === "already-authorized") {
-                  syncHtml = `<div class="return-sync"><span>✅ Parcela encontrada e já está Autorizada.</span></div>`;
-                } else if (match.state === "ambiguous") {
-                  syncHtml = `<div class="return-sync"><span>⚠️ Mais de uma parcela parecida no levantamento — sem sincronizar, confira manualmente.</span></div>`;
-                } else {
-                  syncHtml = `<div class="return-sync"><span>🔎 Parcela não encontrada no levantamento — só conferência.</span></div>`;
-                }
-              }
+              const syncHtml = syncHtmlFor(item, itemIndex);
               return `<article class="return-item is-${escapeHTML(item.status)}">
                 <div class="return-item-head">
                   <span class="return-item-name">${escapeHTML(item.name || "Favorecido não informado")}</span>
@@ -5015,41 +5182,122 @@
                 ${occurrences}
                 ${syncHtml}
               </article>`;
-            }).join("");
+            };
+            /* Lista analítica: mesmas informações dos cards, em
+               colunas alinhadas; sincronizar continua na linha. */
+            const itemRowHtml = ({ item, itemIndex }) => {
+              const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
+              const occurrences = item.occurrences.length
+                ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
+                    `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
+                : "";
+              return `<tr class="is-${escapeHTML(item.status)}">
+                <td class="return-list-name">${escapeHTML(item.name || "Favorecido não informado")}${item.documentRef ? `<br><span>🔖 ${escapeHTML(item.documentRef)}</span>` : ""}</td>
+                <td class="return-list-amount">${escapeHTML(formatCentsBR(item.amountCents))}</td>
+                <td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}</td>
+                <td class="return-list-date">${item.paymentDate ? escapeHTML(Core.dateBR(item.paymentDate)) : "—"}</td>
+                <td>${escapeHTML(item.typeLabel)}${item.formLabel ? `<br>${escapeHTML(item.formLabel)}` : ""}${item.lot ? `<br>Lote ${escapeHTML(item.lot)}` : ""}</td>
+                <td><span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span>${occurrences}${syncHtmlFor(item, itemIndex)}</td>
+                <td class="return-list-file">${escapeHTML(entry.fileName)}</td>
+              </tr>`;
+            };
+            const filterEmptyHtml = dueGroups.length ? "" :
+              `<p class="return-filter-empty">Nenhum lançamento neste vencimento neste arquivo (filtro ativo).</p>`;
+            const itemsHtml = filterEmptyHtml + dueGroups.map((group) =>
+              `<div class="return-due-group-head"><strong>${escapeHTML(dueGroupLabel(group))}</strong><span>${escapeHTML(dueGroupSummary(group))}</span></div>` +
+              group.entries.map(itemCardHtml).join("")).join("");
+            const rowsHtml = dueGroups.map((group) =>
+              `<tr class="return-due-group-row"><td colspan="7">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
+              group.entries.map(itemRowHtml).join("")).join("");
+            const listHtml = dueGroups.length ? `<div class="return-list-wrap"><table class="return-list">
+              <thead><tr><th>Fornecedor/Favorecido</th><th class="return-list-amount">Valor</th><th>Vencimento</th><th>Pagamento</th><th>Tipo</th><th>Situação/Ocorrência</th><th>Arquivo</th></tr></thead>
+              <tbody>${rowsHtml}</tbody></table></div>` : filterEmptyHtml;
             const warnings = reading.warnings.filter((warning) =>
               !warning.startsWith("Este arquivo é a remessa"));
             const warningsHtml = warnings.length
               ? `<ul class="return-warnings">${warnings.map((warning) => `<li>⚠️ ${escapeHTML(warning)}</li>`).join("")}</ul>`
               : "";
-            returnFileResults.innerHTML = `
+            return `<section class="return-file-section${totals.errorCount ? " is-erro" : ""}">${returnFileHeaderHtml(entry)}
               <div class="return-banner ${bannerClass}"><span class="return-banner-icon">${bannerIcon}</span>
                 <div><strong>${escapeHTML(bannerTitle)}</strong><br>${escapeHTML(bannerText)}</div></div>
               <div class="return-summary">${cards}</div>
-              <div class="return-items">${itemsHtml}</div>
-              ${warningsHtml}`;
+              ${returnViewMode === "list" ? listHtml : `<div class="return-items">${itemsHtml}</div>`}
+              ${warningsHtml}</section>`;
+          };
+          const refreshReturnDueFilterOptions = () => {
+            if (!returnDueFilterSelect) return;
+            const counts = new Map();
+            lastReturnEntries.forEach((entry) => {
+              if (!entry.reading.ok) return;
+              entry.reading.items.forEach((item) => {
+                if (item.dueDate) counts.set(item.dueDate, (counts.get(item.dueDate) || 0) + 1);
+              });
+            });
+            const dates = [...counts.keys()].sort();
+            if (returnDueFilter && !counts.has(returnDueFilter)) returnDueFilter = "";
+            returnDueFilterSelect.innerHTML =
+              `<option value="">Todos os vencimentos</option>` +
+              dates.map((due) =>
+                `<option value="${escapeHTML(due)}">${escapeHTML(Core.dateBR(due))} (${counts.get(due)})</option>`).join("");
+            returnDueFilterSelect.value = returnDueFilter;
+          };
+          const renderReturnReadings = () => {
+            if (!returnFileResults) return;
+            refreshReturnDueFilterOptions();
+            const { matchCompanies, matchesByKey } = computeReturnMatches();
+            const sections = lastReturnEntries.map((entry, fileIndex) =>
+              renderReturnFileSection(entry, fileIndex, matchCompanies, matchesByKey)).join("");
+            const overall = lastReturnEntries.length > 1
+              ? `<div class="return-banner is-info"><span class="return-banner-icon">🗂️</span><div><strong>${lastReturnEntries.length} arquivo(s), separados abaixo.</strong><br>Cada arquivo com sua identificação, seus totais e seus erros — lançamentos não se misturam entre arquivos.</div></div>`
+              : "";
+            returnFileResults.innerHTML = overall + sections;
             returnFileResults.classList.remove("hidden");
           };
-          const readReturnFile = async (file) => {
-            if (!file) { clearReturnReading(); return; }
-            const size = formatReturnFileSize(file.size);
-            returnFileStatus.textContent = `Lendo ${file.name}${size ? ` (${size})` : ""}…`;
+          const readReturnFiles = async (files) => {
+            const list = Array.from(files || []).filter(Boolean);
+            if (!list.length) { clearReturnReading(); return; }
+            returnFileStatus.textContent = list.length === 1
+              ? `Lendo ${list[0].name}…` : `Lendo ${list.length} arquivos…`;
             if (returnFileClearButton) returnFileClearButton.classList.remove("hidden");
-            try {
-              /* CNAB vem em Windows-1252 (acentos); UTF-8 também é
-                 aceito porque os campos posicionais são ASCII. */
-              const buffer = await file.arrayBuffer();
-              let text;
-              try { text = new TextDecoder("windows-1252").decode(buffer); }
-              catch (_) { text = new TextDecoder().decode(buffer); }
-              const reading = Core.parseBradescoReturnFile(text);
-              returnFileStatus.textContent = reading.ok
-                ? `${file.name}${size ? ` (${size})` : ""} — ${reading.kindLabel} Bradesco${reading.generatedDate ? ` de ${Core.dateBR(reading.generatedDate)}` : ""}, ${reading.totals.count} lançamento(s). Leitura de conferência, nada gravado.`
-                : `${file.name}${size ? ` (${size})` : ""} — não foi possível ler como retorno Bradesco.`;
-              renderReturnReading(reading);
-            } catch (error) {
-              returnFileStatus.textContent = "Não foi possível abrir este arquivo no navegador. Tente selecionar de novo.";
-              renderReturnReading({ ok: false, error: "O navegador não conseguiu ler o arquivo selecionado." });
+            const bank = selectedReturnBank();
+            const entries = [];
+            for (const file of list) {
+              const sizeLabel = formatReturnFileSize(file.size);
+              try {
+                /* CNAB vem em Windows-1252 (acentos); UTF-8 também é
+                   aceito porque os campos posicionais são ASCII. */
+                const buffer = await file.arrayBuffer();
+                let text;
+                try { text = new TextDecoder("windows-1252").decode(buffer); }
+                catch (_) { text = new TextDecoder().decode(buffer); }
+                entries.push({ fileName: file.name, sizeLabel,
+                  reading: Core.parseRemessaRetornoFile(text, bank ? bank.id : "auto") });
+              } catch (error) {
+                entries.push({ fileName: file.name, sizeLabel,
+                  reading: { ok: false, bank: "", bankName: "", detectedBankCode: "",
+                    detection: bank ? "manual" : "automatica", generatedDate: "",
+                    items: [], warnings: [], totals: { count: 0, totalCents: 0 },
+                    error: "O navegador não conseguiu ler este arquivo selecionado." } });
+              }
             }
+            lastReturnEntries = entries;
+            /* Leitura nova abre alinhada do menor para o maior
+               vencimento, sem filtro; ele inverte/filtra depois. */
+            returnDueSort = "asc";
+            returnDueFilter = "";
+            refreshReturnDueSortButtons();
+            const readCount = entries.filter((entry) => entry.reading.ok).length;
+            const itemCount = entries.reduce((sum, entry) =>
+              sum + (entry.reading.ok ? entry.reading.totals.count : 0), 0);
+            const errorCount = entries.reduce((sum, entry) =>
+              sum + (entry.reading.ok ? entry.reading.totals.errorCount : 0), 0);
+            returnFileStatus.textContent =
+              `${entries.length} arquivo(s): ${readCount} lido(s)` +
+              `${readCount < entries.length ? `, ${entries.length - readCount} não lido(s)` : ""}` +
+              `, ${itemCount} lançamento(s) no total` +
+              `${errorCount ? `, ${errorCount} com erro/rejeição` : ""}. ` +
+              "Cada arquivo separado abaixo, com sua identificação e seus totais. Leitura de conferência, nada gravado.";
+            renderReturnReadings();
           };
           returnDropZone.addEventListener("click", () => returnFileInput.click());
           returnDropZone.addEventListener("keydown", (event) => {
@@ -5059,7 +5307,8 @@
             }
           });
           returnFileInput.addEventListener("change", () => {
-            readReturnFile(returnFileInput.files && returnFileInput.files[0]);
+            const files = returnFileInput.files;
+            readReturnFiles(files).finally(() => { returnFileInput.value = ""; });
           });
           ["dragenter", "dragover"].forEach((name) => returnDropZone.addEventListener(name, (event) => {
             event.preventDefault();
@@ -5070,40 +5319,90 @@
             returnDropZone.classList.remove("is-dragover");
           }));
           returnDropZone.addEventListener("drop", (event) => {
-            const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
-            readReturnFile(file || null);
+            readReturnFiles(event.dataTransfer && event.dataTransfer.files);
           });
           if (returnFileClearButton) returnFileClearButton.addEventListener("click", () => {
             returnFileInput.value = "";
             clearReturnReading();
             returnDropZone.focus();
           });
+          const setReturnViewMode = (mode) => {
+            returnViewMode = mode === "list" ? "list" : "cards";
+            if (returnViewCardsButton) {
+              returnViewCardsButton.classList.toggle("is-active", returnViewMode === "cards");
+              returnViewCardsButton.setAttribute("aria-pressed", String(returnViewMode === "cards"));
+            }
+            if (returnViewListButton) {
+              returnViewListButton.classList.toggle("is-active", returnViewMode === "list");
+              returnViewListButton.setAttribute("aria-pressed", String(returnViewMode === "list"));
+            }
+            if (lastReturnEntries.length) renderReturnReadings();
+          };
+          if (returnViewCardsButton) returnViewCardsButton.addEventListener("click", () => setReturnViewMode("cards"));
+          if (returnViewListButton) returnViewListButton.addEventListener("click", () => setReturnViewMode("list"));
+          const refreshReturnDueSortButtons = () => {
+            if (returnDueAscButton) {
+              returnDueAscButton.classList.toggle("is-active", returnDueSort === "asc");
+              returnDueAscButton.setAttribute("aria-pressed", String(returnDueSort === "asc"));
+            }
+            if (returnDueDescButton) {
+              returnDueDescButton.classList.toggle("is-active", returnDueSort === "desc");
+              returnDueDescButton.setAttribute("aria-pressed", String(returnDueSort === "desc"));
+            }
+          };
+          const setReturnDueSort = (sort) => {
+            returnDueSort = sort === "desc" ? "desc" : "asc";
+            refreshReturnDueSortButtons();
+            if (lastReturnEntries.length) renderReturnReadings();
+          };
+          if (returnDueAscButton) returnDueAscButton.addEventListener("click", () => setReturnDueSort("asc"));
+          if (returnDueDescButton) returnDueDescButton.addEventListener("click", () => setReturnDueSort("desc"));
+          if (returnDueFilterSelect) returnDueFilterSelect.addEventListener("change", () => {
+            returnDueFilter = returnDueFilterSelect.value || "";
+            if (lastReturnEntries.length) renderReturnReadings();
+          });
           /* Sincronizar com a parcela encontrada: só com confirmação
              dele, nunca automático; já baixada não baixa de novo. */
           if (returnFileResults) returnFileResults.addEventListener("click", async (event) => {
             const button = event.target.closest("[data-return-sync]");
-            if (!button || !lastReturnReading) return;
-            const item = lastReturnReading.items[Number(button.dataset.returnSync)];
+            if (!button || !lastReturnEntries.length) return;
+            const [fileIndex, itemIndex] = String(button.dataset.returnSync)
+              .split(":").map(Number);
+            const entry = lastReturnEntries[fileIndex];
+            const item = entry && entry.reading.ok
+              ? entry.reading.items[itemIndex] : null;
             if (!item || !item.syncAction) return;
-            const matchCompanies = (state.draft.companies || []).map((company) => ({
-              payments: (company.payments || []).map((payment) => ({
-                ...payment, statusKind: statusCountAs(payment.status)
-              }))
-            }));
-            const match = Core.matchReturnItemsToPayments(
-              lastReturnReading.items, matchCompanies)[Number(button.dataset.returnSync)];
+            const { matchesByKey } = computeReturnMatches();
+            const match = matchesByKey[`${fileIndex}:${itemIndex}`];
             if (!match || match.state !== "matched") {
-              renderReturnReading(lastReturnReading);
+              renderReturnReadings();
               return;
             }
             const company = state.draft.companies[match.companyIndex];
             const payment = company.payments[match.paymentIndex];
             const isBaixa = item.syncAction === "baixa";
+            const isRemessaSync = item.syncAction === "remessa";
+            /* Desenho do Thiago (15/12/2026): ao ler a REMESSA, a
+               parcela (cadastrada por dia) sai do método Pendente e
+               seleciona Remessa + data da remessa = vencimento no
+               relatório, sem mudar a situação. O RETORNO vem depois:
+               débito efetuado valida Pago (inclusão = Autorizado).
+               Tudo mostrado aqui e só grava com a confirmação dele. */
+            const remittanceDateISO = payment.dueDate || item.dueDate || "";
+            const currentStatusLabel = getStatusConfig(payment.status).label || payment.status;
+            const occurrenceText = item.occurrences.map((occ) => `${occ.code} — ${occ.label}`).join("; ");
             const ok = window.confirm(
-              `${isBaixa ? "Dar baixa (Pago)" : "Marcar como Autorizado"} nesta parcela do levantamento?\n\n` +
+              `Sincronizar esta parcela do levantamento com o retorno?\n\n` +
               `${payment.description || item.name} · ${formatCentsBR(item.amountCents)}` +
               `${payment.dueDate ? ` · vencimento ${Core.dateBR(payment.dueDate)}` : ""}\n` +
-              `Empresa: ${company.name || ""}\n\n` +
+              `Empresa: ${company.name || ""}\nArquivo: ${entry.fileName}\n` +
+              `${occurrenceText ? `Ocorrência: ${occurrenceText}\n` : ""}\n` +
+              "O que será alterado:\n" +
+              (isRemessaSync
+                ? `• Situação: mantém ${currentStatusLabel} (remessa não autoriza nem paga)\n`
+                : `• Situação: ${currentStatusLabel} → ${isBaixa ? "Pago" : "Autorizado"}\n`) +
+              `• Método no banco: ${remittanceLabel(payment)} → Remessa (sai do Pendente)\n` +
+              `• Data da remessa: ${remittanceDateISO ? Core.dateBR(remittanceDateISO) : "—"} (= vencimento)\n\n` +
               "Cancelar não altera nada.");
             if (!ok) return;
             button.disabled = true;
@@ -5111,21 +5410,27 @@
               let paidAtISO = item.paymentDate
                 ? new Date(`${item.paymentDate}T12:00:00`).toISOString()
                 : new Date().toISOString();
-              if (isBaixa && isExternalItem(payment) && hasExternalParcels()) {
+              if (!isRemessaSync && isBaixa && isExternalItem(payment) && hasExternalParcels()) {
                 const result = await settleExternalItem(payment, "pagar", "baixar");
                 if (!result) { button.disabled = false; return; }
                 paidAtISO = result.paidAtISO || paidAtISO;
               }
-              payment.status = statusIdForKind(isBaixa ? "paid" : "authorized",
-                isBaixa ? "paid" : "authorized");
-              if (isBaixa) payment.paidAt = paidAtISO;
-              payment.remittanceType = "";
-              payment.remittanceDate = "";
+              if (!isRemessaSync) {
+                payment.status = statusIdForKind(isBaixa ? "paid" : "authorized",
+                  isBaixa ? "paid" : "authorized");
+                if (isBaixa) payment.paidAt = paidAtISO;
+              }
+              payment.remittanceType = "standard";
+              payment.remittanceDate = remittanceDateISO;
               payment.manualType = "";
               renderPayments(); renderTabs(); renderOverview();
               updateWhatsAppPreview(); scheduleAutoSave();
-              renderReturnReading(lastReturnReading);
-              notify(isBaixa ? "Baixa sincronizada do retorno." : "Parcela sincronizada como Autorizada.");
+              renderReturnReadings();
+              notify(isRemessaSync
+                ? `Remessa selecionada no relatório: ${remittanceDateISO ? Core.dateBR(remittanceDateISO) : ""} (saiu do Pendente).`
+                : isBaixa
+                  ? `Pagamento validado pelo retorno: Remessa ${remittanceDateISO ? Core.dateBR(remittanceDateISO) : ""}, Pago.`
+                  : `Parcela sincronizada: Remessa ${remittanceDateISO ? Core.dateBR(remittanceDateISO) : ""}, Autorizada.`);
             } catch (error) {
               button.disabled = false;
               showError(error);

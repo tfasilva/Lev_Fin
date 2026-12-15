@@ -138,14 +138,14 @@ test("retorno Bradesco: janela lê e organiza com ícones/cores, sem gravar nada
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
   assert.match(html, /id="returnFileResults"/);
   assert.match(html, /nada é gravado sozinho/);
-  assert.match(app, /Core\.parseBradescoReturnFile\(text\)/);
+  assert.match(app, /Core\.parseRemessaRetornoFile\(text, bank \? bank\.id : "auto"\)/);
   assert.match(app, /file\.arrayBuffer\(\)/);
   assert.match(app, /Arquivo de remessa — ainda sem retorno do banco/);
   assert.match(app, /com erro\/rejeição no processamento/);
-  const returnBlock = app.slice(app.indexOf("Arquivo retorno Bradesco (CNAB 240)"), app.indexOf('$("newReportButton")'));
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
   // Baixa só pelo botão de sincronizar, com confirmação antes de salvar.
   assert.match(returnBlock, /data-return-sync/);
-  assert.match(returnBlock, /window\.confirm\([\s\S]*Dar baixa \(Pago\)/);
+  assert.match(returnBlock, /window\.confirm\([\s\S]*Sincronizar esta parcela/);
   assert.ok(returnBlock.indexOf("window.confirm") < returnBlock.indexOf("scheduleAutoSave()"));
   assert.doesNotMatch(returnBlock, /localStorage|indexedDB/i);
   assert.match(css, /\.return-item\.is-erro \{[^}]*var\(--red\)/);
@@ -247,4 +247,251 @@ test("retorno: BD sincroniza como autorizado, nunca como baixa", () => {
   const reading = Core.parseBradescoReturnFile(text);
   assert.equal(reading.items[0].status, "sucesso");
   assert.equal(reading.items[0].syncAction, "autorizado");
+});
+
+test("Remessa|Retorno: registro de bancos tem só Bradesco mapeado, pronto para cadastrar mais", () => {
+  const banks = Core.listRemessaRetornoBanks();
+  assert.deepEqual(banks, [{
+    id: "bradesco", code: "237", name: "Bradesco", layout: "CNAB 240",
+    mapped: true, label: "Bradesco (237) — CNAB 240"
+  }]);
+});
+
+test("Remessa|Retorno: detecta o banco automaticamente pelo header e lê", () => {
+  const text = [
+    header("2"), lotHeader("0001", "30"),
+    segmentJ("0001", 1, "BOLETO OK SINTETICO", 10000, "00"),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "BOLETO OK SINTETICO"),
+    lotTrailer("0001", 4, 10000), fileTrailer(1, 6)
+  ].join("\n");
+  assert.deepEqual(Core.detectRemessaRetornoBank(text), {
+    code: "237",
+    bank: { id: "bradesco", code: "237", name: "Bradesco", layout: "CNAB 240" },
+    mapped: true
+  });
+  for (const choice of ["auto", "", undefined]) {
+    const reading = Core.parseRemessaRetornoFile(text, choice);
+    assert.equal(reading.ok, true);
+    assert.equal(reading.detection, "automatica");
+    assert.equal(reading.detectedBankCode, "237");
+    assert.equal(reading.bankName, "Bradesco");
+    assert.equal(reading.selectedBank.id, "bradesco");
+    assert.equal(reading.totals.successCount, 1);
+    assert.equal(reading.items[0].syncAction, "baixa");
+  }
+});
+
+test("Remessa|Retorno: banco detectado sem layout mapeado avisa sem fingir leitura", () => {
+  const outroBanco = [header("2").replace(/^237/, "341")].join("\n");
+  assert.deepEqual(Core.detectRemessaRetornoBank(outroBanco),
+    { code: "341", bank: null, mapped: false });
+  const reading = Core.parseRemessaRetornoFile(outroBanco, "auto");
+  assert.equal(reading.ok, false);
+  assert.equal(reading.detection, "automatica");
+  assert.equal(reading.detectedBankCode, "341");
+  assert.match(reading.error, /Banco 341 detectado no arquivo/);
+  assert.match(reading.error, /ainda não tem leitura de remessa\/retorno mapeada/);
+  assert.match(reading.error, /o arquivo não foi lido/);
+  assert.equal(reading.items.length, 0);
+  assert.equal(reading.totals.count, 0);
+  const invalido = Core.parseRemessaRetornoFile("texto qualquer\nsem layout", "auto");
+  assert.equal(invalido.ok, false);
+  assert.match(invalido.error, /Não deu para detectar o banco/);
+  assert.equal(invalido.items.length, 0);
+});
+
+test("Remessa|Retorno: seleção manual lê, confere divergência e não promete banco não mapeado", () => {
+  const text = [
+    header("1"), lotHeader("0001", "31"),
+    segmentJ("0001", 1, "FORNECEDOR SINTETICO", 123456),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "FORNECEDOR SINTETICO"),
+    lotTrailer("0001", 4, 123456), fileTrailer(1, 6)
+  ].join("\n");
+  const manual = Core.parseRemessaRetornoFile(text, "bradesco");
+  assert.equal(manual.ok, true);
+  assert.equal(manual.detection, "manual");
+  assert.equal(manual.kind, "remessa");
+  const divergente = Core.parseRemessaRetornoFile(
+    text.replace(/^237/gm, "341"), "bradesco");
+  assert.equal(divergente.ok, false);
+  assert.match(divergente.error, /arquivo é do banco 341/);
+  assert.match(divergente.error, /banco selecionado na janela é Bradesco \(237\)/);
+  assert.match(divergente.error, /"Automático"/);
+  const naoMapeado = Core.parseRemessaRetornoFile(text, "banco-futuro");
+  assert.equal(naoMapeado.ok, false);
+  assert.match(naoMapeado.error, /ainda não tem leitura de remessa\/retorno mapeada/);
+  assert.equal(naoMapeado.items.length, 0);
+});
+
+test("Remessa|Retorno: janela com automático, caixa do banco e troca limpando a leitura", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  assert.match(html, /<span>📄 Rem\.<\/span><span>Ret\.<\/span><\/button>/);
+  assert.match(html, /aria-label="Remessa e retorno — o banco é detectado pelo arquivo"/);
+  assert.match(html, /id="returnFileTitle">📄 Remessa\|Retorno<\/h3>/);
+  assert.match(html, /banco é detectado automaticamente em cada arquivo/);
+  assert.match(html, /<option value="auto" selected>Automático — detectar pelo arquivo<\/option>/);
+  assert.match(html, /<option value="" disabled>Outros bancos — em breve, quando o layout for mapeado<\/option>/);
+  assert.match(html, /id="returnBankHint"/);
+  assert.doesNotMatch(html, /Remessa\/Retorno<\/button>/);
+  // Caixa montada do registro: banco novo mapeado aparece sozinho.
+  assert.match(app, /Core\.listRemessaRetornoBanks\(\)/);
+  assert.match(app, /returnBankSelect\.value = "auto"/);
+  assert.match(app, /detectado automaticamente/);
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(returnBlock, /returnBankSelect\.addEventListener\("change"[\s\S]*clearReturnReading\(\)/);
+  assert.match(css, /\.return-bank-field \{[^}]*display: grid/);
+  assert.match(css, /\.return-bank-field select \{ min-height: var\(--touch-height\); \}/);
+  assert.match(css, /\.quick-tool-button \{[^}]*min-height: 36px/);
+  assert.match(css, /\.quick-tool-button \{[^}]*font-size: 10\.5px/);
+});
+
+test("Remessa|Retorno: vários arquivos separados e identificados, sem misturar", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  // Selecionar/arrastar vários de uma vez.
+  assert.match(html, /id="returnFileInput" type="file" multiple/);
+  assert.match(html, /um ou vários arquivos de remessa\/retorno/);
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(returnBlock, /const readReturnFiles = async \(files\)/);
+  assert.match(returnBlock, /readReturnFiles\(event\.dataTransfer && event\.dataTransfer\.files\)/);
+  assert.doesNotMatch(returnBlock, /files\[0\]/);
+  // Cada arquivo identificado (nome, banco, remessa/retorno/DDA) e em
+  // sua seção, com totais/erros próprios.
+  assert.match(returnBlock, /return-file-section/);
+  assert.match(returnBlock, /entry\.fileName/);
+  assert.match(returnBlock, /detectado automaticamente/);
+  assert.match(returnBlock, /📬 DDA — títulos capturados/);
+  assert.match(returnBlock, /📤 Remessa/);
+  assert.match(returnBlock, /📥 Retorno/);
+  assert.match(returnBlock, /separados abaixo/);
+  assert.match(css, /\.return-file-section \{[^}]*border: 1px solid var\(--line\)/);
+  assert.match(css, /\.return-file-section\.is-erro \{ border-color: var\(--red\); \}/);
+  // Sincronizar continua por parcela, com confirmação, e a parcela
+  // casa uma vez só entre todos os arquivos.
+  assert.match(returnBlock, /data-return-sync="\$\{fileIndex\}:\$\{itemIndex\}"/);
+  assert.match(returnBlock, /computeReturnMatches/);
+  assert.match(returnBlock, /window\.confirm\([\s\S]*Arquivo: \$\{entry\.fileName\}/);
+  // Leituras independentes por arquivo no núcleo (remessa + retorno +
+  // outro banco não se misturam).
+  const remessa = [header("1"), lotHeader("0001", "31"),
+    segmentJ("0001", 1, "FORNECEDOR SINTETICO", 10000),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "FORNECEDOR SINTETICO"),
+    lotTrailer("0001", 4, 10000), fileTrailer(1, 6)].join("\n");
+  const retorno = [header("2"), lotHeader("0001", "30"),
+    segmentJ("0001", 1, "BOLETO ERRO SINTETICO", 20000, "01"),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "BOLETO ERRO SINTETICO"),
+    lotTrailer("0001", 4, 20000), fileTrailer(1, 6)].join("\n");
+  const readings = [remessa, retorno, header("2").replace(/^237/, "341")]
+    .map((text) => Core.parseRemessaRetornoFile(text, "auto"));
+  assert.deepEqual(readings.map((r) => [r.ok, r.kind, r.totals.count]),
+    [[true, "remessa", 1], [true, "retorno", 1], [false, "", 0]]);
+  assert.equal(readings[0].totals.errorCount, 0);
+  assert.equal(readings[1].totals.errorCount, 1);
+});
+
+test("Remessa|Retorno: alternância Lista analítica / Cards sintética", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  assert.match(html, /id="returnViewCardsButton"[^>]*aria-pressed="true">🗂️ Cards \(sintética\)<\/button>/);
+  assert.match(html, /id="returnViewListButton"[^>]*aria-pressed="false">☰ Lista \(analítica\)<\/button>/);
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(returnBlock, /let returnViewMode = "cards"/);
+  assert.match(returnBlock, /setReturnViewMode\("list"\)/);
+  assert.match(returnBlock, /returnViewMode === "list" \? listHtml/);
+  // Colunas analíticas pedidas, valendo p/ remessa, retorno e DDA
+  // (mesma seção por arquivo) e com sincronizar na linha.
+  for (const col of ["Fornecedor/Favorecido", "Valor", "Vencimento", "Pagamento",
+    "Tipo", "Situação/Ocorrência", "Arquivo"]) {
+    assert.ok(returnBlock.includes(`>${col}</th>`) || returnBlock.includes(`>${col}</th>`.replace(">", " class=\"return-list-amount\">")), col);
+  }
+  assert.match(returnBlock, /syncHtmlFor\(item, itemIndex\)/);
+  assert.match(css, /\.return-list-wrap \{ overflow-x: auto/);
+  assert.match(css, /\.return-list tr\.is-erro td \{ background: var\(--red-pale\); \}/);
+  assert.match(css, /\.return-view-toggle \.button\.is-active \{[^}]*var\(--primary-bg\)/);
+});
+
+test("Remessa|Retorno: separado por vencimento, ordenar e filtrar", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  assert.match(html, /id="returnDueAscButton"[^>]*aria-pressed="true"[^>]*>↑ Menor → maior<\/button>/);
+  assert.match(html, /id="returnDueDescButton"[^>]*aria-pressed="false"[^>]*>↓ Maior → menor<\/button>/);
+  assert.match(html, /id="returnDueFilterSelect"/);
+  assert.match(html, /Todos os vencimentos/);
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(returnBlock, /let returnDueSort = "asc"/);
+  // Leitura nova abre do menor para o maior, sem filtro.
+  assert.match(returnBlock, /lastReturnEntries = entries;[\s\S]*?returnDueSort = "asc";[\s\S]*?returnDueFilter = "";/);
+  assert.match(returnBlock, /setReturnDueSort\("desc"\)/);
+  assert.match(returnBlock, /returnDueFilterSelect\.addEventListener\("change"/);
+  // Agrupamento por vencimento nos cards e na lista, sem vencimento
+  // por último, filtro antes de agrupar.
+  assert.match(returnBlock, /const dueGroups/);
+  assert.match(returnBlock, /if \(returnDueFilter && due !== returnDueFilter\) return;/);
+  assert.match(returnBlock, /return-due-group-head/);
+  assert.match(returnBlock, /return-due-group-row/);
+  assert.match(returnBlock, /Sem vencimento/);
+  assert.match(returnBlock, /Nenhum lançamento neste vencimento neste arquivo/);
+  assert.match(css, /\.return-due-group-head \{/);
+  assert.match(css, /\.return-list tr\.return-due-group-row td \{/);
+});
+
+test("remessa seleciona Remessa + data = vencimento; retorno valida Pago, com confirmação", () => {
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  // Prepara: sai do Pendente, método Remessa, data da remessa é o
+  // vencimento, situação pela ocorrência.
+  assert.match(returnBlock, /const remittanceDateISO = payment\.dueDate \|\| item\.dueDate/);
+  assert.match(returnBlock, /payment\.remittanceType = "standard";/);
+  assert.match(returnBlock, /payment\.remittanceDate = remittanceDateISO;/);
+  assert.match(returnBlock, /statusIdForKind\(isBaixa \? "paid" : "authorized"/);
+  // Mostra o que será alterado e só grava após confirmar; ambíguo não
+  // tem botão (match.state matched é exigido no clique).
+  assert.match(returnBlock, /O que será alterado:/);
+  assert.match(returnBlock, /Método no banco: .* → Remessa \(sai do Pendente\)/);
+  assert.match(returnBlock, /Data da remessa: .*\(= vencimento\)/);
+  assert.match(returnBlock, /Situação: mantém .*remessa não autoriza nem paga/);
+  assert.match(returnBlock, /Validar e colocar Pago/);
+  assert.match(returnBlock, /Sincronizar Remessa no relatório/);
+  assert.ok(returnBlock.indexOf("window.confirm") < returnBlock.indexOf('payment.remittanceType = "standard"'));
+  assert.match(returnBlock, /match\.state !== "matched"/);
+  assert.match(returnBlock, /sai do Pendente, método <strong>Remessa<\/strong>, data da remessa = vencimento \(situação não muda\)/);
+  // Já Autorizada/Paga mas ainda Pendente: completa sem duplicar.
+  assert.match(returnBlock, /already-authorized[\s\S]*isPendingMethod\(paymentRemittanceType\(payment\)\)/);
+  // Método registrado aparece no relatório (tela/grupo/WhatsApp/PDF/
+  // Excel) mesmo Autorizado/Pago; sem método continua não se aplica.
+  assert.match(app, /function paymentShowsRemittance\(payment\)/);
+  assert.ok((app.match(/paymentShowsRemittance\(payment\)/g) || []).length >= 6);
+});
+
+test("remessa: sincroniza seleção no relatório; retorno: valida Pago", () => {
+  const remessa = [header("1"), lotHeader("0001", "31"),
+    segmentJ("0001", 1, "FORNECEDOR SINTETICO", 10000),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "FORNECEDOR SINTETICO"),
+    lotTrailer("0001", 4, 10000), fileTrailer(1, 6)].join("\n");
+  const reading = Core.parseRemessaRetornoFile(remessa, "auto");
+  assert.equal(reading.items[0].syncAction, "remessa");
+  const companies = [{ name: "Empresa Sintética", payments: [
+    { supplier: "Fornecedor Sintetico", history: "", dueDate: "2027-01-20",
+      amountCents: 10000, statusKind: "open", remittanceType: "pending", remittanceDate: "" }
+  ]}];
+  assert.equal(Core.matchReturnItemsToPayments(reading.items, companies)[0].state, "matched");
+  companies[0].payments[0].remittanceType = "standard";
+  companies[0].payments[0].remittanceDate = "2027-01-20";
+  assert.equal(Core.matchReturnItemsToPayments(reading.items, companies)[0].state, "already-remessa");
+  // Retorno com débito efetuado continua sendo validação de Pago;
+  // DDA e erro não sincronizam.
+  const retorno = [header("2"), lotHeader("0001", "30"),
+    segmentJ("0001", 1, "BOLETO OK SINTETICO", 10000, "00"),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "BOLETO OK SINTETICO"),
+    segmentJ("0001", 3, "BOLETO ERRO SINTETICO", 20000, "01"),
+    segmentJ52("0001", 4, "EMPRESA SINTETICA", "BOLETO ERRO SINTETICO"),
+    lotTrailer("0001", 6, 30000), fileTrailer(1, 8)].join("\n");
+  const ret = Core.parseRemessaRetornoFile(retorno, "auto");
+  assert.equal(ret.items[0].syncAction, "baixa");
+  assert.equal(ret.items[1].syncAction, "");
 });
