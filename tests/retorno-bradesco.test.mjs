@@ -501,7 +501,23 @@ test("Remessa | Retorno: abre em Lista analítica (padrão), Cards sintética é
   // grid não estica além da janela (minmax(0, 1fr) + min-width 0).
   assert.match(css, /\.return-list th \{[\s\S]*?text-align: center/);
   assert.match(css, /\.return-list-wrap \{[\s\S]*?overflow-x: scroll/);
-  assert.match(css, /\.return-list-wrap::-webkit-scrollbar \{ height: 14px; \}/);
+  // Regressão (print 15/12): a barra nativa fica no fim da lista
+  // longa, abaixo da área visível, e a coluna Ação fica
+  // inalcançável. A barra visível é a espelhada, presa (sticky)
+  // ao rodapé da janela, sincronizada nos dois sentidos.
+  assert.match(css, /\.return-list-wrap \{[\s\S]*?scrollbar-width: none/);
+  assert.match(css, /\.return-list-scrollbar \{[\s\S]*?position: sticky; bottom: 0/);
+  assert.match(css, /\.return-list-scrollbar \{[\s\S]*?overflow-x: scroll/);
+  assert.match(css, /\.return-list-scrollbar::-webkit-scrollbar \{ height: 14px; \}/);
+  assert.match(returnBlock, /class="return-list-shell"/);
+  assert.match(returnBlock, /class="return-list-scrollbar" aria-hidden="true"/);
+  assert.match(returnBlock, /class="return-list-scrollbar-spacer" style="width:\$\{returnListTotalWidth\(\)\}px"/);
+  assert.match(returnBlock, /syncReturnListScrollbar\(\);/);
+  assert.match(returnBlock, /wrap\.addEventListener\("scroll", \(\) => mirror\(wrap, bar\)/);
+  assert.match(returnBlock, /bar\.addEventListener\("scroll", \(\) => mirror\(bar, wrap\)/);
+  // Redimensionar coluna e janela atualiza a barra espelhada.
+  assert.match(returnBlock, /return-list-scrollbar-spacer"\);\s*\n\s*if \(spacer\) spacer\.style\.width/);
+  assert.match(returnBlock, /window\.addEventListener\("resize"/);
   assert.match(css, /\.return-file-results \{[\s\S]*?grid-template-columns: minmax\(0, 1fr\)/);
   assert.match(css, /\.return-file-results > \* \{ min-width: 0; max-width: 100%; \}/);
   assert.match(css, /dialog\.pdf-dialog\.quick-tool-dialog\.return-file-dialog \{[\s\S]*?overflow-x: hidden/);
@@ -658,5 +674,5 @@ test("Remessa | Retorno: coluna redimensionável pela borda, largura guardada", 
   assert.match(css, /\.return-col-resize \{[\s\S]*?touch-action: none/);
   // Ajuda da janela explica reordenar, redimensionar e a barra.
   assert.match(html, /bordinha direita do título para mudar a largura/);
-  assert.match(html, /barra de rolagem logo abaixo da lista/);
+  assert.match(html, /barra de rolagem presa ao rodapé da janela/);
 });

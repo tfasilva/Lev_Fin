@@ -5264,6 +5264,38 @@
              coluna Arquivo. Cards (sintética) é opção e também vem
              tudo junto, com o arquivo identificado em cada card.
              Sem blocos por arquivo. */
+          /* Barra de rolagem horizontal sempre à vista: a barra
+             nativa da lista fica no fim dela (lista longa = barra
+             abaixo da área visível, coluna Ação inalcançável).
+             A barra espelhada fica presa (sticky) ao rodapé da
+             janela enquanto a lista está na tela e rola junto com
+             ela nos dois sentidos; some quando as colunas cabem. */
+          const syncReturnListScrollbar = () => {
+            if (!returnFileResults) return;
+            const wrap = returnFileResults.querySelector(".return-list-wrap");
+            const bar = returnFileResults.querySelector(".return-list-scrollbar");
+            if (!wrap || !bar) return;
+            const update = () => {
+              bar.classList.toggle("hidden",
+                wrap.scrollWidth <= wrap.clientWidth + 1);
+              if (Math.abs(bar.scrollLeft - wrap.scrollLeft) > 1)
+                bar.scrollLeft = wrap.scrollLeft;
+            };
+            let syncing = false;
+            const mirror = (from, to) => {
+              if (syncing) return;
+              syncing = true;
+              to.scrollLeft = from.scrollLeft;
+              syncing = false;
+            };
+            wrap.addEventListener("scroll", () => mirror(wrap, bar),
+              { passive: true });
+            bar.addEventListener("scroll", () => mirror(bar, wrap),
+              { passive: true });
+            update();
+            if (typeof requestAnimationFrame === "function")
+              requestAnimationFrame(update);
+          };
           const renderReturnReadings = () => {
             if (!returnFileResults) return;
             refreshReturnDueFilterOptions();
@@ -5540,13 +5572,14 @@
             const rowsHtml = dueGroups.map((group) =>
               `<tr class="return-due-group-row"><td colspan="10">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
               group.entries.map(itemRowHtml).join("")).join("");
-            const listHtml = dueGroups.length ? `<div class="return-list-wrap" tabindex="0" aria-label="Lista de lançamentos da remessa/retorno. Role para o lado para ver todas as colunas."><table class="return-list" style="width:${returnListTotalWidth()}px">
+            const listHtml = dueGroups.length ? `<div class="return-list-shell"><div class="return-list-wrap" tabindex="0" aria-label="Lista de lançamentos da remessa/retorno. Role para o lado para ver todas as colunas."><table class="return-list" style="width:${returnListTotalWidth()}px">
               ${returnListColgroupHtml()}
               <thead><tr>${returnListHeaderHtml()}</tr></thead>
-              <tbody>${rowsHtml}</tbody></table></div>` : filterEmptyHtml;
+              <tbody>${rowsHtml}</tbody></table></div><div class="return-list-scrollbar" aria-hidden="true"><div class="return-list-scrollbar-spacer" style="width:${returnListTotalWidth()}px"></div></div></div>` : filterEmptyHtml;
             returnFileResults.innerHTML = summaryHtml + alerts.join("") +
               (returnViewMode === "list" ? listHtml : cardsHtml);
             returnFileResults.classList.remove("hidden");
+            syncReturnListScrollbar();
           };
           /* Botão Filtro: pesquisa por nome/valor (campos fixos no
              menu) + opções de vencimento montadas da leitura (Todos
@@ -5764,13 +5797,39 @@
               `col[data-return-col-width="${key}"]`);
             if (col) col.style.width = `${returnListColumnWidths[key]}px`;
             const table = returnFileResults.querySelector(".return-list");
-            if (table) table.style.width = `${returnListColumnOrder
-              .reduce((sum, k) => sum + returnListColumnWidths[k], 0)}px`;
+            const totalWidth = returnListColumnOrder
+              .reduce((sum, k) => sum + returnListColumnWidths[k], 0);
+            if (table) table.style.width = `${totalWidth}px`;
+            /* A barra espelhada acompanha a nova largura total e
+               aparece/some conforme as colunas passam a caber. */
+            const spacer = returnFileResults.querySelector(
+              ".return-list-scrollbar-spacer");
+            if (spacer) spacer.style.width = `${totalWidth}px`;
+            const wrap = returnFileResults.querySelector(".return-list-wrap");
+            const bar = returnFileResults.querySelector(
+              ".return-list-scrollbar");
+            if (wrap && bar) {
+              bar.classList.toggle("hidden",
+                wrap.scrollWidth <= wrap.clientWidth + 1);
+              bar.scrollLeft = wrap.scrollLeft;
+            }
           };
           const resizeReturnListColumn = (key, width) => {
             applyReturnListColumnWidth(key, width);
             saveReturnListColumnWidths();
           };
+          /* Janela mudou de tamanho: a barra espelhada aparece ou
+             some conforme as colunas passam a caber ou não. */
+          window.addEventListener("resize", () => {
+            if (!returnFileResults) return;
+            const wrap = returnFileResults.querySelector(".return-list-wrap");
+            const bar = returnFileResults.querySelector(
+              ".return-list-scrollbar");
+            if (!wrap || !bar) return;
+            bar.classList.toggle("hidden",
+              wrap.scrollWidth <= wrap.clientWidth + 1);
+            bar.scrollLeft = wrap.scrollLeft;
+          });
           if (returnFileResults) {
             let columnGesture = null;
             const clearColumnGestureMarks = () => {
