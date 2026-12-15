@@ -1001,7 +1001,14 @@
     TA: "Lote não aceito — totais do lote com diferença",
     TB: "Lote não aceito — quantidade de registros com diferença"
   };
-  const BRADESCO_SUCCESS_CODES = new Set(["00", "03", "BD", "BE", "BF"]);
+  /* Verde é só pagamento efetuado (00/03). BD/BE/BF são inclusão,
+     alteração ou exclusão aceita pelo banco, ainda sem pagamento:
+     sucesso de processamento, mas visual amarelo. */
+  const BRADESCO_PAID_CODES = new Set(["00", "03"]);
+  const BRADESCO_SCHEDULED_CODES = new Set(["BD", "BE", "BF"]);
+  const BRADESCO_SUCCESS_CODES = new Set([
+    ...BRADESCO_PAID_CODES, ...BRADESCO_SCHEDULED_CODES
+  ]);
   const BRADESCO_FORM_LABELS = {
     "01": "Crédito em conta corrente",
     "02": "Cheque administrativo",
@@ -1054,6 +1061,7 @@
       ok: false, bank: "", bankName: "Bradesco", kind: "", kindLabel: "", generatedDate: "",
       lots: [], items: [], warnings: [], error: "",
       totals: { count: 0, totalCents: 0, successCount: 0, successCents: 0,
+        paidCount: 0, paidCents: 0, scheduledCount: 0, scheduledCents: 0,
         errorCount: 0, errorCents: 0, pendingCount: 0, pendingCents: 0,
         ddaCount: 0, ddaCents: 0 }
     };
@@ -1223,7 +1231,11 @@
       item.occurrences = item.isDDA ? [] : cnabOccurrences(line).map((code) => ({
         code,
         label: BRADESCO_OCCURRENCES[code] || `Ocorrência ${code} (consultar tabela do Bradesco)`,
-        success: BRADESCO_SUCCESS_CODES.has(code)
+        success: BRADESCO_SUCCESS_CODES.has(code),
+        paid: BRADESCO_PAID_CODES.has(code),
+        scheduled: BRADESCO_SCHEDULED_CODES.has(code),
+        tone: BRADESCO_PAID_CODES.has(code) ? "pago"
+          : BRADESCO_SCHEDULED_CODES.has(code) ? "agendado" : "erro"
       }));
       if (item.isDDA) {
         item.status = "dda";
@@ -1240,8 +1252,20 @@
         item.statusLabel = "Erro/rejeição no processamento";
       } else {
         item.status = "sucesso";
-        item.statusLabel = "Processado com sucesso";
+        item.statusLabel = item.occurrences.some((occ) => occ.paid)
+          ? "Pagamento efetuado"
+          : item.occurrences.some((occ) => occ.code === "BF") &&
+              !item.occurrences.some((occ) => occ.code === "BD" || occ.code === "BE")
+            ? "Exclusão aceita — sem pagamento"
+            : "Inclusão/agendamento aceito — ainda não pago";
       }
+      /* Estado visual separado do status de processamento: sucesso
+         com 00/03 é pago (verde); sucesso só com BD/BE/BF é aceito/
+         agendado e ainda não pago (amarelo). Erro, DDA, remessa e
+         sem ocorrência mantêm os padrões próprios. */
+      item.visualStatus = item.status === "sucesso"
+        ? item.occurrences.some((occ) => occ.paid) ? "pago" : "agendado"
+        : item.status;
       if (!item.isDDA) {
         /* Desenho do Thiago (15/12/2026): é ao ler a REMESSA que a
            parcela sai do método Pendente e seleciona Remessa + data
@@ -1282,6 +1306,13 @@
       if (item.status === "sucesso") {
         result.totals.successCount += 1;
         result.totals.successCents += item.amountCents;
+        if (item.visualStatus === "pago") {
+          result.totals.paidCount += 1;
+          result.totals.paidCents += item.amountCents;
+        } else {
+          result.totals.scheduledCount += 1;
+          result.totals.scheduledCents += item.amountCents;
+        }
       } else if (item.status === "erro") {
         result.totals.errorCount += 1;
         result.totals.errorCents += item.amountCents;
@@ -1364,6 +1395,7 @@
         kind: "", kindLabel: "", generatedDate: "", lots: [], items: [],
         warnings: [], error,
         totals: { count: 0, totalCents: 0, successCount: 0, successCents: 0,
+          paidCount: 0, paidCents: 0, scheduledCount: 0, scheduledCents: 0,
           errorCount: 0, errorCents: 0, pendingCount: 0, pendingCents: 0,
           ddaCount: 0, ddaCents: 0 }
       };

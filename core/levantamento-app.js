@@ -4929,6 +4929,11 @@
         const returnFilterValueInput = $("returnFilterValueInput");
         const returnFilterClearSearch = $("returnFilterClearSearch");
         const returnDropZoneHint = $("returnDropZoneHint");
+        const returnTabButtons = [...document.querySelectorAll("[data-return-tab]")];
+        const returnTabCounts = {
+          "remessa-retorno": $("returnTabRemessaRetornoCount"),
+          dda: $("returnTabDdaCount")
+        };
         /* Ajuda "?": passar o mouse (ou focar pelo teclado) abre o
            pop-up com a informação completa e tirar o mouse (ou o
            foco) fecha; no celular, tocar abre e tocar de novo fecha.
@@ -5100,35 +5105,86 @@
             if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(".", ",")} KB`;
             return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
           };
+          /* Verde só para pago (00/03). Inclusão/alteração/exclusão aceita
+             (BD/BE/BF) fica amarelo, sem ícone de pago, porque ainda
+             não foi pago; erro vermelho, DDA azul e remessa âmbar. */
           const returnStatusVisual = {
-            sucesso: { icon: "✅", badge: "is-sucesso" },
+            pago: { icon: "✅", badge: "is-pago" },
+            agendado: { icon: "🟡", badge: "is-agendado" },
             erro: { icon: "⛔", badge: "is-erro" },
             remessa: { icon: "📤", badge: "" },
             dda: { icon: "📬", badge: "is-info" },
             "sem-ocorrencia": { icon: "⚠️", badge: "" }
           };
+          const returnVisualStatusFor = (item) => item.visualStatus ||
+            (item.status === "sucesso"
+              ? item.occurrences?.some((occ) => occ.paid || occ.code === "00" || occ.code === "03")
+                ? "pago" : "agendado"
+              : item.status);
+          const returnOccurrenceIconFor = (occ) =>
+            occ.tone === "pago" || occ.paid || occ.code === "00" || occ.code === "03" ? "✅"
+            : occ.tone === "agendado" || occ.scheduled ||
+                ["BD", "BE", "BF"].includes(occ.code) ? "🟡" : "⛔";
+          const returnOccurrenceToneFor = (occ) =>
+            occ.tone || (returnOccurrenceIconFor(occ) === "✅" ? "pago"
+              : returnOccurrenceIconFor(occ) === "🟡" ? "agendado" : "erro");
           let lastReturnEntries = [];
-          /* Lista (analítica, padrão — abre em lista, tudo junto)
-             ou Cards (sintética, opção): a escolha vale para
-             remessa, retorno e DDA, em todos os arquivos. */
-          let returnViewMode = "list";
-          /* Separado por vencimento: ordenação menor→maior (padrão)
-             ou maior→menor, e filtro por um ou mais vencimentos
-             (conjunto vazio = todos). */
-          let returnDueSort = "asc";
-          const returnDueFilters = new Set();
-          /* Pesquisa dentro do Filtro: por nome (parte do nome, sem
-             diferenciar acento/caixa) e por valor (parte ou o valor
-             todo, só os dígitos). Combina com os vencimentos
-             selecionados e vale na Lista e nos Cards. */
-          let returnNameSearch = "";
-          let returnValueSearch = "";
+          /* Abas separadas: Remessa/Retorno numa aba e DDA em outra,
+             sem misturar. Cada aba tem seu estado próprio de
+             visualização (Lista analítica padrão ou Cards sintética),
+             ordenação por vencimento e filtro (vencimentos em seleção
+             múltipla + pesquisa por nome/valor). */
+          let activeReturnTab = "remessa-retorno";
+          const createReturnTabState = () => ({
+            viewMode: "list", dueSort: "asc", dueFilters: new Set(),
+            nameSearch: "", valueSearch: ""
+          });
+          const returnTabStates = {
+            "remessa-retorno": createReturnTabState(),
+            dda: createReturnTabState()
+          };
+          const returnTabState = () => returnTabStates[activeReturnTab];
+          const returnTabForItem = (item) =>
+            item.isDDA ? "dda" : "remessa-retorno";
+          const returnTabItemCounts = () => {
+            const counts = { "remessa-retorno": 0, dda: 0 };
+            lastReturnEntries.forEach((entry) => {
+              if (!entry.reading.ok) return;
+              entry.reading.items.forEach((item) => {
+                counts[returnTabForItem(item)] += 1;
+              });
+            });
+            return counts;
+          };
+          const refreshReturnTabs = () => {
+            const counts = returnTabItemCounts();
+            returnTabButtons.forEach((button) => {
+              const tab = button.dataset.returnTab;
+              const active = tab === activeReturnTab;
+              button.classList.toggle("is-active", active);
+              button.setAttribute("aria-selected", String(active));
+              button.tabIndex = active ? 0 : -1;
+              if (returnTabCounts[tab])
+                returnTabCounts[tab].textContent = String(counts[tab] || 0);
+              if (active && returnFileResults)
+                returnFileResults.setAttribute("aria-labelledby", button.id);
+            });
+          };
           const normalizeReturnSearch = (text) => String(text || "")
             .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
             .toLowerCase().trim();
-          const clearReturnSearch = () => {
-            returnNameSearch = "";
-            returnValueSearch = "";
+          const clearReturnSearch = (state = returnTabState()) => {
+            state.nameSearch = "";
+            state.valueSearch = "";
+            if (state === returnTabState()) {
+              if (returnFilterNameInput) returnFilterNameInput.value = "";
+              if (returnFilterValueInput) returnFilterValueInput.value = "";
+            }
+          };
+          const resetReturnTabStates = () => {
+            returnTabStates["remessa-retorno"] = createReturnTabState();
+            returnTabStates.dda = createReturnTabState();
+            activeReturnTab = "remessa-retorno";
             if (returnFilterNameInput) returnFilterNameInput.value = "";
             if (returnFilterValueInput) returnFilterValueInput.value = "";
           };
@@ -5139,13 +5195,14 @@
              título redimensiona. Sem sinais visíveis no título. */
           const RETURN_LIST_COLUMNS = [
             ["bank", "Banco"], ["file", "Arquivo"], ["kind", "Tipo"],
-            ["due", "Vencimento"], ["name", "Nome"], ["amount", "Valor"],
+            ["due", "Vencimento"], ["payment", "Pagamento"],
+            ["name", "Nome"], ["amount", "Valor"],
             ["process", "Processo"], ["situation", "Situação"],
             ["observation", "Observação"], ["action", "Ação"]
           ];
           const RETURN_LIST_DEFAULT_WIDTHS = {
-            bank: 140, file: 118, kind: 140, due: 146, name: 190,
-            amount: 108, process: 142, situation: 205,
+            bank: 140, file: 118, kind: 140, due: 130, payment: 146,
+            name: 190, amount: 108, process: 142, situation: 205,
             observation: 215, action: 160
           };
           const RETURN_LIST_MIN_WIDTH = 64;
@@ -5163,8 +5220,22 @@
             const fallback = RETURN_LIST_COLUMNS.map(([key]) => key);
             try {
               const saved = getSetting(RETURN_LIST_COLUMNS_KEY);
-              if (Array.isArray(saved) && saved.length === fallback.length &&
-                  fallback.every((key) => saved.includes(key))) return [...saved];
+              if (Array.isArray(saved) && saved.length &&
+                  saved.every((key) => fallback.includes(key)) &&
+                  new Set(saved).size === saved.length) {
+                /* Ordem guardada antes de uma coluna nova existir
+                   (ex.: Pagamento): mantém a ordem dele e encaixa a
+                   coluna nova logo depois da vizinha padrão. */
+                const order = [...saved];
+                fallback.forEach((key, index) => {
+                  if (order.includes(key)) return;
+                  const previous = fallback[index - 1];
+                  const at = previous ? order.indexOf(previous) : -1;
+                  if (at >= 0) order.splice(at + 1, 0, key);
+                  else order.push(key);
+                });
+                return order;
+              }
             } catch (_) { /* preferência ilegível: volta à ordem padrão */ }
             return fallback;
           };
@@ -5192,9 +5263,8 @@
           };
           const clearReturnReading = () => {
             lastReturnEntries = [];
-            returnDueFilters.clear();
-            clearReturnSearch();
-            refreshReturnDueFilterOptions();
+            resetReturnTabStates();
+            refreshReturnTabControls();
             returnFileStatus.textContent = "Nenhum arquivo selecionado.";
             if (returnFileResults) {
               returnFileResults.innerHTML = "";
@@ -5218,9 +5288,9 @@
               ? `Banco selecionado manualmente: ${bank.name} (${bank.code}). Nenhum arquivo selecionado.`
               : "Detecção automática do banco pelo arquivo. Nenhum arquivo selecionado.";
           });
-          /* Vários arquivos de uma vez, tudo junto numa lista só:
-             cada lançamento identifica o arquivo de origem na
-             coluna Arquivo (e no card), sem blocos por arquivo. */
+          /* Vários arquivos de uma vez: cada lançamento identifica
+             o arquivo de origem na coluna Arquivo (e no card), sem
+             blocos por arquivo; DDA fica em aba separada. */
           const computeReturnMatches = () => {
             /* Correspondência com as parcelas considerando TODOS os
                arquivos juntos: cada parcela casa uma vez só, mesmo se
@@ -5258,14 +5328,47 @@
             });
             return { matchCompanies, matchesByKey };
           };
-          /* Lista única, tudo junto: os lançamentos de TODOS os
-             arquivos numa tabela só (abertura padrão), separados
-             apenas por vencimento; o arquivo de origem vai na
-             coluna Arquivo. Cards (sintética) é opção e também vem
-             tudo junto, com o arquivo identificado em cada card.
-             Sem blocos por arquivo. */
+          /* Por aba: Remessa/Retorno numa aba e DDA em outra, cada
+             uma com sua lista (abertura padrão) ou cards, totais e
+             filtro. Dentro da aba, os arquivos ficam juntos,
+             separados por vencimento e identificados na coluna
+             Arquivo (ou no card), sem blocos por arquivo. */
+          /* Barra de rolagem horizontal sempre à vista: a barra
+             nativa da lista fica no fim dela (lista longa = barra
+             abaixo da área visível, coluna Ação inalcançável).
+             A barra espelhada fica presa (sticky) ao rodapé da
+             janela enquanto a lista está na tela e rola junto com
+             ela nos dois sentidos; some quando as colunas cabem. */
+          const syncReturnListScrollbar = () => {
+            if (!returnFileResults) return;
+            const wrap = returnFileResults.querySelector(".return-list-wrap");
+            const bar = returnFileResults.querySelector(".return-list-scrollbar");
+            if (!wrap || !bar) return;
+            const update = () => {
+              bar.classList.toggle("hidden",
+                wrap.scrollWidth <= wrap.clientWidth + 1);
+              if (Math.abs(bar.scrollLeft - wrap.scrollLeft) > 1)
+                bar.scrollLeft = wrap.scrollLeft;
+            };
+            let syncing = false;
+            const mirror = (from, to) => {
+              if (syncing) return;
+              syncing = true;
+              to.scrollLeft = from.scrollLeft;
+              syncing = false;
+            };
+            wrap.addEventListener("scroll", () => mirror(wrap, bar),
+              { passive: true });
+            bar.addEventListener("scroll", () => mirror(bar, wrap),
+              { passive: true });
+            update();
+            if (typeof requestAnimationFrame === "function")
+              requestAnimationFrame(update);
+          };
           const renderReturnReadings = () => {
             if (!returnFileResults) return;
+            const tabState = returnTabState();
+            refreshReturnTabs();
             refreshReturnDueFilterOptions();
             const { matchCompanies, matchesByKey } = computeReturnMatches();
             /* Correspondência com o levantamento, separada em
@@ -5317,27 +5420,29 @@
               if (!info.cardText && !info.action) return "";
               return `<div class="return-sync"><span>${info.cardText || info.observation}</span>${info.action}</div>`;
             };
-            /* Achata todos os arquivos numa coleção só de linhas,
-               mantendo a origem (arquivo/índices) em cada linha para
-               a coluna Arquivo e para o sincronizar com confirmação. */
+            /* Achata os arquivos mantendo a origem (arquivo/índices)
+               em cada linha, mas separa por aba: Remessa/Retorno
+               numa aba e DDA em outra, sem misturar. */
             const allRows = [];
             lastReturnEntries.forEach((entry, fileIndex) => {
               if (!entry.reading.ok) return;
               entry.reading.items.forEach((item, itemIndex) =>
                 allRows.push({ entry, fileIndex, item, itemIndex }));
             });
-            /* Filtro antes de agrupar: um ou mais vencimentos +
-               pesquisa por nome e por valor, combinados.
-               Ordenação por vencimento menor→maior (padrão) ou
-               maior→menor, sem vencimento sempre por último, erro
-               primeiro dentro do mesmo vencimento. */
-            const direction = returnDueSort === "desc" ? -1 : 1;
-            const nameQuery = normalizeReturnSearch(returnNameSearch);
-            const valueDigits = returnValueSearch.replace(/\D/g, "");
-            const rows = allRows
+            const tabRows = allRows.filter(({ item }) =>
+              returnTabForItem(item) === activeReturnTab);
+            /* Filtro da aba ativa antes de agrupar: um ou mais
+               vencimentos + pesquisa por nome e por valor,
+               combinados. Ordenação por vencimento menor→maior
+               (padrão) ou maior→menor, sem vencimento sempre por
+               último, erro primeiro dentro do mesmo vencimento. */
+            const direction = tabState.dueSort === "desc" ? -1 : 1;
+            const nameQuery = normalizeReturnSearch(tabState.nameSearch);
+            const valueDigits = tabState.valueSearch.replace(/\D/g, "");
+            const rows = tabRows
               .filter(({ item }) =>
-                (!returnDueFilters.size ||
-                  returnDueFilters.has(item.dueDate || "")) &&
+                (!tabState.dueFilters.size ||
+                  tabState.dueFilters.has(item.dueDate || "")) &&
                 (!nameQuery ||
                   normalizeReturnSearch(item.name).includes(nameQuery)) &&
                 (!valueDigits ||
@@ -5371,41 +5476,58 @@
               ? `📅 Vencimento ${Core.dateBR(group.dueDate)}` : "📅 Sem vencimento";
             const dueGroupSummary = (group) =>
               `${group.entries.length} lançamento(s) · ${formatCentsBR(group.totalCents)}${group.errorCount ? ` · ⛔ ${group.errorCount} com erro` : ""}`;
-            /* Resumo geral compacto (uma faixa, sem bloco por
-               arquivo): arquivos, lançamentos exibidos/total e os
-               totais por processo de toda a leitura. */
-            const overall = lastReturnEntries.reduce((acc, entry) => {
-              if (!entry.reading.ok) { acc.unread += 1; return acc; }
-              const t = entry.reading.totals;
-              acc.read += 1; acc.count += t.count;
-              acc.totalCents += t.totalCents;
-              acc.successCount += t.successCount || 0;
-              acc.successCents += t.successCents || 0;
-              acc.errorCount += t.errorCount || 0;
-              acc.errorCents += t.errorCents || 0;
-              acc.ddaCount += t.ddaCount || 0;
-              acc.ddaCents += t.ddaCents || 0;
-              acc.pendingCount += t.pendingCount || 0;
-              acc.pendingCents += t.pendingCents || 0;
+            /* Resumo compacto só da aba ativa: arquivos com
+               lançamentos nesta aba, exibidos/total da aba e totais
+               por processo sem misturar DDA com remessa/retorno. */
+            const overall = tabRows.reduce((acc, { item }) => {
+              acc.count += 1;
+              acc.totalCents += item.amountCents;
+              if (item.status === "sucesso") {
+                acc.successCount += 1;
+                acc.successCents += item.amountCents;
+                if (returnVisualStatusFor(item) === "pago") {
+                  acc.paidCount += 1;
+                  acc.paidCents += item.amountCents;
+                } else {
+                  acc.scheduledCount += 1;
+                  acc.scheduledCents += item.amountCents;
+                }
+              } else if (item.status === "erro") {
+                acc.errorCount += 1;
+                acc.errorCents += item.amountCents;
+              } else if (item.status === "dda") {
+                acc.ddaCount += 1;
+                acc.ddaCents += item.amountCents;
+              } else {
+                acc.pendingCount += 1;
+                acc.pendingCents += item.amountCents;
+              }
               return acc;
-            }, { read: 0, unread: 0, count: 0, totalCents: 0,
-              successCount: 0, successCents: 0, errorCount: 0,
+            }, { count: 0, totalCents: 0,
+              successCount: 0, successCents: 0, paidCount: 0, paidCents: 0,
+              scheduledCount: 0, scheduledCents: 0, errorCount: 0,
               errorCents: 0, ddaCount: 0, ddaCents: 0,
               pendingCount: 0, pendingCents: 0 });
+            const tabFileCount = new Set(tabRows.map((row) => row.fileIndex)).size;
             const visibleCents = rows.reduce(
               (sum, row) => sum + row.item.amountCents, 0);
             const summaryCard = (cls, icon, value, label) =>
               `<div class="return-summary-card ${cls}"><span class="return-summary-icon">${icon}</span><strong>${escapeHTML(value)}</strong><span>${escapeHTML(label)}</span></div>`;
             const summaryHtml = `<div class="return-summary">` + [
               summaryCard("is-info", "🗂️",
-                `${lastReturnEntries.length} arquivo(s)`,
-                `${overall.read} lido(s)${overall.unread ? ` · ${overall.unread} não lido(s)` : ""} · tudo junto na lista`),
+                `${tabFileCount} arquivo(s)`,
+                activeReturnTab === "dda"
+                  ? "com títulos DDA nesta aba"
+                  : "com remessa/retorno nesta aba"),
               summaryCard("is-total", "🧾",
                 `${rows.length} de ${overall.count} · ${formatCentsBR(visibleCents)}`,
-                (returnDueFilters.size || returnNameSearch || returnValueSearch) ? "Lançamentos no filtro/pesquisa" : "Lançamentos na leitura"),
-              overall.successCount ? summaryCard("is-sucesso", "✅",
-                `${overall.successCount} · ${formatCentsBR(overall.successCents)}`,
-                "Processados com sucesso") : "",
+                (tabState.dueFilters.size || tabState.nameSearch || tabState.valueSearch) ? "Lançamentos no filtro/pesquisa desta aba" : "Lançamentos nesta aba"),
+              overall.paidCount ? summaryCard("is-pago", "✅",
+                `${overall.paidCount} · ${formatCentsBR(overall.paidCents)}`,
+                "Pagos — pagamento efetuado") : "",
+              overall.scheduledCount ? summaryCard("is-agendado", "🟡",
+                `${overall.scheduledCount} · ${formatCentsBR(overall.scheduledCents)}`,
+                "Aceito/agendado — ainda não pago") : "",
               overall.errorCount ? summaryCard("is-erro", "⛔",
                 `${overall.errorCount} · ${formatCentsBR(overall.errorCents)}`,
                 "Com erro/rejeição") : "",
@@ -5421,9 +5543,15 @@
             const alerts = [];
             lastReturnEntries.forEach((entry) => {
               if (!entry.reading.ok) {
-                alerts.push(`<div class="return-banner is-erro"><span class="return-banner-icon">⛔</span><div><strong>Não deu para ler ${escapeHTML(entry.fileName)}.</strong><br>${escapeHTML(entry.reading.error)}</div></div>`);
+                if (activeReturnTab === "remessa-retorno")
+                  alerts.push(`<div class="return-banner is-erro"><span class="return-banner-icon">⛔</span><div><strong>Não deu para ler ${escapeHTML(entry.fileName)}.</strong><br>${escapeHTML(entry.reading.error)}</div></div>`);
                 return;
               }
+              const hasDda = entry.reading.items.some((item) => item.isDDA);
+              const hasMain = entry.reading.items.some((item) => !item.isDDA);
+              const alertTab = hasDda && hasMain ? "ambas"
+                : hasDda ? "dda" : "remessa-retorno";
+              if (alertTab !== "ambas" && alertTab !== activeReturnTab) return;
               entry.reading.warnings
                 .filter((warning) => !warning.startsWith("Este arquivo é a remessa"))
                 .forEach((warning) => alerts.push(
@@ -5451,7 +5579,8 @@
             };
             const itemCardHtml = (row) => {
               const { entry, item } = row;
-              const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
+              const visualStatus = returnVisualStatusFor(item);
+              const visual = returnStatusVisual[visualStatus] || returnStatusVisual.remessa;
               const meta = [
                 `📄 ${entry.fileName}`,
                 entry.reading.bankName ? `🏦 ${entry.reading.bankName} (${entry.reading.detectedBankCode || entry.reading.bank})` : entry.reading.detectedBankCode ? `🏦 Banco ${entry.reading.detectedBankCode}` : "🏦 —",
@@ -5464,9 +5593,9 @@
               ].filter(Boolean).map((part) => `<span>${escapeHTML(part)}</span>`).join("");
               const occurrences = item.occurrences.length
                 ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
-                    `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
+                    `<li class="is-${escapeHTML(returnOccurrenceToneFor(occ))}">${returnOccurrenceIconFor(occ)} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
                 : "";
-              return `<article class="return-item is-${escapeHTML(item.status)}">
+              return `<article class="return-item is-${escapeHTML(visualStatus)}">
                 <div class="return-item-head">
                   <span class="return-item-name">${escapeHTML(item.name || "Favorecido não informado")}</span>
                   <span class="return-item-amount">${escapeHTML(formatCentsBR(item.amountCents))}</span>
@@ -5488,24 +5617,27 @@
                visível e todas as colunas são alcançáveis. */
             const returnProcessLabel = (item) =>
               item.status === "erro" ? "⛔ Com erro"
-              : item.status === "sucesso" ? "✅ Sem erro"
+              : returnVisualStatusFor(item) === "pago" ? "✅ Sem erro — pago"
+              : returnVisualStatusFor(item) === "agendado" ? "🟡 Sem erro — ainda não pago"
               : item.status === "remessa" ? "📤 Aguardando retorno"
               : item.status === "dda" ? "📬 Capturado (DDA)"
               : "⚠️ Sem ocorrência";
             const itemRowHtml = (row) => {
               const { entry, item } = row;
               const reading = entry.reading;
-              const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
+              const visualStatus = returnVisualStatusFor(item);
+              const visual = returnStatusVisual[visualStatus] || returnStatusVisual.remessa;
               const situation = item.occurrences.length
                 ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
-                    `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
+                    `<li class="is-${escapeHTML(returnOccurrenceToneFor(occ))}">${returnOccurrenceIconFor(occ)} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
                 : `<span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span>`;
               const info = syncInfoFor(row);
               const cells = {
                 bank: `<td class="return-list-bank">${bankLabelFor(reading)}<br><span class="return-list-sub">${reading.detection === "automatica" ? "detectado pelo arquivo" : "escolhido manualmente"}</span></td>`,
                 file: `<td class="return-list-file">${escapeHTML(entry.fileName)}</td>`,
                 kind: `<td class="return-list-kind">${kindLabelFor(row)}${item.typeLabel ? `<br><span class="return-list-sub">${escapeHTML(item.typeLabel)}${item.formLabel ? ` · ${escapeHTML(item.formLabel)}` : ""}</span>` : ""}</td>`,
-                due: `<td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}<br><span class="return-list-sub">${escapeHTML(paymentDateLabelFor(row))}</span></td>`,
+                due: `<td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}</td>`,
+                payment: `<td class="return-list-date return-list-payment">${item.paymentDate && !item.isDDA ? escapeHTML(Core.dateBR(item.paymentDate)) : "—"}<br><span class="return-list-sub">${escapeHTML(paymentDateLabelFor(row))}</span></td>`,
                 name: `<td class="return-list-name">${escapeHTML(item.name || "Favorecido não informado")}${item.documentRef ? `<br><span class="return-list-sub">🔖 ${escapeHTML(item.documentRef)}</span>` : ""}${item.lot ? `<br><span class="return-list-sub">Lote ${escapeHTML(item.lot)}</span>` : ""}</td>`,
                 amount: `<td class="return-list-amount">${escapeHTML(formatCentsBR(item.amountCents))}</td>`,
                 process: `<td class="return-list-process"><span class="return-badge ${visual.badge}">${escapeHTML(returnProcessLabel(item))}</span></td>`,
@@ -5513,7 +5645,7 @@
                 observation: `<td class="return-list-observation">${info.observation || "—"}</td>`,
                 action: `<td class="return-list-action">${info.action || "—"}</td>`
               };
-              return `<tr class="is-${escapeHTML(item.status)}">${returnListColumnOrder.map((key) => cells[key]).join("")}</tr>`;
+              return `<tr class="is-${escapeHTML(visualStatus)}">${returnListColumnOrder.map((key) => cells[key]).join("")}</tr>`;
             };
             /* Título limpo, sem sinais: arrastar o título reordena
                (mouse, toque ou Alt+←/→) e arrastar a bordinha
@@ -5530,23 +5662,25 @@
                 `<col data-return-col-width="${key}" style="width:${returnListColumnWidths[key]}px">`).join("")}</colgroup>`;
             const returnListTotalWidth = () => returnListColumnOrder
               .reduce((sum, key) => sum + returnListColumnWidths[key], 0);
-            const filterEmptyHtml =
-              `<p class="return-filter-empty">Nenhum lançamento com este filtro/pesquisa. Limpe a pesquisa ou marque outros vencimentos no botão Filtro.</p>`;
+            const filterEmptyHtml = tabRows.length
+              ? `<p class="return-filter-empty">Nenhum lançamento com este filtro/pesquisa nesta aba. Limpe a pesquisa ou marque outros vencimentos no botão Filtro.</p>`
+              : `<p class="return-filter-empty">Nenhum lançamento ${activeReturnTab === "dda" ? "DDA" : "de remessa/retorno"} nesta leitura. ${activeReturnTab === "dda" ? "Os lançamentos de remessa/retorno estão na outra aba." : "Os títulos DDA, se houver, estão na aba DDA."}</p>`;
             const cardsHtml = dueGroups.length ? `<div class="return-items">` +
               dueGroups.map((group) =>
                 `<div class="return-due-group-head"><strong>${escapeHTML(dueGroupLabel(group))}</strong><span>${escapeHTML(dueGroupSummary(group))}</span></div>` +
                 group.entries.map(itemCardHtml).join("")).join("") + `</div>`
               : filterEmptyHtml;
             const rowsHtml = dueGroups.map((group) =>
-              `<tr class="return-due-group-row"><td colspan="10">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
+              `<tr class="return-due-group-row"><td colspan="${RETURN_LIST_COLUMNS.length}">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
               group.entries.map(itemRowHtml).join("")).join("");
-            const listHtml = dueGroups.length ? `<div class="return-list-wrap" tabindex="0" aria-label="Lista de lançamentos da remessa/retorno. Role para o lado para ver todas as colunas."><table class="return-list" style="width:${returnListTotalWidth()}px">
+            const listHtml = dueGroups.length ? `<div class="return-list-shell"><div class="return-list-wrap" tabindex="0" aria-label="Lista de lançamentos da remessa/retorno. Role para o lado para ver todas as colunas."><table class="return-list" style="width:${returnListTotalWidth()}px">
               ${returnListColgroupHtml()}
               <thead><tr>${returnListHeaderHtml()}</tr></thead>
-              <tbody>${rowsHtml}</tbody></table></div>` : filterEmptyHtml;
+              <tbody>${rowsHtml}</tbody></table></div><div class="return-list-scrollbar" aria-hidden="true"><div class="return-list-scrollbar-spacer" style="width:${returnListTotalWidth()}px"></div></div></div>` : filterEmptyHtml;
             returnFileResults.innerHTML = summaryHtml + alerts.join("") +
-              (returnViewMode === "list" ? listHtml : cardsHtml);
+              (tabState.viewMode === "list" ? listHtml : cardsHtml);
             returnFileResults.classList.remove("hidden");
+            syncReturnListScrollbar();
           };
           /* Botão Filtro: pesquisa por nome/valor (campos fixos no
              menu) + opções de vencimento montadas da leitura (Todos
@@ -5554,29 +5688,31 @@
              remontadas, para não apagar/perder o foco da pesquisa. */
           const refreshReturnDueFilterOptions = () => {
             if (!returnFilterMenu) return;
+            const tabState = returnTabState();
             const counts = new Map();
             lastReturnEntries.forEach((entry) => {
               if (!entry.reading.ok) return;
               entry.reading.items.forEach((item) => {
+                if (returnTabForItem(item) !== activeReturnTab) return;
                 if (item.dueDate) counts.set(item.dueDate, (counts.get(item.dueDate) || 0) + 1);
               });
             });
             const dates = [...counts.keys()].sort();
-            [...returnDueFilters].forEach((due) => {
-              if (!counts.has(due)) returnDueFilters.delete(due);
+            [...tabState.dueFilters].forEach((due) => {
+              if (!counts.has(due)) tabState.dueFilters.delete(due);
             });
             const optionsBox = returnFilterOptions || returnFilterMenu;
             optionsBox.innerHTML =
-              `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(!returnDueFilters.size)}" data-return-due-filter="">${returnDueFilters.size ? "" : "✓ "}Todos os vencimentos</button>` +
+              `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(!tabState.dueFilters.size)}" data-return-due-filter="">${tabState.dueFilters.size ? "" : "✓ "}Todos os vencimentos</button>` +
               dates.map((due) =>
-                `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(returnDueFilters.has(due))}" data-return-due-filter="${escapeHTML(due)}">${returnDueFilters.has(due) ? "☑ " : "☐ "}${escapeHTML(Core.dateBR(due))} (${counts.get(due)})</button>`).join("");
+                `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(tabState.dueFilters.has(due))}" data-return-due-filter="${escapeHTML(due)}">${tabState.dueFilters.has(due) ? "☑ " : "☐ "}${escapeHTML(Core.dateBR(due))} (${counts.get(due)})</button>`).join("");
             if (returnFilterMenuValue) {
-              const dueLabel = !returnDueFilters.size ? "Todos"
-                : returnDueFilters.size === 1 ? Core.dateBR([...returnDueFilters][0])
-                : `${returnDueFilters.size} vencimentos`;
-              const searching = Boolean(returnNameSearch || returnValueSearch);
+              const dueLabel = !tabState.dueFilters.size ? "Todos"
+                : tabState.dueFilters.size === 1 ? Core.dateBR([...tabState.dueFilters][0])
+                : `${tabState.dueFilters.size} vencimentos`;
+              const searching = Boolean(tabState.nameSearch || tabState.valueSearch);
               returnFilterMenuValue.textContent = searching
-                ? (returnDueFilters.size ? `${dueLabel} + busca` : "Busca")
+                ? (tabState.dueFilters.size ? `${dueLabel} + busca` : "Busca")
                 : dueLabel;
             }
           };
@@ -5608,17 +5744,16 @@
               }
             }
             lastReturnEntries = entries;
-            /* Leitura nova abre alinhada do menor para o maior
-               vencimento, sem filtro; ele inverte/filtra depois. */
-            returnDueSort = "asc";
-            returnDueFilters.clear();
-            clearReturnSearch();
-            refreshReturnDueControl();
-            /* Leitura nova abre em Lista analítica, tudo junto. */
-            setReturnViewMode("list");
+            /* Leitura nova: cada aba volta para Lista analítica,
+               menor→maior vencimento e sem filtro. Abre em
+               Remessa/Retorno; se só houver DDA, abre na aba DDA. */
+            resetReturnTabStates();
+            const tabCounts = returnTabItemCounts();
+            activeReturnTab = tabCounts["remessa-retorno"] || !tabCounts.dda
+              ? "remessa-retorno" : "dda";
+            refreshReturnTabControls();
             const readCount = entries.filter((entry) => entry.reading.ok).length;
-            const itemCount = entries.reduce((sum, entry) =>
-              sum + (entry.reading.ok ? entry.reading.totals.count : 0), 0);
+            const itemCount = tabCounts["remessa-retorno"] + tabCounts.dda;
             const errorCount = entries.reduce((sum, entry) =>
               sum + (entry.reading.ok ? entry.reading.totals.errorCount : 0), 0);
             returnFileStatus.textContent =
@@ -5626,7 +5761,7 @@
               `${readCount < entries.length ? `, ${entries.length - readCount} não lido(s)` : ""}` +
               `, ${itemCount} lançamento(s) no total` +
               `${errorCount ? `, ${errorCount} com erro/rejeição` : ""}. ` +
-              "Tudo junto na lista abaixo; o arquivo de origem está na coluna Arquivo. Leitura de conferência, nada gravado.";
+              `${tabCounts["remessa-retorno"]} em Remessa/Retorno e ${tabCounts.dda} em DDA, separados por aba; o arquivo de origem está na coluna Arquivo. Leitura de conferência, nada gravado.`;
             renderReturnReadings();
           };
           returnDropZone.addEventListener("click", () => returnFileInput.click());
@@ -5656,12 +5791,48 @@
             clearReturnReading();
             returnDropZone.focus();
           });
-          const setReturnViewMode = (mode) => {
-            returnViewMode = mode === "list" ? "list" : "cards";
+          const refreshReturnTabControls = () => {
+            const tabState = returnTabState();
             if (returnViewMenuValue) returnViewMenuValue.textContent =
-              returnViewMode === "list" ? "☰ Lista" : "🗂️ Cards";
+              tabState.viewMode === "list" ? "☰ Lista" : "🗂️ Cards";
             if (returnViewMenu) markReturnMenuChoice(returnViewMenu,
-              returnViewMenu.querySelector(`[data-return-view="${returnViewMode}"]`));
+              returnViewMenu.querySelector(`[data-return-view="${tabState.viewMode}"]`));
+            refreshReturnDueControl();
+            if (returnFilterNameInput)
+              returnFilterNameInput.value = tabState.nameSearch;
+            if (returnFilterValueInput)
+              returnFilterValueInput.value = tabState.valueSearch;
+            refreshReturnTabs();
+            refreshReturnDueFilterOptions();
+          };
+          const setActiveReturnTab = (tab, focus = false) => {
+            activeReturnTab = tab === "dda" ? "dda" : "remessa-retorno";
+            closeReturnMenus();
+            refreshReturnTabControls();
+            if (lastReturnEntries.length) renderReturnReadings();
+            if (focus) {
+              const button = returnTabButtons.find(
+                (item) => item.dataset.returnTab === activeReturnTab);
+              if (button) button.focus();
+            }
+          };
+          returnTabButtons.forEach((button) => {
+            button.addEventListener("click", () =>
+              setActiveReturnTab(button.dataset.returnTab));
+            button.addEventListener("keydown", (event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const index = returnTabButtons.indexOf(button);
+              const next = event.key === "Home" ? 0
+                : event.key === "End" ? returnTabButtons.length - 1
+                : (index + (event.key === "ArrowRight" ? 1 : -1) +
+                    returnTabButtons.length) % returnTabButtons.length;
+              setActiveReturnTab(returnTabButtons[next].dataset.returnTab, true);
+            });
+          });
+          const setReturnViewMode = (mode) => {
+            returnTabState().viewMode = mode === "list" ? "list" : "cards";
+            refreshReturnTabControls();
             if (lastReturnEntries.length) renderReturnReadings();
           };
           if (returnViewMenu) returnViewMenu.addEventListener("click", (event) => {
@@ -5672,13 +5843,14 @@
             setReturnViewMode(option.dataset.returnView);
           });
           const refreshReturnDueControl = () => {
+            const tabState = returnTabState();
             if (returnDueMenuValue) returnDueMenuValue.textContent =
-              returnDueSort === "desc" ? "↓ Maior → menor" : "↑ Menor → maior";
+              tabState.dueSort === "desc" ? "↓ Maior → menor" : "↑ Menor → maior";
             if (returnDueMenu) markReturnMenuChoice(returnDueMenu,
-              returnDueMenu.querySelector(`[data-return-due-sort="${returnDueSort}"]`));
+              returnDueMenu.querySelector(`[data-return-due-sort="${tabState.dueSort}"]`));
           };
           const setReturnDueSort = (sort) => {
-            returnDueSort = sort === "desc" ? "desc" : "asc";
+            returnTabState().dueSort = sort === "desc" ? "desc" : "asc";
             refreshReturnDueControl();
             if (lastReturnEntries.length) renderReturnReadings();
           };
@@ -5693,16 +5865,17 @@
             const option = event.target.closest("[data-return-due-filter]");
             if (!option) return;
             const due = option.dataset.returnDueFilter || "";
+            const tabState = returnTabState();
             if (!due) {
-              /* "Todos" limpa a seleção múltipla e fecha o menu. */
-              returnDueFilters.clear();
+              /* "Todos" limpa a seleção múltipla desta aba e fecha. */
+              tabState.dueFilters.clear();
               closeReturnMenus();
               if (returnFilterMenuButton) returnFilterMenuButton.focus();
             } else {
-              /* Seleção múltipla: marca/desmarca e o menu continua
-                 aberto para escolher mais de um vencimento. */
-              if (returnDueFilters.has(due)) returnDueFilters.delete(due);
-              else returnDueFilters.add(due);
+              /* Seleção múltipla desta aba: marca/desmarca e o menu
+                 continua aberto para escolher mais vencimentos. */
+              if (tabState.dueFilters.has(due)) tabState.dueFilters.delete(due);
+              else tabState.dueFilters.add(due);
             }
             refreshReturnDueFilterOptions();
             if (lastReturnEntries.length) renderReturnReadings();
@@ -5716,9 +5889,10 @@
              cards, combinando com os vencimentos marcados; o menu
              continua aberto e o foco fica no campo. */
           const onReturnSearchInput = () => {
-            returnNameSearch = returnFilterNameInput
+            const tabState = returnTabState();
+            tabState.nameSearch = returnFilterNameInput
               ? returnFilterNameInput.value : "";
-            returnValueSearch = returnFilterValueInput
+            tabState.valueSearch = returnFilterValueInput
               ? returnFilterValueInput.value : "";
             refreshReturnDueFilterOptions();
             if (lastReturnEntries.length) renderReturnReadings();
@@ -5764,13 +5938,39 @@
               `col[data-return-col-width="${key}"]`);
             if (col) col.style.width = `${returnListColumnWidths[key]}px`;
             const table = returnFileResults.querySelector(".return-list");
-            if (table) table.style.width = `${returnListColumnOrder
-              .reduce((sum, k) => sum + returnListColumnWidths[k], 0)}px`;
+            const totalWidth = returnListColumnOrder
+              .reduce((sum, k) => sum + returnListColumnWidths[k], 0);
+            if (table) table.style.width = `${totalWidth}px`;
+            /* A barra espelhada acompanha a nova largura total e
+               aparece/some conforme as colunas passam a caber. */
+            const spacer = returnFileResults.querySelector(
+              ".return-list-scrollbar-spacer");
+            if (spacer) spacer.style.width = `${totalWidth}px`;
+            const wrap = returnFileResults.querySelector(".return-list-wrap");
+            const bar = returnFileResults.querySelector(
+              ".return-list-scrollbar");
+            if (wrap && bar) {
+              bar.classList.toggle("hidden",
+                wrap.scrollWidth <= wrap.clientWidth + 1);
+              bar.scrollLeft = wrap.scrollLeft;
+            }
           };
           const resizeReturnListColumn = (key, width) => {
             applyReturnListColumnWidth(key, width);
             saveReturnListColumnWidths();
           };
+          /* Janela mudou de tamanho: a barra espelhada aparece ou
+             some conforme as colunas passam a caber ou não. */
+          window.addEventListener("resize", () => {
+            if (!returnFileResults) return;
+            const wrap = returnFileResults.querySelector(".return-list-wrap");
+            const bar = returnFileResults.querySelector(
+              ".return-list-scrollbar");
+            if (!wrap || !bar) return;
+            bar.classList.toggle("hidden",
+              wrap.scrollWidth <= wrap.clientWidth + 1);
+            bar.scrollLeft = wrap.scrollLeft;
+          });
           if (returnFileResults) {
             let columnGesture = null;
             const clearColumnGestureMarks = () => {
