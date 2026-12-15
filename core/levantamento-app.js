@@ -5238,34 +5238,54 @@
                 `${totals.pendingCount} · ${formatCentsBR(totals.pendingCents)}`,
                 isRemessa ? "Enviados na remessa" : "Sem ocorrência — conferir") : ""
             ].join("");
-            /* Erros primeiro dentro do arquivo: é o que ele abre para ver. */
-            const syncHtmlFor = (item, itemIndex) => {
+            /* Correspondência com o levantamento, separada em
+               observação (ex.: Lançado em "EMPRESA") e ação (botão de
+               sincronizar): nos cards os dois vão juntos; na Lista
+               analítica cada um tem sua coluna. */
+            const syncInfoFor = (item, itemIndex) => {
               const match = matchesByKey[`${fileIndex}:${itemIndex}`];
-              let syncHtml = "";
-              if (item.syncAction && match) {
-                if (match.state === "matched") {
-                  const companyName = matchCompanies[match.companyIndex]?.name || "";
-                  const label = item.syncAction === "remessa"
-                    ? "🔄 Sincronizar Remessa no relatório"
-                    : item.syncAction === "baixa"
-                      ? "🔄 Validar e colocar Pago" : "🔄 Sincronizar como Autorizado";
-                  const effect = item.syncAction === "remessa"
-                    ? "sai do Pendente, método <strong>Remessa</strong>, data da remessa = vencimento (situação não muda)"
-                    : `método <strong>Remessa</strong>, data da remessa = vencimento, situação <strong>${item.syncAction === "baixa" ? "Pago" : "Autorizado"}</strong>`;
-                  syncHtml = `<div class="return-sync"><span>🔎 Parcela encontrada no levantamento${companyName ? ` (${escapeHTML(companyName)})` : ""}. Ao confirmar: ${effect}.</span><button class="button small primary" type="button" data-return-sync="${fileIndex}:${itemIndex}">${label}</button></div>`;
-                } else if (match.state === "already-remessa") {
-                  syncHtml = `<div class="return-sync"><span>✅ Parcela já está com Remessa selecionada (data = vencimento) — sem duplicar.</span></div>`;
-                } else if (match.state === "already-paid") {
-                  syncHtml = `<div class="return-sync"><span>✅ Parcela encontrada e já baixada (Pago) — sem duplicar.</span></div>`;
-                } else if (match.state === "already-authorized") {
-                  syncHtml = `<div class="return-sync"><span>✅ Parcela encontrada e já está Autorizada.</span></div>`;
-                } else if (match.state === "ambiguous") {
-                  syncHtml = `<div class="return-sync"><span>⚠️ Mais de uma parcela parecida no levantamento — sem sincronizar, confira manualmente.</span></div>`;
-                } else {
-                  syncHtml = `<div class="return-sync"><span>🔎 Parcela não encontrada no levantamento — só conferência.</span></div>`;
-                }
+              if (!item.syncAction || !match) return { observation: "", action: "" };
+              const companyName = matchCompanies[match.companyIndex]?.name || "";
+              const launchedIn = companyName ? `Lançado em "${escapeHTML(companyName)}"` : "";
+              if (match.state === "matched") {
+                const label = item.syncAction === "remessa"
+                  ? "🔄 Sincronizar Remessa no relatório"
+                  : item.syncAction === "baixa"
+                    ? "🔄 Validar e colocar Pago" : "🔄 Sincronizar como Autorizado";
+                const effect = item.syncAction === "remessa"
+                  ? "sai do Pendente, método <strong>Remessa</strong>, data da remessa = vencimento (situação não muda)"
+                  : `método <strong>Remessa</strong>, data da remessa = vencimento, situação <strong>${item.syncAction === "baixa" ? "Pago" : "Autorizado"}</strong>`;
+                return {
+                  observation: `${launchedIn || "🔎 Parcela encontrada no levantamento"}<br><span class="return-list-sub">Ao confirmar: ${effect}.</span>`,
+                  cardText: `🔎 Parcela encontrada no levantamento${companyName ? ` (${escapeHTML(companyName)})` : ""}. Ao confirmar: ${effect}.`,
+                  action: `<button class="button small primary" type="button" data-return-sync="${fileIndex}:${itemIndex}">${label}</button>`
+                };
               }
-              return syncHtml;
+              if (match.state === "already-remessa") return {
+                observation: `${launchedIn ? `${launchedIn}<br>` : ""}✅ Já está com Remessa selecionada (data = vencimento) — sem duplicar.`,
+                cardText: "✅ Parcela já está com Remessa selecionada (data = vencimento) — sem duplicar.",
+                action: "" };
+              if (match.state === "already-paid") return {
+                observation: `${launchedIn ? `${launchedIn}<br>` : ""}✅ Já baixada (Pago) — sem duplicar.`,
+                cardText: "✅ Parcela encontrada e já baixada (Pago) — sem duplicar.",
+                action: "" };
+              if (match.state === "already-authorized") return {
+                observation: `${launchedIn ? `${launchedIn}<br>` : ""}✅ Já está Autorizada.`,
+                cardText: "✅ Parcela encontrada e já está Autorizada.",
+                action: "" };
+              if (match.state === "ambiguous") return {
+                observation: "⚠️ Mais de uma parcela parecida no levantamento — sem sincronizar, confira manualmente.",
+                cardText: "⚠️ Mais de uma parcela parecida no levantamento — sem sincronizar, confira manualmente.",
+                action: "" };
+              return {
+                observation: "🔎 Parcela não encontrada no levantamento — só conferência.",
+                cardText: "🔎 Parcela não encontrada no levantamento — só conferência.",
+                action: "" };
+            };
+            const syncHtmlFor = (item, itemIndex) => {
+              const info = syncInfoFor(item, itemIndex);
+              if (!info.cardText && !info.action) return "";
+              return `<div class="return-sync"><span>${info.cardText || info.observation}</span>${info.action}</div>`;
             };
             /* Agrupa por vencimento dentro do arquivo: grupos na
                ordem escolhida (sem vencimento sempre por último),
@@ -5319,22 +5339,42 @@
                 ${syncHtml}
               </article>`;
             };
-            /* Lista analítica: mesmas informações dos cards, em
-               colunas alinhadas; sincronizar continua na linha. */
+            /* Lista analítica em colunas, títulos centralizados e a
+               informação abaixo de cada título: Banco | Arquivo |
+               Tipo (remessa/retorno) | Vencimento | Nome | Valor |
+               Processo (com erro ou sem) | Situação (ocorrência) |
+               Observação (onde foi lançado) | Ação (sincronizar).
+               Rola na horizontal quando não couber. */
+            const returnProcessLabel = (item) =>
+              item.status === "erro" ? "⛔ Com erro"
+              : item.status === "sucesso" ? "✅ Sem erro"
+              : item.status === "remessa" ? "📤 Aguardando retorno"
+              : item.status === "dda" ? "📬 Capturado (DDA)"
+              : "⚠️ Sem ocorrência";
             const itemRowHtml = ({ item, itemIndex }) => {
               const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
-              const occurrences = item.occurrences.length
+              const bankLabel = reading.bankName
+                ? `🏦 ${escapeHTML(reading.bankName)} (${escapeHTML(reading.detectedBankCode || reading.bank)})`
+                : reading.detectedBankCode
+                  ? `🏦 Banco ${escapeHTML(reading.detectedBankCode)}` : "🏦 —";
+              const kindLabel = item.isDDA ? "📬 DDA"
+                : reading.kind === "remessa" ? "📤 Remessa" : "📥 Retorno";
+              const situation = item.occurrences.length
                 ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
                     `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
-                : "";
+                : `<span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span>`;
+              const info = syncInfoFor(item, itemIndex);
               return `<tr class="is-${escapeHTML(item.status)}">
-                <td class="return-list-name">${escapeHTML(item.name || "Favorecido não informado")}${item.documentRef ? `<br><span>🔖 ${escapeHTML(item.documentRef)}</span>` : ""}</td>
-                <td class="return-list-amount">${escapeHTML(formatCentsBR(item.amountCents))}</td>
-                <td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}</td>
-                <td class="return-list-date">${item.paymentDate ? escapeHTML(Core.dateBR(item.paymentDate)) : "—"}</td>
-                <td>${escapeHTML(item.typeLabel)}${item.formLabel ? `<br>${escapeHTML(item.formLabel)}` : ""}${item.lot ? `<br>Lote ${escapeHTML(item.lot)}` : ""}</td>
-                <td><span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span>${occurrences}${syncHtmlFor(item, itemIndex)}</td>
+                <td class="return-list-bank">${bankLabel}<br><span class="return-list-sub">${reading.detection === "automatica" ? "detectado pelo arquivo" : "escolhido manualmente"}</span></td>
                 <td class="return-list-file">${escapeHTML(entry.fileName)}</td>
+                <td class="return-list-kind">${kindLabel}${item.typeLabel ? `<br><span class="return-list-sub">${escapeHTML(item.typeLabel)}${item.formLabel ? ` · ${escapeHTML(item.formLabel)}` : ""}</span>` : ""}</td>
+                <td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}${item.paymentDate && item.paymentDate !== item.dueDate ? `<br><span class="return-list-sub">Pagamento ${escapeHTML(Core.dateBR(item.paymentDate))}</span>` : ""}</td>
+                <td class="return-list-name">${escapeHTML(item.name || "Favorecido não informado")}${item.documentRef ? `<br><span class="return-list-sub">🔖 ${escapeHTML(item.documentRef)}</span>` : ""}${item.lot ? `<br><span class="return-list-sub">Lote ${escapeHTML(item.lot)}</span>` : ""}</td>
+                <td class="return-list-amount">${escapeHTML(formatCentsBR(item.amountCents))}</td>
+                <td class="return-list-process"><span class="return-badge ${visual.badge}">${escapeHTML(returnProcessLabel(item))}</span></td>
+                <td class="return-list-situation">${situation}</td>
+                <td class="return-list-observation">${info.observation || "—"}</td>
+                <td class="return-list-action">${info.action || "—"}</td>
               </tr>`;
             };
             const filterEmptyHtml = dueGroups.length ? "" :
@@ -5343,10 +5383,10 @@
               `<div class="return-due-group-head"><strong>${escapeHTML(dueGroupLabel(group))}</strong><span>${escapeHTML(dueGroupSummary(group))}</span></div>` +
               group.entries.map(itemCardHtml).join("")).join("");
             const rowsHtml = dueGroups.map((group) =>
-              `<tr class="return-due-group-row"><td colspan="7">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
+              `<tr class="return-due-group-row"><td colspan="10">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
               group.entries.map(itemRowHtml).join("")).join("");
             const listHtml = dueGroups.length ? `<div class="return-list-wrap"><table class="return-list">
-              <thead><tr><th>Fornecedor/Favorecido</th><th class="return-list-amount">Valor</th><th>Vencimento</th><th>Pagamento</th><th>Tipo</th><th>Situação/Ocorrência</th><th>Arquivo</th></tr></thead>
+              <thead><tr><th>Banco</th><th>Arquivo</th><th>Tipo</th><th>Vencimento</th><th>Nome</th><th>Valor</th><th>Processo</th><th>Situação</th><th>Observação</th><th>Ação</th></tr></thead>
               <tbody>${rowsHtml}</tbody></table></div>` : filterEmptyHtml;
             const warnings = reading.warnings.filter((warning) =>
               !warning.startsWith("Este arquivo é a remessa"));

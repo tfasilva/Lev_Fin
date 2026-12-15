@@ -434,13 +434,36 @@ test("Remessa | Retorno: botão Visualização alterna Lista analítica / Cards 
   assert.match(returnBlock, /let returnViewMode = "cards"/);
   assert.match(returnBlock, /setReturnViewMode\(option\.dataset\.returnView\)/);
   assert.match(returnBlock, /returnViewMode === "list" \? listHtml/);
-  // Colunas analíticas pedidas, valendo p/ remessa, retorno e DDA
-  // (mesma seção por arquivo) e com sincronizar na linha.
-  for (const col of ["Fornecedor/Favorecido", "Valor", "Vencimento", "Pagamento",
-    "Tipo", "Situação/Ocorrência", "Arquivo"]) {
-    assert.ok(returnBlock.includes(`>${col}</th>`) || returnBlock.includes(`>${col}</th>`.replace(">", " class=\"return-list-amount\">")), col);
+  // Colunas analíticas pedidas, nesta ordem, valendo p/ remessa,
+  // retorno e DDA (mesma seção por arquivo): Banco, Arquivo, Tipo,
+  // Vencimento, Nome, Valor, Processo, Situação, Observação, Ação.
+  const cols = ["Banco", "Arquivo", "Tipo", "Vencimento", "Nome", "Valor",
+    "Processo", "Situação", "Observação", "Ação"];
+  const header = cols.map((col) => `<th>${col}</th>`).join("");
+  assert.ok(returnBlock.includes(header), "cabeçalho da lista na ordem pedida");
+  assert.match(returnBlock, /colspan="10"/);
+  // Informação abaixo de cada título.
+  for (const cls of ["return-list-bank", "return-list-file", "return-list-kind",
+    "return-list-date", "return-list-name", "return-list-amount",
+    "return-list-process", "return-list-situation",
+    "return-list-observation", "return-list-action"]) {
+    assert.ok(returnBlock.includes(cls), cls);
   }
-  assert.match(returnBlock, /syncHtmlFor\(item, itemIndex\)/);
+  // Tipo é remessa/retorno (DDA quando capturado); Processo diz se
+  // foi com erro ou sem; Situação traz a ocorrência (ex.: BD).
+  assert.match(returnBlock, /reading\.kind === "remessa" \? "📤 Remessa" : "📥 Retorno"/);
+  assert.match(returnBlock, /item\.status === "erro" \? "⛔ Com erro"/);
+  assert.match(returnBlock, /item\.status === "sucesso" \? "✅ Sem erro"/);
+  assert.match(returnBlock, /occ\.success \? "✅" : "⛔"/);
+  // Observação diz onde foi lançado; Ação é só o botão sincronizar.
+  assert.match(returnBlock, /Lançado em "/);
+  assert.match(returnBlock, /return-list-observation">\$\{info\.observation \|\| "—"\}/);
+  assert.match(returnBlock, /return-list-action">\$\{info\.action \|\| "—"\}/);
+  assert.match(returnBlock, /data-return-sync="\$\{fileIndex\}:\$\{itemIndex\}"/);
+  // Títulos centralizados e rolagem horizontal quando não couber.
+  assert.match(css, /\.return-list th \{[\s\S]*?text-align: center/);
+  assert.match(css, /\.return-list-wrap \{ overflow-x: auto/);
+  assert.match(css, /\.return-list \{[^}]*min-width: 1180px/);
   assert.match(css, /\.return-list-wrap \{ overflow-x: auto/);
   assert.match(css, /\.return-list tr\.is-erro td \{ background: var\(--red-pale\); \}/);
   assert.match(css, /\.return-menu-button\[aria-expanded="true"\] \{[^}]*var\(--green-pale\)/);
