@@ -5132,16 +5132,33 @@
             if (returnFilterNameInput) returnFilterNameInput.value = "";
             if (returnFilterValueInput) returnFilterValueInput.value = "";
           };
-          /* Ordem das colunas da Lista analítica: preferência local
-             via adaptador de armazenamento, fora do backup de
-             lançamentos. Arrastar o título (ou ‹ › / Alt+←→) muda. */
+          /* Ordem e largura das colunas da Lista analítica:
+             preferência local via adaptador de armazenamento, fora
+             do backup de lançamentos. Arrastar o título (ou
+             Alt+←→) reordena; arrastar a bordinha direita do
+             título redimensiona. Sem sinais visíveis no título. */
           const RETURN_LIST_COLUMNS = [
             ["bank", "Banco"], ["file", "Arquivo"], ["kind", "Tipo"],
             ["due", "Vencimento"], ["name", "Nome"], ["amount", "Valor"],
             ["process", "Processo"], ["situation", "Situação"],
             ["observation", "Observação"], ["action", "Ação"]
           ];
+          const RETURN_LIST_DEFAULT_WIDTHS = {
+            bank: 140, file: 118, kind: 140, due: 146, name: 190,
+            amount: 108, process: 142, situation: 205,
+            observation: 215, action: 160
+          };
+          const RETURN_LIST_MIN_WIDTH = 64;
+          const RETURN_LIST_MAX_WIDTH = 520;
+          const clampReturnListWidth = (value, fallback) => {
+            const width = Math.round(Number(value));
+            return Number.isFinite(width)
+              ? Math.max(RETURN_LIST_MIN_WIDTH,
+                  Math.min(RETURN_LIST_MAX_WIDTH, width))
+              : fallback;
+          };
           const RETURN_LIST_COLUMNS_KEY = "levfin_return_list_columns_v1";
+          const RETURN_LIST_WIDTHS_KEY = "levfin_return_list_column_widths_v1";
           const loadReturnListColumnOrder = () => {
             const fallback = RETURN_LIST_COLUMNS.map(([key]) => key);
             try {
@@ -5154,6 +5171,23 @@
           let returnListColumnOrder = loadReturnListColumnOrder();
           const saveReturnListColumnOrder = () => {
             try { setSetting(RETURN_LIST_COLUMNS_KEY, [...returnListColumnOrder]); }
+            catch (_) { /* sem armazenamento: vale só nesta abertura */ }
+          };
+          const loadReturnListColumnWidths = () => {
+            const widths = { ...RETURN_LIST_DEFAULT_WIDTHS };
+            try {
+              const saved = getSetting(RETURN_LIST_WIDTHS_KEY);
+              if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+                Object.keys(widths).forEach((key) => {
+                  widths[key] = clampReturnListWidth(saved[key], widths[key]);
+                });
+              }
+            } catch (_) { /* preferência ilegível: volta ao padrão */ }
+            return widths;
+          };
+          let returnListColumnWidths = loadReturnListColumnWidths();
+          const saveReturnListColumnWidths = () => {
+            try { setSetting(RETURN_LIST_WIDTHS_KEY, { ...returnListColumnWidths }); }
             catch (_) { /* sem armazenamento: vale só nesta abertura */ }
           };
           const clearReturnReading = () => {
@@ -5448,8 +5482,10 @@
                Tipo (remessa/retorno) | Vencimento | Nome | Valor |
                Processo (com erro ou sem) | Situação (ocorrência) |
                Observação (onde foi lançado) | Ação (sincronizar).
-               A ordem das colunas pode ser alterada arrastando o
-               título; rola na horizontal quando não couber. */
+               A ordem muda arrastando o título e a largura
+               arrastando a bordinha direita dele (ordem e largura
+               guardadas); a barra de rolagem horizontal fica
+               visível e todas as colunas são alcançáveis. */
             const returnProcessLabel = (item) =>
               item.status === "erro" ? "⛔ Com erro"
               : item.status === "sucesso" ? "✅ Sem erro"
@@ -5479,12 +5515,21 @@
               };
               return `<tr class="is-${escapeHTML(item.status)}">${returnListColumnOrder.map((key) => cells[key]).join("")}</tr>`;
             };
+            /* Título limpo, sem sinais: arrastar o título reordena
+               (mouse, toque ou Alt+←/→) e arrastar a bordinha
+               direita redimensiona (ou setas com a borda focada;
+               duplo clique na borda volta à largura padrão). */
             const returnListHeaderHtml = () => {
               const labels = Object.fromEntries(RETURN_LIST_COLUMNS);
               return returnListColumnOrder.map((key) =>
-                `<th draggable="true" tabindex="0" data-return-column="${key}" title="Arraste para reordenar a coluna ${escapeHTML(labels[key])} (ou Alt+←/→)" aria-label="Coluna ${escapeHTML(labels[key])}. Arraste para reordenar, ou use Alt mais setas."><button class="return-col-move" type="button" data-return-column-move="-1" data-return-column-key="${key}" aria-label="Mover coluna ${escapeHTML(labels[key])} para a esquerda">‹</button><span>${escapeHTML(labels[key])}</span><button class="return-col-move" type="button" data-return-column-move="1" data-return-column-key="${key}" aria-label="Mover coluna ${escapeHTML(labels[key])} para a direita">›</button></th>`
+                `<th tabindex="0" data-return-column="${key}" title="Arraste para reordenar a coluna ${escapeHTML(labels[key])} (ou Alt+←/→). Arraste a borda direita para redimensionar." aria-label="Coluna ${escapeHTML(labels[key])}. Arraste para reordenar, ou use Alt mais setas."><span class="return-col-label">${escapeHTML(labels[key])}</span><span class="return-col-resize" tabindex="0" role="separator" aria-orientation="vertical" data-return-column-resize="${key}" title="Arraste para redimensionar a coluna ${escapeHTML(labels[key])} (duplo clique volta ao padrão)" aria-label="Redimensionar coluna ${escapeHTML(labels[key])}. Use as setas esquerda e direita, ou Home para voltar ao padrão."></span></th>`
               ).join("");
             };
+            const returnListColgroupHtml = () =>
+              `<colgroup>${returnListColumnOrder.map((key) =>
+                `<col data-return-col-width="${key}" style="width:${returnListColumnWidths[key]}px">`).join("")}</colgroup>`;
+            const returnListTotalWidth = () => returnListColumnOrder
+              .reduce((sum, key) => sum + returnListColumnWidths[key], 0);
             const filterEmptyHtml =
               `<p class="return-filter-empty">Nenhum lançamento com este filtro/pesquisa. Limpe a pesquisa ou marque outros vencimentos no botão Filtro.</p>`;
             const cardsHtml = dueGroups.length ? `<div class="return-items">` +
@@ -5495,7 +5540,8 @@
             const rowsHtml = dueGroups.map((group) =>
               `<tr class="return-due-group-row"><td colspan="10">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
               group.entries.map(itemRowHtml).join("")).join("");
-            const listHtml = dueGroups.length ? `<div class="return-list-wrap"><table class="return-list">
+            const listHtml = dueGroups.length ? `<div class="return-list-wrap" tabindex="0" aria-label="Lista de lançamentos da remessa/retorno. Role para o lado para ver todas as colunas."><table class="return-list" style="width:${returnListTotalWidth()}px">
+              ${returnListColgroupHtml()}
               <thead><tr>${returnListHeaderHtml()}</tr></thead>
               <tbody>${rowsHtml}</tbody></table></div>` : filterEmptyHtml;
             returnFileResults.innerHTML = summaryHtml + alerts.join("") +
@@ -5688,9 +5734,13 @@
               if (lastReturnEntries.length) renderReturnReadings();
               if (returnFilterNameInput) returnFilterNameInput.focus();
             });
-          /* Reordenar colunas da Lista: arrastar o título, botões
-             ‹ › (celular) ou Alt+←/→ com o título focado. A ordem
-             fica guardada no navegador e vale nas próximas leituras. */
+          /* Colunas da Lista, sem sinais visíveis no título:
+             arrastar o título reordena (mouse ou toque, pelo
+             ponteiro; Alt+←/→ no teclado) e arrastar a bordinha
+             direita do título redimensiona (setas com a borda
+             focada, Home ou duplo clique volta ao padrão). Ordem
+             e largura ficam guardadas no navegador e valem nas
+             próximas leituras. */
           const moveReturnListColumn = (key, targetIndex) => {
             const from = returnListColumnOrder.indexOf(key);
             const to = Math.max(0, Math.min(returnListColumnOrder.length - 1, targetIndex));
@@ -5703,49 +5753,138 @@
               returnFileResults.querySelector(`th[data-return-column="${key}"]`);
             if (head) head.focus();
           };
-          let draggedReturnColumn = "";
+          /* Aplica a largura na hora (coluna + tabela), sem
+             remontar a lista, para o arrasto ficar suave e o
+             foco não se perder. */
+          const applyReturnListColumnWidth = (key, width) => {
+            returnListColumnWidths[key] = clampReturnListWidth(
+              width, RETURN_LIST_DEFAULT_WIDTHS[key]);
+            if (!returnFileResults) return;
+            const col = returnFileResults.querySelector(
+              `col[data-return-col-width="${key}"]`);
+            if (col) col.style.width = `${returnListColumnWidths[key]}px`;
+            const table = returnFileResults.querySelector(".return-list");
+            if (table) table.style.width = `${returnListColumnOrder
+              .reduce((sum, k) => sum + returnListColumnWidths[k], 0)}px`;
+          };
+          const resizeReturnListColumn = (key, width) => {
+            applyReturnListColumnWidth(key, width);
+            saveReturnListColumnWidths();
+          };
           if (returnFileResults) {
-            returnFileResults.addEventListener("dragstart", (event) => {
+            let columnGesture = null;
+            const clearColumnGestureMarks = () => {
+              returnFileResults.querySelectorAll(
+                "th.is-dragging, th.is-drop-target, th.is-resizing")
+                .forEach((el) => el.classList.remove(
+                  "is-dragging", "is-drop-target", "is-resizing"));
+            };
+            returnFileResults.addEventListener("pointerdown", (event) => {
+              if (event.button !== undefined && event.button !== 0) return;
+              const handle = event.target.closest("[data-return-column-resize]");
               const head = event.target.closest("th[data-return-column]");
               if (!head) return;
-              draggedReturnColumn = head.dataset.returnColumn;
-              if (event.dataTransfer) {
-                event.dataTransfer.effectAllowed = "move";
-                try { event.dataTransfer.setData("text/plain", draggedReturnColumn); } catch (_) {}
+              if (handle) {
+                event.preventDefault();
+                columnGesture = { kind: "resize", pointerId: event.pointerId,
+                  key: handle.dataset.returnColumnResize,
+                  startX: event.clientX,
+                  /* Largura real na tela (a tabela pode estar
+                     esticada para preencher a janela). */
+                  startWidth: head.getBoundingClientRect().width,
+                  savedWidth: returnListColumnWidths[handle.dataset.returnColumnResize],
+                  active: true };
+                head.classList.add("is-resizing");
+              } else {
+                columnGesture = { kind: "reorder", pointerId: event.pointerId,
+                  key: head.dataset.returnColumn,
+                  startX: event.clientX, startY: event.clientY,
+                  targetIndex: returnListColumnOrder.indexOf(head.dataset.returnColumn),
+                  active: false };
               }
-              head.classList.add("is-dragging");
+              try { head.setPointerCapture(event.pointerId); } catch (_) {}
             });
-            returnFileResults.addEventListener("dragover", (event) => {
-              const head = event.target.closest("th[data-return-column]");
-              if (!head || !draggedReturnColumn) return;
+            /* Arrastando perto da borda da lista, ela rola junto
+               para alcançar as colunas fora da vista. */
+            const autoScrollReturnList = (clientX) => {
+              const wrap = returnFileResults.querySelector(".return-list-wrap");
+              if (!wrap) return;
+              const rect = wrap.getBoundingClientRect();
+              if (clientX < rect.left + 36) wrap.scrollLeft -= 28;
+              else if (clientX > rect.right - 36) wrap.scrollLeft += 28;
+            };
+            returnFileResults.addEventListener("pointermove", (event) => {
+              if (!columnGesture || event.pointerId !== columnGesture.pointerId) return;
+              if (columnGesture.kind === "resize") {
+                event.preventDefault();
+                autoScrollReturnList(event.clientX);
+                applyReturnListColumnWidth(columnGesture.key,
+                  columnGesture.startWidth + event.clientX - columnGesture.startX);
+                return;
+              }
+              if (!columnGesture.active &&
+                  Math.abs(event.clientX - columnGesture.startX) < 7 &&
+                  Math.abs(event.clientY - columnGesture.startY) < 7) return;
+              columnGesture.active = true;
               event.preventDefault();
-              if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-              returnFileResults.querySelectorAll("th.is-drop-target")
-                .forEach((el) => el.classList.remove("is-drop-target"));
-              head.classList.add("is-drop-target");
+              autoScrollReturnList(event.clientX);
+              const heads = [...returnFileResults.querySelectorAll(
+                "th[data-return-column]")];
+              const dragged = heads.find(
+                (el) => el.dataset.returnColumn === columnGesture.key);
+              if (dragged) dragged.classList.add("is-dragging");
+              /* Coluna alvo: a última cujo meio já foi passado
+                 pelo ponteiro (vale rolando para os dois lados). */
+              let targetIndex = 0;
+              heads.forEach((el, index) => {
+                const rect = el.getBoundingClientRect();
+                if (event.clientX >= rect.left + rect.width / 2) targetIndex = index;
+              });
+              columnGesture.targetIndex = targetIndex;
+              heads.forEach((el, index) => el.classList.toggle(
+                "is-drop-target", index === targetIndex &&
+                  el.dataset.returnColumn !== columnGesture.key));
             });
-            returnFileResults.addEventListener("drop", (event) => {
-              const head = event.target.closest("th[data-return-column]");
-              if (!head || !draggedReturnColumn) return;
+            const finishColumnGesture = (event, cancelled) => {
+              if (!columnGesture || event.pointerId !== columnGesture.pointerId) return;
+              const gesture = columnGesture;
+              columnGesture = null;
+              clearColumnGestureMarks();
+              if (gesture.kind === "resize") {
+                if (cancelled) applyReturnListColumnWidth(
+                  gesture.key, gesture.savedWidth);
+                saveReturnListColumnWidths();
+                return;
+              }
+              if (!cancelled && gesture.active)
+                moveReturnListColumn(gesture.key, gesture.targetIndex);
+            };
+            returnFileResults.addEventListener("pointerup",
+              (event) => finishColumnGesture(event, false));
+            returnFileResults.addEventListener("pointercancel",
+              (event) => finishColumnGesture(event, true));
+            returnFileResults.addEventListener("dblclick", (event) => {
+              const handle = event.target.closest("[data-return-column-resize]");
+              if (!handle) return;
               event.preventDefault();
-              const key = draggedReturnColumn;
-              draggedReturnColumn = "";
-              moveReturnListColumn(key,
-                returnListColumnOrder.indexOf(head.dataset.returnColumn));
-            });
-            returnFileResults.addEventListener("dragend", () => {
-              draggedReturnColumn = "";
-              returnFileResults.querySelectorAll("th.is-dragging, th.is-drop-target")
-                .forEach((el) => el.classList.remove("is-dragging", "is-drop-target"));
-            });
-            returnFileResults.addEventListener("click", (event) => {
-              const moveButton = event.target.closest("[data-return-column-move]");
-              if (!moveButton) return;
-              const key = moveButton.dataset.returnColumnKey;
-              moveReturnListColumn(key,
-                returnListColumnOrder.indexOf(key) + Number(moveButton.dataset.returnColumnMove));
+              resizeReturnListColumn(handle.dataset.returnColumnResize,
+                RETURN_LIST_DEFAULT_WIDTHS[handle.dataset.returnColumnResize]);
             });
             returnFileResults.addEventListener("keydown", (event) => {
+              const handle = event.target.closest("[data-return-column-resize]");
+              if (handle) {
+                const key = handle.dataset.returnColumnResize;
+                const step = event.shiftKey ? 2 : 10;
+                if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                  event.preventDefault();
+                  resizeReturnListColumn(key, returnListColumnWidths[key] +
+                    (event.key === "ArrowRight" ? step : -step));
+                } else if (event.key === "Home") {
+                  event.preventDefault();
+                  resizeReturnListColumn(key, RETURN_LIST_DEFAULT_WIDTHS[key]);
+                }
+                return;
+              }
               const head = event.target.closest("th[data-return-column]");
               if (!head || !event.altKey) return;
               if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;

@@ -407,7 +407,7 @@ test("Remessa|Retorno: vários arquivos numa lista única, tudo junto e identifi
   assert.match(returnBlock, /tudo junto na lista/);
   assert.match(returnBlock, /const allRows = \[\];/);
   // Uma tabela só para todos os arquivos.
-  assert.equal((returnBlock.match(/<table class="return-list">/g) || []).length, 1);
+  assert.equal((returnBlock.match(/<table class="return-list"/g) || []).length, 1);
   // Janela larga e profissional, sem texto cortado nos botões.
   assert.match(css, /dialog\.pdf-dialog\.quick-tool-dialog\.return-file-dialog \{[^}]*width: min\(1440px, calc\(100vw - 32px\)\)/);
   assert.match(css, /\.return-menu-label \{[\s\S]*?white-space: normal/);
@@ -461,17 +461,22 @@ test("Remessa | Retorno: abre em Lista analítica (padrão), Cards sintética é
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b),
     "ordem padrão das colunas");
   assert.match(returnBlock, /returnListColumnOrder\.map\(\(key\) => cells\[key\]\)/);
-  // Colunas arrastáveis pelo título, com ‹ › e Alt+setas; ordem
-  // guardada no navegador, fora do backup de lançamentos.
-  assert.match(returnBlock, /draggable="true"[^>]*data-return-column=/);
-  assert.match(returnBlock, /addEventListener\("dragstart"/);
-  assert.match(returnBlock, /addEventListener\("drop"/);
-  assert.match(returnBlock, /data-return-column-move=/);
+  // Colunas arrastáveis pelo título (ponteiro: mouse e toque) e
+  // Alt+setas, SEM sinais visíveis no título; ordem guardada no
+  // navegador, fora do backup de lançamentos.
+  assert.match(returnBlock, /<th tabindex="0" data-return-column=/);
+  assert.doesNotMatch(returnBlock, /return-col-move|data-return-column-move/);
+  assert.doesNotMatch(css, /return-col-move/);
+  assert.doesNotMatch(returnBlock, />‹<|>›</);
+  assert.match(returnBlock, /addEventListener\("pointerdown"/);
+  assert.match(returnBlock, /addEventListener\("pointermove"/);
+  assert.match(returnBlock, /addEventListener\("pointerup"/);
   assert.match(returnBlock, /event\.altKey/);
   assert.match(returnBlock, /levfin_return_list_columns_v1/);
   assert.match(returnBlock, /setSetting\(RETURN_LIST_COLUMNS_KEY/);
   assert.doesNotMatch(returnBlock, /localStorage|indexedDB/i);
-  assert.match(css, /\.return-list th\[data-return-column\] \{ cursor: grab; \}/);
+  assert.match(css, /\.return-list th\[data-return-column\] \{[\s\S]*?cursor: grab/);
+  assert.match(css, /\.return-list th\[data-return-column\] \{[\s\S]*?touch-action: none/);
   assert.match(returnBlock, /colspan="10"/);
   // Informação abaixo de cada título.
   for (const cls of ["return-list-bank", "return-list-file", "return-list-kind",
@@ -491,10 +496,16 @@ test("Remessa | Retorno: abre em Lista analítica (padrão), Cards sintética é
   assert.match(returnBlock, /return-list-observation">\$\{info\.observation \|\| "—"\}/);
   assert.match(returnBlock, /return-list-action">\$\{info\.action \|\| "—"\}/);
   assert.match(returnBlock, /data-return-sync="\$\{fileIndex\}:\$\{itemIndex\}"/);
-  // Títulos centralizados e rolagem horizontal quando não couber.
+  // Títulos centralizados e barra de rolagem horizontal sempre
+  // visível na lista, sem corte inacessível na direita: o item do
+  // grid não estica além da janela (minmax(0, 1fr) + min-width 0).
   assert.match(css, /\.return-list th \{[\s\S]*?text-align: center/);
-  assert.match(css, /\.return-list-wrap \{[\s\S]*?overflow-x: auto/);
-  assert.match(css, /\.return-list \{[^}]*min-width: 1180px/);
+  assert.match(css, /\.return-list-wrap \{[\s\S]*?overflow-x: scroll/);
+  assert.match(css, /\.return-list-wrap::-webkit-scrollbar \{ height: 14px; \}/);
+  assert.match(css, /\.return-file-results \{[\s\S]*?grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(css, /\.return-file-results > \* \{ min-width: 0; max-width: 100%; \}/);
+  assert.match(css, /dialog\.pdf-dialog\.quick-tool-dialog\.return-file-dialog \{[\s\S]*?overflow-x: hidden/);
+  assert.match(css, /\.return-list \{[\s\S]*?min-width: 100%; table-layout: fixed/);
   assert.match(css, /\.return-list tbody tr\.is-erro td \{ background: var\(--red-pale\); \}/);
   assert.match(css, /\.return-menu-button\[aria-expanded="true"\] \{[^}]*var\(--green-pale\)/);
 });
@@ -619,4 +630,33 @@ test("remessa: sincroniza seleção no relatório; retorno: valida Pago", () => 
   const ret = Core.parseRemessaRetornoFile(retorno, "auto");
   assert.equal(ret.items[0].syncAction, "baixa");
   assert.equal(ret.items[1].syncAction, "");
+});
+
+test("Remessa | Retorno: coluna redimensionável pela borda, largura guardada", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  const returnBlock = app.slice(app.indexOf("Remessa | Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  // Bordinha direita do título, com teclado (setas/Home) e duplo
+  // clique voltando ao padrão; largura guardada como preferência
+  // local, fora do backup de lançamentos.
+  assert.match(returnBlock, /class="return-col-resize"[^>]*data-return-column-resize=/);
+  assert.match(returnBlock, /role="separator" aria-orientation="vertical"/);
+  assert.match(returnBlock, /RETURN_LIST_DEFAULT_WIDTHS/);
+  assert.match(returnBlock, /levfin_return_list_column_widths_v1/);
+  assert.match(returnBlock, /setSetting\(RETURN_LIST_WIDTHS_KEY/);
+  assert.match(returnBlock, /getSetting\(RETURN_LIST_WIDTHS_KEY\)/);
+  assert.match(returnBlock, /clampReturnListWidth/);
+  assert.match(returnBlock, /addEventListener\("dblclick"/);
+  assert.match(returnBlock, /event\.key === "Home"/);
+  // Larguras aplicadas via colgroup e soma na tabela; reordenar
+  // pelo título continua valendo junto (ordem + largura).
+  assert.match(returnBlock, /<col data-return-col-width=/);
+  assert.match(returnBlock, /returnListTotalWidth/);
+  assert.match(returnBlock, /applyReturnListColumnWidth/);
+  assert.match(css, /\.return-col-resize \{[\s\S]*?cursor: col-resize/);
+  assert.match(css, /\.return-col-resize \{[\s\S]*?touch-action: none/);
+  // Ajuda da janela explica reordenar, redimensionar e a barra.
+  assert.match(html, /bordinha direita do título para mudar a largura/);
+  assert.match(html, /barra de rolagem logo abaixo da lista/);
 });
