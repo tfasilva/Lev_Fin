@@ -153,7 +153,8 @@ test("retorno Bradesco: janela lê e organiza com ícones/cores, sem gravar nada
   assert.ok(returnBlock.indexOf("window.confirm") < returnBlock.indexOf("scheduleAutoSave()"));
   assert.doesNotMatch(returnBlock, /localStorage|indexedDB/i);
   assert.match(css, /\.return-item\.is-erro \{[^}]*var\(--red\)/);
-  assert.match(css, /\.return-item\.is-sucesso \{[^}]*var\(--green\)/);
+  assert.match(css, /\.return-item\.is-pago \{[^}]*var\(--green\)/);
+  assert.match(css, /\.return-item\.is-agendado \{[^}]*var\(--amber\)/);
   assert.match(css, /\.return-summary-card\.is-pendente/);
 });
 
@@ -252,7 +253,66 @@ test("retorno: BD sincroniza como autorizado, nunca como baixa", () => {
   ].join("\n");
   const reading = Core.parseBradescoReturnFile(text);
   assert.equal(reading.items[0].status, "sucesso");
+  assert.equal(reading.items[0].visualStatus, "agendado");
+  assert.equal(reading.items[0].statusLabel,
+    "Inclusão/agendamento aceito — ainda não pago");
+  assert.deepEqual(reading.items[0].occurrences[0], {
+    code: "BD", label: "Inclusão efetuada com sucesso",
+    success: true, paid: false, scheduled: true, tone: "agendado"
+  });
+  assert.equal(reading.totals.successCount, 1);
+  assert.equal(reading.totals.paidCount, 0);
+  assert.equal(reading.totals.scheduledCount, 1);
   assert.equal(reading.items[0].syncAction, "autorizado");
+});
+
+test("retorno: verde só pago (00/03); BD/BE/BF amarelos, erro vermelho", () => {
+  const codes = ["00", "03", "BD", "BE", "BF", "01"];
+  const text = [
+    header("2"), lotHeader("0001", "31"),
+    ...codes.flatMap((code, index) => [
+      segmentJ("0001", index * 2 + 1, `ITEM SINTETICO ${code}`, 10000 + index, code),
+      segmentJ52("0001", index * 2 + 2, "EMPRESA SINTETICA", `ITEM SINTETICO ${code}`)
+    ]),
+    lotTrailer("0001", 14, 60015), fileTrailer(1, 16)
+  ].join("\n");
+  const reading = Core.parseBradescoReturnFile(text);
+  assert.deepEqual(reading.items.map((item) => item.visualStatus),
+    ["pago", "pago", "agendado", "agendado", "agendado", "erro"]);
+  assert.deepEqual(reading.items.map((item) => item.occurrences[0].tone),
+    ["pago", "pago", "agendado", "agendado", "agendado", "erro"]);
+  assert.deepEqual(reading.items.map((item) => item.syncAction),
+    ["baixa", "baixa", "autorizado", "autorizado", "", ""]);
+  assert.equal(reading.totals.successCount, 5);
+  assert.equal(reading.totals.paidCount, 2);
+  assert.equal(reading.totals.paidCents, 20001);
+  assert.equal(reading.totals.scheduledCount, 3);
+  assert.equal(reading.totals.scheduledCents, 30009);
+  assert.equal(reading.totals.errorCount, 1);
+  // Lista e Cards usam o mesmo estado visual; resumo separa pago de
+  // aceito/agendado, sem cartão verde genérico.
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  const returnBlock = app.slice(app.indexOf("Remessa | Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(returnBlock, /agendado: \{ icon: "🟡", badge: "is-agendado" \}/);
+  assert.match(returnBlock, /pago: \{ icon: "✅", badge: "is-pago" \}/);
+  assert.match(returnBlock, /summaryCard\("is-pago", "✅"/);
+  assert.match(returnBlock, /summaryCard\("is-agendado", "🟡"/);
+  assert.match(returnBlock, /Aceito\/agendado — ainda não pago/);
+  assert.doesNotMatch(returnBlock, /summaryCard\("is-sucesso"/);
+  assert.equal((returnBlock.match(/returnOccurrenceIconFor\(occ\)/g) || []).length >= 3, true);
+  assert.match(returnBlock, /<article class="return-item is-\$\{escapeHTML\(visualStatus\)\}">/);
+  assert.match(returnBlock, /<tr class="is-\$\{escapeHTML\(visualStatus\)\}">/);
+  assert.match(css, /\.return-list tr\.is-pago td:first-child \{[^}]*var\(--green\)/);
+  assert.match(css, /\.return-list tr\.is-agendado td:first-child \{[^}]*var\(--amber\)/);
+  assert.match(css, /\.return-list tbody tr\.is-agendado td \{ background: var\(--amber-pale\); \}/);
+  assert.match(css, /\.return-badge\.is-pago \{[^}]*var\(--green-badge\)/);
+  assert.match(css, /\.return-badge\.is-agendado \{[^}]*var\(--amber-badge\)/);
+  assert.match(css, /\.return-occurrences li\.is-pago \{[^}]*var\(--green-badge\)/);
+  assert.match(css, /\.return-occurrences li\.is-agendado \{[^}]*var\(--amber-badge\)/);
+  assert.match(css, /\.return-occurrences li\.is-erro \{[^}]*var\(--red-badge\)/);
+  assert.match(html, /Verde é só pagamento efetuado; inclusão\/alteração\/exclusão aceita \(BD\/BE\/BF\) fica amarelo/);
 });
 
 test("Remessa|Retorno: registro de bancos tem só Bradesco mapeado, pronto para cadastrar mais", () => {
@@ -489,8 +549,10 @@ test("Remessa | Retorno: abre em Lista analítica (padrão), Cards sintética é
   // foi com erro ou sem; Situação traz a ocorrência (ex.: BD).
   assert.match(returnBlock, /reading\.kind === "remessa" \? "📤 Remessa" : "📥 Retorno"/);
   assert.match(returnBlock, /item\.status === "erro" \? "⛔ Com erro"/);
-  assert.match(returnBlock, /item\.status === "sucesso" \? "✅ Sem erro"/);
-  assert.match(returnBlock, /occ\.success \? "✅" : "⛔"/);
+  assert.match(returnBlock, /returnVisualStatusFor\(item\) === "pago" \? "✅ Sem erro — pago"/);
+  assert.match(returnBlock, /returnVisualStatusFor\(item\) === "agendado" \? "🟡 Sem erro — ainda não pago"/);
+  assert.match(returnBlock, /returnOccurrenceIconFor\(occ\)/);
+  assert.match(returnBlock, /class="is-\$\{escapeHTML\(returnOccurrenceToneFor\(occ\)\)\}"/);
   // Observação diz onde foi lançado; Ação é só o botão sincronizar.
   assert.match(returnBlock, /Lançado em "/);
   assert.match(returnBlock, /return-list-observation">\$\{info\.observation \|\| "—"\}/);

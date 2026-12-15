@@ -5100,13 +5100,29 @@
             if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(".", ",")} KB`;
             return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
           };
+          /* Verde só para pago (00/03). Inclusão/alteração/exclusão aceita
+             (BD/BE/BF) fica amarelo, sem ícone de pago, porque ainda
+             não foi pago; erro vermelho, DDA azul e remessa âmbar. */
           const returnStatusVisual = {
-            sucesso: { icon: "✅", badge: "is-sucesso" },
+            pago: { icon: "✅", badge: "is-pago" },
+            agendado: { icon: "🟡", badge: "is-agendado" },
             erro: { icon: "⛔", badge: "is-erro" },
             remessa: { icon: "📤", badge: "" },
             dda: { icon: "📬", badge: "is-info" },
             "sem-ocorrencia": { icon: "⚠️", badge: "" }
           };
+          const returnVisualStatusFor = (item) => item.visualStatus ||
+            (item.status === "sucesso"
+              ? item.occurrences?.some((occ) => occ.paid || occ.code === "00" || occ.code === "03")
+                ? "pago" : "agendado"
+              : item.status);
+          const returnOccurrenceIconFor = (occ) =>
+            occ.tone === "pago" || occ.paid || occ.code === "00" || occ.code === "03" ? "✅"
+            : occ.tone === "agendado" || occ.scheduled ||
+                ["BD", "BE", "BF"].includes(occ.code) ? "🟡" : "⛔";
+          const returnOccurrenceToneFor = (occ) =>
+            occ.tone || (returnOccurrenceIconFor(occ) === "✅" ? "pago"
+              : returnOccurrenceIconFor(occ) === "🟡" ? "agendado" : "erro");
           let lastReturnEntries = [];
           /* Lista (analítica, padrão — abre em lista, tudo junto)
              ou Cards (sintética, opção): a escolha vale para
@@ -5428,6 +5444,10 @@
               acc.totalCents += t.totalCents;
               acc.successCount += t.successCount || 0;
               acc.successCents += t.successCents || 0;
+              acc.paidCount += t.paidCount || 0;
+              acc.paidCents += t.paidCents || 0;
+              acc.scheduledCount += t.scheduledCount || 0;
+              acc.scheduledCents += t.scheduledCents || 0;
               acc.errorCount += t.errorCount || 0;
               acc.errorCents += t.errorCents || 0;
               acc.ddaCount += t.ddaCount || 0;
@@ -5436,7 +5456,8 @@
               acc.pendingCents += t.pendingCents || 0;
               return acc;
             }, { read: 0, unread: 0, count: 0, totalCents: 0,
-              successCount: 0, successCents: 0, errorCount: 0,
+              successCount: 0, successCents: 0, paidCount: 0, paidCents: 0,
+              scheduledCount: 0, scheduledCents: 0, errorCount: 0,
               errorCents: 0, ddaCount: 0, ddaCents: 0,
               pendingCount: 0, pendingCents: 0 });
             const visibleCents = rows.reduce(
@@ -5450,9 +5471,12 @@
               summaryCard("is-total", "🧾",
                 `${rows.length} de ${overall.count} · ${formatCentsBR(visibleCents)}`,
                 (returnDueFilters.size || returnNameSearch || returnValueSearch) ? "Lançamentos no filtro/pesquisa" : "Lançamentos na leitura"),
-              overall.successCount ? summaryCard("is-sucesso", "✅",
-                `${overall.successCount} · ${formatCentsBR(overall.successCents)}`,
-                "Processados com sucesso") : "",
+              overall.paidCount ? summaryCard("is-pago", "✅",
+                `${overall.paidCount} · ${formatCentsBR(overall.paidCents)}`,
+                "Pagos — pagamento efetuado") : "",
+              overall.scheduledCount ? summaryCard("is-agendado", "🟡",
+                `${overall.scheduledCount} · ${formatCentsBR(overall.scheduledCents)}`,
+                "Aceito/agendado — ainda não pago") : "",
               overall.errorCount ? summaryCard("is-erro", "⛔",
                 `${overall.errorCount} · ${formatCentsBR(overall.errorCents)}`,
                 "Com erro/rejeição") : "",
@@ -5498,7 +5522,8 @@
             };
             const itemCardHtml = (row) => {
               const { entry, item } = row;
-              const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
+              const visualStatus = returnVisualStatusFor(item);
+              const visual = returnStatusVisual[visualStatus] || returnStatusVisual.remessa;
               const meta = [
                 `📄 ${entry.fileName}`,
                 entry.reading.bankName ? `🏦 ${entry.reading.bankName} (${entry.reading.detectedBankCode || entry.reading.bank})` : entry.reading.detectedBankCode ? `🏦 Banco ${entry.reading.detectedBankCode}` : "🏦 —",
@@ -5511,9 +5536,9 @@
               ].filter(Boolean).map((part) => `<span>${escapeHTML(part)}</span>`).join("");
               const occurrences = item.occurrences.length
                 ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
-                    `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
+                    `<li class="is-${escapeHTML(returnOccurrenceToneFor(occ))}">${returnOccurrenceIconFor(occ)} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
                 : "";
-              return `<article class="return-item is-${escapeHTML(item.status)}">
+              return `<article class="return-item is-${escapeHTML(visualStatus)}">
                 <div class="return-item-head">
                   <span class="return-item-name">${escapeHTML(item.name || "Favorecido não informado")}</span>
                   <span class="return-item-amount">${escapeHTML(formatCentsBR(item.amountCents))}</span>
@@ -5535,17 +5560,19 @@
                visível e todas as colunas são alcançáveis. */
             const returnProcessLabel = (item) =>
               item.status === "erro" ? "⛔ Com erro"
-              : item.status === "sucesso" ? "✅ Sem erro"
+              : returnVisualStatusFor(item) === "pago" ? "✅ Sem erro — pago"
+              : returnVisualStatusFor(item) === "agendado" ? "🟡 Sem erro — ainda não pago"
               : item.status === "remessa" ? "📤 Aguardando retorno"
               : item.status === "dda" ? "📬 Capturado (DDA)"
               : "⚠️ Sem ocorrência";
             const itemRowHtml = (row) => {
               const { entry, item } = row;
               const reading = entry.reading;
-              const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
+              const visualStatus = returnVisualStatusFor(item);
+              const visual = returnStatusVisual[visualStatus] || returnStatusVisual.remessa;
               const situation = item.occurrences.length
                 ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
-                    `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
+                    `<li class="is-${escapeHTML(returnOccurrenceToneFor(occ))}">${returnOccurrenceIconFor(occ)} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
                 : `<span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span>`;
               const info = syncInfoFor(row);
               const cells = {
@@ -5561,7 +5588,7 @@
                 observation: `<td class="return-list-observation">${info.observation || "—"}</td>`,
                 action: `<td class="return-list-action">${info.action || "—"}</td>`
               };
-              return `<tr class="is-${escapeHTML(item.status)}">${returnListColumnOrder.map((key) => cells[key]).join("")}</tr>`;
+              return `<tr class="is-${escapeHTML(visualStatus)}">${returnListColumnOrder.map((key) => cells[key]).join("")}</tr>`;
             };
             /* Título limpo, sem sinais: arrastar o título reordena
                (mouse, toque ou Alt+←/→) e arrastar a bordinha

@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v43-20261215-remessa-retorno-rolagem";
+const CACHE_NAME = "levfin-v44-20261215-remessa-retorno-situacao-amarela";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261215-remessa-retorno-rolagem",
-  "./core/ocr-print.js?v=20261215-remessa-retorno-rolagem",
-  "./core/levantamento-app.js?v=20261215-remessa-retorno-rolagem",
-  "./core/levantamento.css?v=20261215-remessa-retorno-rolagem",
-  "./core/levantamento.html?v=20261215-remessa-retorno-rolagem",
+  "./core/finance-core.js?v=20261215-remessa-retorno-situacao-amarela",
+  "./core/ocr-print.js?v=20261215-remessa-retorno-situacao-amarela",
+  "./core/levantamento-app.js?v=20261215-remessa-retorno-situacao-amarela",
+  "./core/levantamento.css?v=20261215-remessa-retorno-situacao-amarela",
+  "./core/levantamento.html?v=20261215-remessa-retorno-situacao-amarela",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261215-remessa-retorno-rolagem",
+  "./host/pages/pages-bootstrap.js?v=20261215-remessa-retorno-situacao-amarela",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

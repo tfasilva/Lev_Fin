@@ -615,8 +615,9 @@
     .return-file-status { margin: 12px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 
     /* Leitura da remessa/retorno: resumo geral com ícones/cores por
-       processo (sucesso verde, erro vermelho, aguardando âmbar, DDA
-       azul) e lista única com todos os arquivos, legível no celular. */
+       processo (pago verde; aceito/agendado amarelo,
+       ainda não pago; erro vermelho; aguardando âmbar; DDA azul) e
+       lista única com todos os arquivos, legível no celular. */
     /* Janela larga e profissional, lista única tudo junto. A
        especificidade maior vence .pdf-dialog (520px, definido
        depois neste arquivo), que estreitava a janela e cortava
@@ -705,6 +706,9 @@
     .return-list tbody tr:nth-child(even) td { background: var(--canvas-subtle); }
     .return-list tbody tr:hover td { background: var(--green-pale); }
     .return-list tbody tr.is-erro:hover td { background: var(--red-pale); }
+    .return-list tbody tr.is-agendado td { background: var(--amber-pale); }
+    .return-list tbody tr.is-agendado:hover td { background: var(--amber-badge); }
+    .return-list tbody tr.is-pago:hover td { background: var(--green-pale); }
     .return-list th {
       position: relative;
       background: var(--paper-elevated); color: var(--muted);
@@ -765,7 +769,8 @@
     .return-list-sub { color: var(--muted); font-size: 11.5px; font-weight: 500; }
     .return-list .return-occurrences { text-align: left; }
     .return-list tbody tr.is-erro td { background: var(--red-pale); }
-    .return-list tr.is-sucesso td:first-child { box-shadow: inset 4px 0 0 var(--green); }
+    .return-list tr.is-pago td:first-child { box-shadow: inset 4px 0 0 var(--green); }
+    .return-list tr.is-agendado td:first-child { box-shadow: inset 4px 0 0 var(--amber); }
     .return-list tr.is-erro td:first-child { box-shadow: inset 4px 0 0 var(--red); }
     .return-list tr.is-remessa td:first-child,
     .return-list tr.is-sem-ocorrencia td:first-child { box-shadow: inset 4px 0 0 var(--amber); }
@@ -808,7 +813,8 @@
     .return-summary-card .return-summary-icon { font-size: 20px; }
     .return-summary-card strong { font-size: 16px; font-variant-numeric: tabular-nums; }
     .return-summary-card span { color: var(--muted); font-size: 12px; }
-    .return-summary-card.is-sucesso { background: var(--green-pale); border-color: var(--green); }
+    .return-summary-card.is-pago { background: var(--green-pale); border-color: var(--green); }
+    .return-summary-card.is-agendado { background: var(--amber-pale); border-color: var(--amber); }
     .return-summary-card.is-erro { background: var(--red-pale); border-color: var(--red); }
     .return-summary-card.is-pendente { background: var(--amber-pale); border-color: var(--amber); }
     .return-summary-card.is-total { background: var(--blue-pale); border-color: var(--blue); }
@@ -823,7 +829,8 @@
       border-radius: var(--radius); border: 1px solid var(--line);
       border-left: 6px solid var(--line); background: var(--paper);
     }
-    .return-item.is-sucesso { border-left-color: var(--green); }
+    .return-item.is-pago { border-left-color: var(--green); }
+    .return-item.is-agendado { border-left-color: var(--amber); background: var(--amber-pale); }
     .return-item.is-erro { border-left-color: var(--red); background: var(--red-pale); }
     .return-item.is-remessa, .return-item.is-sem-ocorrencia { border-left-color: var(--amber); }
     .return-item-head {
@@ -838,10 +845,15 @@
       padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700;
       background: var(--amber-badge); color: var(--amber-badge-text);
     }
-    .return-badge.is-sucesso { background: var(--green-badge); color: var(--green-badge-text); }
+    .return-badge.is-pago { background: var(--green-badge); color: var(--green-badge-text); }
+    .return-badge.is-agendado { background: var(--amber-badge); color: var(--amber-badge-text); }
     .return-badge.is-erro { background: var(--red-badge); color: var(--red-badge-text); }
     .return-badge.is-info { background: var(--blue-badge); color: var(--blue-badge-text); }
     .return-occurrences { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+    .return-occurrences li { width: fit-content; max-width: 100%; padding: 2px 8px; border-radius: 999px; }
+    .return-occurrences li.is-pago { background: var(--green-badge); color: var(--green-badge-text); }
+    .return-occurrences li.is-agendado { background: var(--amber-badge); color: var(--amber-badge-text); }
+    .return-occurrences li.is-erro { background: var(--red-badge); color: var(--red-badge-text); }
     .return-warnings { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
     @media (max-width: 640px) {
       .quick-tools {
