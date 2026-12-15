@@ -477,10 +477,10 @@ test("Remessa | Retorno: abre em Lista analítica (padrão), Cards sintética é
   assert.doesNotMatch(returnBlock, /localStorage|indexedDB/i);
   assert.match(css, /\.return-list th\[data-return-column\] \{[\s\S]*?cursor: grab/);
   assert.match(css, /\.return-list th\[data-return-column\] \{[\s\S]*?touch-action: none/);
-  assert.match(returnBlock, /colspan="10"/);
+  assert.match(returnBlock, /colspan="\$\{RETURN_LIST_COLUMNS\.length\}"/);
   // Informação abaixo de cada título.
   for (const cls of ["return-list-bank", "return-list-file", "return-list-kind",
-    "return-list-date", "return-list-name", "return-list-amount",
+    "return-list-date", "return-list-payment", "return-list-name", "return-list-amount",
     "return-list-process", "return-list-situation",
     "return-list-observation", "return-list-action"]) {
     assert.ok(returnBlock.includes(cls), cls);
@@ -583,11 +583,14 @@ test("Remessa | Retorno: botões Vencimento e Filtro, separado por vencimento", 
   assert.match(returnBlock, /paymentDateLabelFor\(row\)/);
   assert.doesNotMatch(returnBlock, /item\.paymentDate !== item\.dueDate/);
   assert.match(returnBlock, /Data de pagamento no retorno:/);
-  // Colunas reordenaveis pelo titulo, ordem guardada; a data de
-  // pagamento vai dentro da coluna Vencimento (sem coluna nova,
-  // entao a ordem salva continua valendo).
-  assert.match(returnBlock, /due: `<td class="return-list-date">[\s\S]*?paymentDateLabelFor\(row\)/);
-  assert.equal((returnBlock.match(/\["(bank|file|kind|due|name|amount|process|situation|observation|action)",/g) || []).length, 10);
+  // Colunas reordenaveis pelo titulo, ordem guardada; Pagamento e
+  // coluna propria ao lado do Vencimento, com — onde nao houver
+  // data, e a ordem salva antiga ganha a coluna nova encaixada
+  // depois do Vencimento sem perder a ordem escolhida.
+  assert.match(returnBlock, /\["due", "Vencimento"\], \["payment", "Pagamento"\]/);
+  assert.match(returnBlock, /payment: `<td class="return-list-date return-list-payment">\$\{item\.paymentDate && !item\.isDDA \? escapeHTML\(Core\.dateBR\(item\.paymentDate\)\) : "—"\}/);
+  assert.match(returnBlock, /order\.splice\(at \+ 1, 0, key\)/);
+  assert.equal((returnBlock.match(/\["(bank|file|kind|due|payment|name|amount|process|situation|observation|action)",/g) || []).length, 11);
   assert.match(css, /\.return-due-group-head \{/);
   assert.match(css, /\.return-list tr\.return-due-group-row td \{/);
 });

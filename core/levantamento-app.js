@@ -5139,13 +5139,14 @@
              título redimensiona. Sem sinais visíveis no título. */
           const RETURN_LIST_COLUMNS = [
             ["bank", "Banco"], ["file", "Arquivo"], ["kind", "Tipo"],
-            ["due", "Vencimento"], ["name", "Nome"], ["amount", "Valor"],
+            ["due", "Vencimento"], ["payment", "Pagamento"],
+            ["name", "Nome"], ["amount", "Valor"],
             ["process", "Processo"], ["situation", "Situação"],
             ["observation", "Observação"], ["action", "Ação"]
           ];
           const RETURN_LIST_DEFAULT_WIDTHS = {
-            bank: 140, file: 118, kind: 140, due: 146, name: 190,
-            amount: 108, process: 142, situation: 205,
+            bank: 140, file: 118, kind: 140, due: 130, payment: 146,
+            name: 190, amount: 108, process: 142, situation: 205,
             observation: 215, action: 160
           };
           const RETURN_LIST_MIN_WIDTH = 64;
@@ -5163,8 +5164,22 @@
             const fallback = RETURN_LIST_COLUMNS.map(([key]) => key);
             try {
               const saved = getSetting(RETURN_LIST_COLUMNS_KEY);
-              if (Array.isArray(saved) && saved.length === fallback.length &&
-                  fallback.every((key) => saved.includes(key))) return [...saved];
+              if (Array.isArray(saved) && saved.length &&
+                  saved.every((key) => fallback.includes(key)) &&
+                  new Set(saved).size === saved.length) {
+                /* Ordem guardada antes de uma coluna nova existir
+                   (ex.: Pagamento): mantém a ordem dele e encaixa a
+                   coluna nova logo depois da vizinha padrão. */
+                const order = [...saved];
+                fallback.forEach((key, index) => {
+                  if (order.includes(key)) return;
+                  const previous = fallback[index - 1];
+                  const at = previous ? order.indexOf(previous) : -1;
+                  if (at >= 0) order.splice(at + 1, 0, key);
+                  else order.push(key);
+                });
+                return order;
+              }
             } catch (_) { /* preferência ilegível: volta à ordem padrão */ }
             return fallback;
           };
@@ -5537,7 +5552,8 @@
                 bank: `<td class="return-list-bank">${bankLabelFor(reading)}<br><span class="return-list-sub">${reading.detection === "automatica" ? "detectado pelo arquivo" : "escolhido manualmente"}</span></td>`,
                 file: `<td class="return-list-file">${escapeHTML(entry.fileName)}</td>`,
                 kind: `<td class="return-list-kind">${kindLabelFor(row)}${item.typeLabel ? `<br><span class="return-list-sub">${escapeHTML(item.typeLabel)}${item.formLabel ? ` · ${escapeHTML(item.formLabel)}` : ""}</span>` : ""}</td>`,
-                due: `<td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}<br><span class="return-list-sub">${escapeHTML(paymentDateLabelFor(row))}</span></td>`,
+                due: `<td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}</td>`,
+                payment: `<td class="return-list-date return-list-payment">${item.paymentDate && !item.isDDA ? escapeHTML(Core.dateBR(item.paymentDate)) : "—"}<br><span class="return-list-sub">${escapeHTML(paymentDateLabelFor(row))}</span></td>`,
                 name: `<td class="return-list-name">${escapeHTML(item.name || "Favorecido não informado")}${item.documentRef ? `<br><span class="return-list-sub">🔖 ${escapeHTML(item.documentRef)}</span>` : ""}${item.lot ? `<br><span class="return-list-sub">Lote ${escapeHTML(item.lot)}</span>` : ""}</td>`,
                 amount: `<td class="return-list-amount">${escapeHTML(formatCentsBR(item.amountCents))}</td>`,
                 process: `<td class="return-list-process"><span class="return-badge ${visual.badge}">${escapeHTML(returnProcessLabel(item))}</span></td>`,
@@ -5570,7 +5586,7 @@
                 group.entries.map(itemCardHtml).join("")).join("") + `</div>`
               : filterEmptyHtml;
             const rowsHtml = dueGroups.map((group) =>
-              `<tr class="return-due-group-row"><td colspan="10">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
+              `<tr class="return-due-group-row"><td colspan="${RETURN_LIST_COLUMNS.length}">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
               group.entries.map(itemRowHtml).join("")).join("");
             const listHtml = dueGroups.length ? `<div class="return-list-shell"><div class="return-list-wrap" tabindex="0" aria-label="Lista de lançamentos da remessa/retorno. Role para o lado para ver todas as colunas."><table class="return-list" style="width:${returnListTotalWidth()}px">
               ${returnListColgroupHtml()}
