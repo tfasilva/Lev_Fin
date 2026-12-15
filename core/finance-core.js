@@ -929,7 +929,8 @@
 
 
   /* Leitor de arquivo retorno/remessa Bradesco — CNAB 240 (15/12/2026).
-     Mapeado dos arquivos reais do Thiago (segmentos O, J+J-52 e A+B/Pix),
+     Mapeado dos arquivos reais do Thiago (remessa O, J+J-52 e A+B/Pix;
+     retorno de pagamento com Z/autenticação e captura DDA G+H+Y53),
      sem guardar dado nenhum: a leitura é só conferência na janela, não
      entra em lançamento, histórico nem backup.
      - Header de arquivo: posição 143 = 1 remessa / 2 retorno.
@@ -1053,7 +1054,8 @@
       ok: false, bank: "", kind: "", kindLabel: "", generatedDate: "",
       lots: [], items: [], warnings: [], error: "",
       totals: { count: 0, totalCents: 0, successCount: 0, successCents: 0,
-        errorCount: 0, errorCents: 0, pendingCount: 0, pendingCents: 0 }
+        errorCount: 0, errorCents: 0, pendingCount: 0, pendingCents: 0,
+        ddaCount: 0, ddaCents: 0 }
     };
     const rawLines = String(text == null ? "" : text)
       .split(/\r\n|\r|\n/)
@@ -1098,7 +1100,9 @@
           number: cnabField(line, 4, 7),
           service: cnabField(line, 10, 11),
           form,
-          formLabel: BRADESCO_FORM_LABELS[form] || `Forma de lançamento ${form}`,
+          formLabel: cnabField(line, 10, 11) === "03"
+            ? "Captura de títulos DDA"
+            : BRADESCO_FORM_LABELS[form] || `Forma de lançamento ${form.trim()}`,
           itemCount: 0, totalCents: 0,
           trailerCount: null, trailerCents: null
         };
@@ -1124,6 +1128,24 @@
           const cedente = cnabText(line, 92, 131);
           if (cedente && !lastItem.name) lastItem.name = cedente;
           lastItem.payerName = cnabText(line, 36, 75);
+        }
+        return;
+      }
+      if (segment === "H" || segment === "Y") {
+        /* Complementos do título DDA (segmento G): H traz sacador/
+           avalista e descontos/multa; Y53, tipo de pagamento aceito.
+           Não contam como lançamento novo nem têm ocorrência. */
+        if (lastItem && segment === "H") {
+          const sacador = cnabText(line, 34, 73);
+          if (sacador) lastItem.guarantorName = sacador;
+        }
+        return;
+      }
+      if (segment === "Z") {
+        /* Autenticação/comprovante do pagamento anterior (só retorno). */
+        if (lastItem) {
+          lastItem.authentication = cnabText(line, 15, 78);
+          lastItem.protocol = cnabText(line, 79, 103);
         }
         return;
       }
@@ -1158,6 +1180,29 @@
           titleCents: cnabCents(line, 100, 114),
           barcode: cnabField(line, 18, 61).trim()
         };
+      } else if (segment === "G") {
+        /* Captura DDA: título de cobrança apresentado ao sacado
+           eletrônico. Não é pagamento efetuado nem erro: é título
+           a pagar capturado (movimento 01 entrada, 02 baixa,
+           31 alteração de dados, 75/76 entradas especiais). As
+           posições 231-240 aqui são data limite/tipo, NÃO ocorrência. */
+        const movement = cnabField(line, 16, 17);
+        const movementLabels = {
+          "01": "Entrada de título DDA", "02": "Pedido de baixa do título DDA",
+          "09": "Protesto do título DDA", "31": "Alteração de dados do título DDA",
+          "75": "Entrada de título DDA bloqueado", "76": "Entrada de título DDA conforme convênio"
+        };
+        item = {
+          segment, typeLabel: "Título DDA capturado",
+          name: cnabText(line, 78, 107),
+          documentRef: cnabText(line, 148, 162),
+          dueDate: cnabDateISO(line, 108),
+          paymentDate: "",
+          amountCents: cnabCents(line, 116, 130) || 0,
+          barcode: cnabField(line, 18, 61).trim(),
+          movement, movementLabel: movementLabels[movement] || `Movimento DDA ${movement}`,
+          isDDA: true
+        };
       } else if (segment === "O") {
         item = {
           segment, typeLabel: "Conta/tributo",
@@ -1175,12 +1220,16 @@
       }
       item.lot = currentLot ? currentLot.number : cnabField(line, 4, 7);
       item.formLabel = currentLot ? currentLot.formLabel : "";
-      item.occurrences = cnabOccurrences(line).map((code) => ({
+      item.occurrences = item.isDDA ? [] : cnabOccurrences(line).map((code) => ({
         code,
         label: BRADESCO_OCCURRENCES[code] || `Ocorrência ${code} (consultar tabela do Bradesco)`,
         success: BRADESCO_SUCCESS_CODES.has(code)
       }));
-      if (result.kind === "remessa") {
+      if (item.isDDA) {
+        item.status = "dda";
+        item.statusLabel = item.movementLabel;
+        item.syncAction = "";
+      } else if (result.kind === "remessa") {
         item.status = "remessa";
         item.statusLabel = "Remessa — aguardando retorno do banco";
       } else if (!item.occurrences.length) {
@@ -1193,6 +1242,15 @@
         item.status = "sucesso";
         item.statusLabel = "Processado com sucesso";
       }
+      if (!item.isDDA) {
+        /* Baixa só quando o banco confirma débito efetuado (00/03);
+           inclusão efetuada (BD/BE) é agendamento aceito: sincroniza
+           como Autorizado, nunca como Pago. */
+        const codes = item.occurrences.map((occ) => occ.code);
+        item.syncAction = result.kind !== "retorno" || item.status !== "sucesso" ? ""
+          : codes.some((code) => code === "00" || code === "03") ? "baixa"
+          : codes.some((code) => code === "BD" || code === "BE") ? "autorizado" : "";
+      }
       result.items.push(item);
       lastItem = item;
       if (currentLot) {
@@ -1202,11 +1260,11 @@
     });
 
     if (!result.items.length) {
-      result.error = "Nenhum lançamento foi encontrado neste arquivo (segmentos A, J ou O). Confira se é o arquivo retorno/remessa de pagamentos do Bradesco.";
+      result.error = "Nenhum lançamento foi encontrado neste arquivo (segmentos A, J, O ou G/DDA). Confira se é o arquivo retorno/remessa de pagamentos do Bradesco.";
       return result;
     }
     result.lots.forEach((lot) => {
-      if (lot.trailerCents !== null && lot.trailerCents !== lot.totalCents) {
+      if (lot.service !== "03" && lot.trailerCents !== null && lot.trailerCents !== lot.totalCents) {
         result.warnings.push(`Lote ${lot.number}: total do trailer (${formatCentsBR(lot.trailerCents)}) diferente da soma dos lançamentos lidos (${formatCentsBR(lot.totalCents)}) — conferir.`);
       }
     });
@@ -1222,6 +1280,9 @@
       } else if (item.status === "erro") {
         result.totals.errorCount += 1;
         result.totals.errorCents += item.amountCents;
+      } else if (item.status === "dda") {
+        result.totals.ddaCount += 1;
+        result.totals.ddaCents += item.amountCents;
       } else {
         result.totals.pendingCount += 1;
         result.totals.pendingCents += item.amountCents;
@@ -1229,6 +1290,78 @@
     });
     result.ok = true;
     return result;
+  }
+
+  /* Correspondência retorno x parcela do levantamento (15/12/2026):
+     só sugere sincronizar quando valor bate ao centavo E (vencimento
+     igual com nome parecido OU referência do documento na descrição).
+     Empate no topo = ambíguo, sem botão; cada parcela casa uma vez só;
+     já paga não baixa de novo. Quem confirma é o Thiago, na janela. */
+  function cnabNameTokens(value) {
+    return normalizeDescription(value).split(" ")
+      .filter((token) => token.length >= 3 && !/^\d+$/.test(token));
+  }
+  function matchReturnItemsToPayments(items, companies) {
+    const candidates = [];
+    (items || []).forEach((item, itemIndex) => {
+      if (!item || !item.syncAction) return;
+      const itemTokens = new Set(cnabNameTokens(item.name));
+      const docDigits = String(item.documentRef || "").replace(/\D/g, "");
+      (companies || []).forEach((company, companyIndex) => {
+        ((company && company.payments) || []).forEach((payment, paymentIndex) => {
+          const cents = Number.isSafeInteger(payment.amountCents)
+            ? payment.amountCents : centsFromValue(payment.amount);
+          if (!cents || cents !== item.amountCents) return;
+          const text = [payment.supplier, payment.history, payment.description]
+            .filter(Boolean).join(" | ");
+          const payTokens = new Set(cnabNameTokens(text));
+          const shared = [...itemTokens].filter((token) => payTokens.has(token)).length;
+          const nameRatio = itemTokens.size ? shared / itemTokens.size : 0;
+          const dueMatch = Boolean(item.dueDate && payment.dueDate === item.dueDate);
+          const payDateMatch = Boolean(item.paymentDate && payment.dueDate === item.paymentDate);
+          const docMatch = docDigits.length >= 4 &&
+            String(text).replace(/\D/g, "").includes(docDigits);
+          if (!docMatch && !(dueMatch && nameRatio >= 0.5)) return;
+          const score = (docMatch ? 4 : 0) + (dueMatch ? 2 : 0) +
+            (payDateMatch ? 1 : 0) + nameRatio;
+          candidates.push({ itemIndex, companyIndex, paymentIndex, score,
+            statusKind: payment.statusKind || (payment.status === "paid" ? "paid"
+              : payment.status === "authorized" ? "authorized" : "open") });
+        });
+      });
+    });
+    const results = {};
+    const byItem = new Map();
+    candidates.forEach((cand) => {
+      if (!byItem.has(cand.itemIndex)) byItem.set(cand.itemIndex, []);
+      byItem.get(cand.itemIndex).push(cand);
+    });
+    const ambiguous = new Set();
+    byItem.forEach((list, itemIndex) => {
+      const top = Math.max(...list.map((cand) => cand.score));
+      if (list.filter((cand) => cand.score === top).length > 1) ambiguous.add(itemIndex);
+    });
+    const usedPayments = new Set();
+    candidates
+      .filter((cand) => !ambiguous.has(cand.itemIndex))
+      .sort((a, b) => b.score - a.score)
+      .forEach((cand) => {
+        const key = `${cand.companyIndex}:${cand.paymentIndex}`;
+        if (results[cand.itemIndex] || usedPayments.has(key)) return;
+        usedPayments.add(key);
+        results[cand.itemIndex] = {
+          state: cand.statusKind === "paid" ? "already-paid"
+            : cand.statusKind === "authorized" && items[cand.itemIndex].syncAction === "autorizado"
+              ? "already-authorized" : "matched",
+          companyIndex: cand.companyIndex, paymentIndex: cand.paymentIndex,
+          score: cand.score
+        };
+      });
+    (items || []).forEach((item, itemIndex) => {
+      if (!item || !item.syncAction || results[itemIndex]) return;
+      results[itemIndex] = { state: ambiguous.has(itemIndex) ? "ambiguous" : "none" };
+    });
+    return results;
   }
 
   const api = {
@@ -1272,7 +1405,8 @@
     whatsappBalanceObservationLines,
     whatsappCompanyReportLines,
     cleanBarcode,
-    parseBradescoReturnFile
+    parseBradescoReturnFile,
+    matchReturnItemsToPayments
   };
 
   global.LevFinCore = api;

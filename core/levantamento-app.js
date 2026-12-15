@@ -4911,9 +4911,12 @@
             sucesso: { icon: "✅", badge: "is-sucesso" },
             erro: { icon: "⛔", badge: "is-erro" },
             remessa: { icon: "📤", badge: "" },
+            dda: { icon: "📬", badge: "is-info" },
             "sem-ocorrencia": { icon: "⚠️", badge: "" }
           };
+          let lastReturnReading = null;
           const clearReturnReading = () => {
+            lastReturnReading = null;
             returnFileStatus.textContent = "Nenhum arquivo selecionado.";
             if (returnFileResults) {
               returnFileResults.innerHTML = "";
@@ -4931,32 +4934,47 @@
             }
             const totals = reading.totals;
             const isRemessa = reading.kind === "remessa";
-            const bannerClass = totals.errorCount ? "is-erro" : isRemessa ? "is-remessa" : "is-ok";
-            const bannerIcon = totals.errorCount ? "⛔" : isRemessa ? "📤" : "✅";
+            const onlyDDA = totals.ddaCount && totals.ddaCount === totals.count;
+            const bannerClass = totals.errorCount ? "is-erro" : isRemessa ? "is-remessa" : onlyDDA ? "is-dda" : "is-ok";
+            const bannerIcon = totals.errorCount ? "⛔" : isRemessa ? "📤" : onlyDDA ? "📬" : "✅";
             const bannerTitle = totals.errorCount
               ? `${totals.errorCount} lançamento(s) com erro/rejeição no processamento`
               : isRemessa
                 ? "Arquivo de remessa — ainda sem retorno do banco"
-                : "Retorno processado sem erros";
+                : onlyDDA
+                  ? "Títulos DDA capturados — a pagar, ainda não pagos"
+                  : "Retorno processado sem erros";
             const bannerText = isRemessa
               ? "Este é o arquivo enviado ao banco (código 1 no header), ainda sem as ocorrências do retorno. Abaixo estão os lançamentos enviados; erro de processamento só aparece no arquivo retorno (código 2)."
-              : totals.errorCount
-                ? "Confira abaixo, em vermelho, o motivo de cada erro/rejeição. Nada foi gravado nos lançamentos."
-                : "Todos os lançamentos voltaram com ocorrência de sucesso. Nada foi gravado nos lançamentos.";
+              : onlyDDA
+                ? "São os boletos apresentados via DDA (captura de títulos de cobrança): confira fornecedor, vencimento e valor. Não é baixa nem pagamento efetuado."
+                : totals.errorCount
+                  ? "Confira abaixo, em vermelho, o motivo de cada erro/rejeição. Nada foi gravado sozinho nos lançamentos."
+                  : "Lançamentos com ocorrência de sucesso. Se achar a parcela no levantamento, use o botão de sincronizar e confirme antes de baixar.";
             const summaryCard = (cls, icon, value, label) =>
               `<div class="return-summary-card ${cls}"><span class="return-summary-icon">${icon}</span><strong>${escapeHTML(value)}</strong><span>${escapeHTML(label)}</span></div>`;
             const cards = [
               summaryCard("is-total", "🧾", `${totals.count} · ${formatCentsBR(totals.totalCents)}`, "Lançamentos no arquivo"),
               totals.successCount ? summaryCard("is-sucesso", "✅", `${totals.successCount} · ${formatCentsBR(totals.successCents)}`, "Processados com sucesso") : "",
               totals.errorCount ? summaryCard("is-erro", "⛔", `${totals.errorCount} · ${formatCentsBR(totals.errorCents)}`, "Com erro/rejeição") : "",
+              totals.ddaCount ? summaryCard("is-dda", "📬",
+                `${totals.ddaCount} · ${formatCentsBR(totals.ddaCents)}`, "Títulos DDA capturados") : "",
               totals.pendingCount ? summaryCard("is-pendente", isRemessa ? "📤" : "⚠️",
                 `${totals.pendingCount} · ${formatCentsBR(totals.pendingCents)}`,
                 isRemessa ? "Enviados na remessa" : "Sem ocorrência — conferir") : ""
             ].join("");
             /* Erros primeiro: é o que ele abre o arquivo para ver. */
-            const ordered = [...reading.items].sort((a, b) =>
-              (a.status === "erro" ? 0 : 1) - (b.status === "erro" ? 0 : 1));
-            const itemsHtml = ordered.map((item) => {
+            lastReturnReading = reading;
+            const matchCompanies = (state.draft.companies || []).map((company) => ({
+              name: company.name,
+              payments: (company.payments || []).map((payment) => ({
+                ...payment, statusKind: statusCountAs(payment.status)
+              }))
+            }));
+            const matches = Core.matchReturnItemsToPayments(reading.items, matchCompanies);
+            const ordered = reading.items.map((item, itemIndex) => ({ item, itemIndex }))
+              .sort((a, b) => (a.item.status === "erro" ? 0 : 1) - (b.item.status === "erro" ? 0 : 1));
+            const itemsHtml = ordered.map(({ item, itemIndex }) => {
               const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
               const meta = [
                 `🏷️ ${item.typeLabel}${item.formLabel ? ` · ${item.formLabel}` : ""}`,
@@ -4969,6 +4987,24 @@
                 ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
                     `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
                 : "";
+              const match = matches[itemIndex];
+              let syncHtml = "";
+              if (item.syncAction && match) {
+                if (match.state === "matched") {
+                  const companyName = matchCompanies[match.companyIndex]?.name || "";
+                  const label = item.syncAction === "baixa"
+                    ? "🔄 Sincronizar baixa (Pago)" : "🔄 Sincronizar como Autorizado";
+                  syncHtml = `<div class="return-sync"><span>🔎 Parcela encontrada no levantamento${companyName ? ` (${escapeHTML(companyName)})` : ""}.</span><button class="button small primary" type="button" data-return-sync="${itemIndex}">${label}</button></div>`;
+                } else if (match.state === "already-paid") {
+                  syncHtml = `<div class="return-sync"><span>✅ Parcela encontrada e já baixada (Pago) — sem duplicar.</span></div>`;
+                } else if (match.state === "already-authorized") {
+                  syncHtml = `<div class="return-sync"><span>✅ Parcela encontrada e já está Autorizada.</span></div>`;
+                } else if (match.state === "ambiguous") {
+                  syncHtml = `<div class="return-sync"><span>⚠️ Mais de uma parcela parecida no levantamento — sem sincronizar, confira manualmente.</span></div>`;
+                } else {
+                  syncHtml = `<div class="return-sync"><span>🔎 Parcela não encontrada no levantamento — só conferência.</span></div>`;
+                }
+              }
               return `<article class="return-item is-${escapeHTML(item.status)}">
                 <div class="return-item-head">
                   <span class="return-item-name">${escapeHTML(item.name || "Favorecido não informado")}</span>
@@ -4977,6 +5013,7 @@
                 <div><span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span></div>
                 <div class="return-item-meta">${meta}</div>
                 ${occurrences}
+                ${syncHtml}
               </article>`;
             }).join("");
             const warnings = reading.warnings.filter((warning) =>
@@ -5041,6 +5078,60 @@
             clearReturnReading();
             returnDropZone.focus();
           });
+          /* Sincronizar com a parcela encontrada: só com confirmação
+             dele, nunca automático; já baixada não baixa de novo. */
+          if (returnFileResults) returnFileResults.addEventListener("click", async (event) => {
+            const button = event.target.closest("[data-return-sync]");
+            if (!button || !lastReturnReading) return;
+            const item = lastReturnReading.items[Number(button.dataset.returnSync)];
+            if (!item || !item.syncAction) return;
+            const matchCompanies = (state.draft.companies || []).map((company) => ({
+              payments: (company.payments || []).map((payment) => ({
+                ...payment, statusKind: statusCountAs(payment.status)
+              }))
+            }));
+            const match = Core.matchReturnItemsToPayments(
+              lastReturnReading.items, matchCompanies)[Number(button.dataset.returnSync)];
+            if (!match || match.state !== "matched") {
+              renderReturnReading(lastReturnReading);
+              return;
+            }
+            const company = state.draft.companies[match.companyIndex];
+            const payment = company.payments[match.paymentIndex];
+            const isBaixa = item.syncAction === "baixa";
+            const ok = window.confirm(
+              `${isBaixa ? "Dar baixa (Pago)" : "Marcar como Autorizado"} nesta parcela do levantamento?\n\n` +
+              `${payment.description || item.name} · ${formatCentsBR(item.amountCents)}` +
+              `${payment.dueDate ? ` · vencimento ${Core.dateBR(payment.dueDate)}` : ""}\n` +
+              `Empresa: ${company.name || ""}\n\n` +
+              "Cancelar não altera nada.");
+            if (!ok) return;
+            button.disabled = true;
+            try {
+              let paidAtISO = item.paymentDate
+                ? new Date(`${item.paymentDate}T12:00:00`).toISOString()
+                : new Date().toISOString();
+              if (isBaixa && isExternalItem(payment) && hasExternalParcels()) {
+                const result = await settleExternalItem(payment, "pagar", "baixar");
+                if (!result) { button.disabled = false; return; }
+                paidAtISO = result.paidAtISO || paidAtISO;
+              }
+              payment.status = statusIdForKind(isBaixa ? "paid" : "authorized",
+                isBaixa ? "paid" : "authorized");
+              if (isBaixa) payment.paidAt = paidAtISO;
+              payment.remittanceType = "";
+              payment.remittanceDate = "";
+              payment.manualType = "";
+              renderPayments(); renderTabs(); renderOverview();
+              updateWhatsAppPreview(); scheduleAutoSave();
+              renderReturnReading(lastReturnReading);
+              notify(isBaixa ? "Baixa sincronizada do retorno." : "Parcela sincronizada como Autorizada.");
+            } catch (error) {
+              button.disabled = false;
+              showError(error);
+            }
+          });
+
         }
 
         $("newReportButton").addEventListener("click", startNewReport);

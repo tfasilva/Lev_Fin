@@ -444,8 +444,8 @@
        Fora do fluxo da página; abrem em janela e recolhem ao fechar.
        Nenhuma das duas grava em histórico/backup. -->
   <div class="quick-tools" aria-label="Ferramentas rápidas">
-    <button class="button quick-tool-button" id="openReturnFileButton" type="button" aria-haspopup="dialog" aria-controls="returnFileDialog" title="Arquivo retorno Bradesco">📄 Retorno Bradesco</button>
-    <button class="button primary quick-tool-button" id="openBarcodeButton" type="button" aria-haspopup="dialog" aria-controls="barcodeDialog" title="Código de barras sem espaços">🧾 Código de barras</button>
+    <button class="button quick-tool-button" id="openReturnFileButton" type="button" aria-haspopup="dialog" aria-controls="returnFileDialog" title="Arquivo remessa/retorno Bradesco">📄 Remessa/Retorno</button>
+    <button class="button primary quick-tool-button" id="openBarcodeButton" type="button" aria-haspopup="dialog" aria-controls="barcodeDialog" title="Código de barras sem espaços">🧾 Cód. barras</button>
   </div>
 
   <dialog class="pdf-dialog quick-tool-dialog" id="barcodeDialog" aria-labelledby="barcodeTitle">
@@ -480,13 +480,13 @@
       <div class="print-dialog-heading">
         <div>
           <h3 id="returnFileTitle">📄 Arquivo Retorno — Bradesco</h3>
-          <p>Selecione ou arraste o arquivo do Bradesco (CNAB 240) para conferir, lançamento a lançamento, se houve erro no processamento. A leitura é só conferência: nada é gravado nos lançamentos, no histórico nem no backup.</p>
+          <p>Selecione ou arraste o arquivo do Bradesco (CNAB 240) para conferir, lançamento a lançamento, se houve erro no processamento. A leitura é de conferência e nada é gravado sozinho: se achar a parcela no levantamento, o botão de sincronizar pede a sua confirmação antes de baixar.</p>
         </div>
         <button class="button small print-dialog-close" id="closeReturnFileButton" type="button" aria-label="Fechar janela do arquivo retorno">Fechar</button>
       </div>
       <div class="return-dropzone" id="returnDropZone" tabindex="0" role="button" aria-label="Selecionar ou arrastar o arquivo retorno Bradesco">
-        <strong>Clique para selecionar ou arraste o arquivo retorno</strong>
-        <span>Por ora só Bradesco (CNAB 240): retorno ou remessa. Nada é gravado.</span>
+        <strong>Clique para selecionar ou arraste o arquivo remessa/retorno</strong>
+        <span>Por ora só Bradesco (CNAB 240): remessa, retorno ou títulos DDA. Leitura de conferência; baixa só com a sua confirmação no botão de sincronizar.</span>
       </div>
       <input class="hidden" id="returnFileInput" type="file">
       <p class="return-file-status" id="returnFileStatus" aria-live="polite">Nenhum arquivo selecionado.</p>

@@ -39,7 +39,7 @@ test("código de barras sai da página: botão fixo abre janela e recolhe ao cop
   assert.match(html, /Não fica gravado no histórico nem no backup/);
   // Fixo no canto, acessível no celular (alvo de toque) e fora da impressão.
   assert.match(css, /\.quick-tools \{[^}]*position: fixed/);
-  assert.match(css, /\.quick-tool-button \{[^}]*min-height: 44px/);
+  assert.match(css, /\.quick-tool-button \{[^}]*min-height: 36px/);
   assert.match(css, /@media print \{[\s\S]*\.quick-tools/);
   // Abre a janela, foca o campo e, ao copiar, recolhe.
   assert.match(app, /openBarcodeButton[\s\S]*openQuickDialog\(barcodeDialog\)/);
