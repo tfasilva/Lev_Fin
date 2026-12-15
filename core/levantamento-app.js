@@ -4904,6 +4904,8 @@
         const returnBankSelect = $("returnBankSelect");
         const returnBankHint = $("returnBankHint");
         const returnDropZoneHint = $("returnDropZoneHint");
+        const returnViewCardsButton = $("returnViewCardsButton");
+        const returnViewListButton = $("returnViewListButton");
         bindQuickDialogClose(returnFileDialog, $("closeReturnFileButton"));
         if ($("openReturnFileButton")) $("openReturnFileButton").addEventListener("click", () => {
           openQuickDialog(returnFileDialog);
@@ -4954,6 +4956,9 @@
             "sem-ocorrencia": { icon: "⚠️", badge: "" }
           };
           let lastReturnEntries = [];
+          /* Cards (sintética, padrão) ou Lista (analítica): a escolha
+             vale para remessa, retorno e DDA, em todos os arquivos. */
+          let returnViewMode = "cards";
           const clearReturnReading = () => {
             lastReturnEntries = [];
             returnFileStatus.textContent = "Nenhum arquivo selecionado.";
@@ -5067,21 +5072,7 @@
                 isRemessa ? "Enviados na remessa" : "Sem ocorrência — conferir") : ""
             ].join("");
             /* Erros primeiro dentro do arquivo: é o que ele abre para ver. */
-            const ordered = reading.items.map((item, itemIndex) => ({ item, itemIndex }))
-              .sort((a, b) => (a.item.status === "erro" ? 0 : 1) - (b.item.status === "erro" ? 0 : 1));
-            const itemsHtml = ordered.map(({ item, itemIndex }) => {
-              const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
-              const meta = [
-                `🏷️ ${item.typeLabel}${item.formLabel ? ` · ${item.formLabel}` : ""}`,
-                item.dueDate ? `📅 Vencimento ${Core.dateBR(item.dueDate)}` : "",
-                item.paymentDate && item.paymentDate !== item.dueDate ? `💸 Pagamento ${Core.dateBR(item.paymentDate)}` : "",
-                item.documentRef ? `🔖 ${item.documentRef}` : "",
-                item.lot ? `Lote ${item.lot}` : ""
-              ].filter(Boolean).map((part) => `<span>${escapeHTML(part)}</span>`).join("");
-              const occurrences = item.occurrences.length
-                ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
-                    `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
-                : "";
+            const syncHtmlFor = (item, itemIndex) => {
               const match = matchesByKey[`${fileIndex}:${itemIndex}`];
               let syncHtml = "";
               if (item.syncAction && match) {
@@ -5100,6 +5091,24 @@
                   syncHtml = `<div class="return-sync"><span>🔎 Parcela não encontrada no levantamento — só conferência.</span></div>`;
                 }
               }
+              return syncHtml;
+            };
+            const ordered = reading.items.map((item, itemIndex) => ({ item, itemIndex }))
+              .sort((a, b) => (a.item.status === "erro" ? 0 : 1) - (b.item.status === "erro" ? 0 : 1));
+            const itemsHtml = ordered.map(({ item, itemIndex }) => {
+              const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
+              const meta = [
+                `🏷️ ${item.typeLabel}${item.formLabel ? ` · ${item.formLabel}` : ""}`,
+                item.dueDate ? `📅 Vencimento ${Core.dateBR(item.dueDate)}` : "",
+                item.paymentDate && item.paymentDate !== item.dueDate ? `💸 Pagamento ${Core.dateBR(item.paymentDate)}` : "",
+                item.documentRef ? `🔖 ${item.documentRef}` : "",
+                item.lot ? `Lote ${item.lot}` : ""
+              ].filter(Boolean).map((part) => `<span>${escapeHTML(part)}</span>`).join("");
+              const occurrences = item.occurrences.length
+                ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
+                    `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
+                : "";
+              const syncHtml = syncHtmlFor(item, itemIndex);
               return `<article class="return-item is-${escapeHTML(item.status)}">
                 <div class="return-item-head">
                   <span class="return-item-name">${escapeHTML(item.name || "Favorecido não informado")}</span>
@@ -5111,6 +5120,27 @@
                 ${syncHtml}
               </article>`;
             }).join("");
+            /* Lista analítica: mesmas informações dos cards, em
+               colunas alinhadas; sincronizar continua na linha. */
+            const rowsHtml = ordered.map(({ item, itemIndex }) => {
+              const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
+              const occurrences = item.occurrences.length
+                ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
+                    `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
+                : "";
+              return `<tr class="is-${escapeHTML(item.status)}">
+                <td class="return-list-name">${escapeHTML(item.name || "Favorecido não informado")}${item.documentRef ? `<br><span>🔖 ${escapeHTML(item.documentRef)}</span>` : ""}</td>
+                <td class="return-list-amount">${escapeHTML(formatCentsBR(item.amountCents))}</td>
+                <td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}</td>
+                <td class="return-list-date">${item.paymentDate ? escapeHTML(Core.dateBR(item.paymentDate)) : "—"}</td>
+                <td>${escapeHTML(item.typeLabel)}${item.formLabel ? `<br>${escapeHTML(item.formLabel)}` : ""}${item.lot ? `<br>Lote ${escapeHTML(item.lot)}` : ""}</td>
+                <td><span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span>${occurrences}${syncHtmlFor(item, itemIndex)}</td>
+                <td class="return-list-file">${escapeHTML(entry.fileName)}</td>
+              </tr>`;
+            }).join("");
+            const listHtml = `<div class="return-list-wrap"><table class="return-list">
+              <thead><tr><th>Fornecedor/Favorecido</th><th class="return-list-amount">Valor</th><th>Vencimento</th><th>Pagamento</th><th>Tipo</th><th>Situação/Ocorrência</th><th>Arquivo</th></tr></thead>
+              <tbody>${rowsHtml}</tbody></table></div>`;
             const warnings = reading.warnings.filter((warning) =>
               !warning.startsWith("Este arquivo é a remessa"));
             const warningsHtml = warnings.length
@@ -5120,7 +5150,7 @@
               <div class="return-banner ${bannerClass}"><span class="return-banner-icon">${bannerIcon}</span>
                 <div><strong>${escapeHTML(bannerTitle)}</strong><br>${escapeHTML(bannerText)}</div></div>
               <div class="return-summary">${cards}</div>
-              <div class="return-items">${itemsHtml}</div>
+              ${returnViewMode === "list" ? listHtml : `<div class="return-items">${itemsHtml}</div>`}
               ${warningsHtml}</section>`;
           };
           const renderReturnReadings = () => {
@@ -5202,6 +5232,20 @@
             clearReturnReading();
             returnDropZone.focus();
           });
+          const setReturnViewMode = (mode) => {
+            returnViewMode = mode === "list" ? "list" : "cards";
+            if (returnViewCardsButton) {
+              returnViewCardsButton.classList.toggle("is-active", returnViewMode === "cards");
+              returnViewCardsButton.setAttribute("aria-pressed", String(returnViewMode === "cards"));
+            }
+            if (returnViewListButton) {
+              returnViewListButton.classList.toggle("is-active", returnViewMode === "list");
+              returnViewListButton.setAttribute("aria-pressed", String(returnViewMode === "list"));
+            }
+            if (lastReturnEntries.length) renderReturnReadings();
+          };
+          if (returnViewCardsButton) returnViewCardsButton.addEventListener("click", () => setReturnViewMode("cards"));
+          if (returnViewListButton) returnViewListButton.addEventListener("click", () => setReturnViewMode("list"));
           /* Sincronizar com a parcela encontrada: só com confirmação
              dele, nunca automático; já baixada não baixa de novo. */
           if (returnFileResults) returnFileResults.addEventListener("click", async (event) => {

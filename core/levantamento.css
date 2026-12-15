@@ -537,6 +537,43 @@
     .return-file-name { font-size: 15px; overflow-wrap: anywhere; }
     .return-file-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12.5px; }
     .return-banner.is-info { background: var(--blue-pale); border-color: var(--blue); }
+    /* Alternância Cards (sintética) / Lista (analítica). */
+    .return-view-toggle {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      margin-top: 12px; color: var(--muted); font-size: 12.5px; font-weight: 700;
+    }
+    .return-view-toggle .button { min-height: 36px; }
+    .return-view-toggle .button.is-active {
+      background: var(--primary-bg); border-color: var(--primary-bg); color: var(--on-primary);
+    }
+    /* Lista analítica: colunas alinhadas, rola na horizontal no
+       celular sem espremer valor/datas. */
+    .return-list-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+    .return-list { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 12.5px; }
+    .return-list th, .return-list td {
+      padding: 8px 10px; text-align: left; vertical-align: top;
+      border-bottom: 1px solid var(--line); color: var(--ink);
+    }
+    .return-list th {
+      background: var(--paper); color: var(--muted);
+      font-size: 11.5px; text-transform: uppercase; letter-spacing: .02em;
+      white-space: nowrap;
+    }
+    .return-list td.return-list-amount {
+      text-align: right; font-weight: 800; white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .return-list th.return-list-amount { text-align: right; }
+    .return-list td.return-list-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .return-list td.return-list-name { min-width: 180px; font-weight: 700; overflow-wrap: anywhere; }
+    .return-list td.return-list-file { color: var(--muted); overflow-wrap: anywhere; }
+    .return-list tr.is-erro td { background: var(--red-pale); }
+    .return-list tr.is-sucesso td:first-child { box-shadow: inset 4px 0 0 var(--green); }
+    .return-list tr.is-erro td:first-child { box-shadow: inset 4px 0 0 var(--red); }
+    .return-list tr.is-remessa td:first-child,
+    .return-list tr.is-sem-ocorrencia td:first-child { box-shadow: inset 4px 0 0 var(--amber); }
+    .return-list tr.is-dda td:first-child { box-shadow: inset 4px 0 0 var(--blue); }
+    .return-list .return-sync { margin-top: 6px; }
     .return-banner {
       display: flex; gap: 10px; align-items: flex-start;
       padding: 12px 14px; border-radius: var(--radius);

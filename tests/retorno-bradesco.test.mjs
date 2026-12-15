@@ -391,3 +391,25 @@ test("Remessa|Retorno: vários arquivos separados e identificados, sem misturar"
   assert.equal(readings[0].totals.errorCount, 0);
   assert.equal(readings[1].totals.errorCount, 1);
 });
+
+test("Remessa|Retorno: alternância Lista analítica / Cards sintética", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  assert.match(html, /id="returnViewCardsButton"[^>]*aria-pressed="true">🗂️ Cards \(sintética\)<\/button>/);
+  assert.match(html, /id="returnViewListButton"[^>]*aria-pressed="false">☰ Lista \(analítica\)<\/button>/);
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  assert.match(returnBlock, /let returnViewMode = "cards"/);
+  assert.match(returnBlock, /setReturnViewMode\("list"\)/);
+  assert.match(returnBlock, /returnViewMode === "list" \? listHtml/);
+  // Colunas analíticas pedidas, valendo p/ remessa, retorno e DDA
+  // (mesma seção por arquivo) e com sincronizar na linha.
+  for (const col of ["Fornecedor/Favorecido", "Valor", "Vencimento", "Pagamento",
+    "Tipo", "Situação/Ocorrência", "Arquivo"]) {
+    assert.ok(returnBlock.includes(`>${col}</th>`) || returnBlock.includes(`>${col}</th>`.replace(">", " class=\"return-list-amount\">")), col);
+  }
+  assert.match(returnBlock, /syncHtmlFor\(item, itemIndex\)/);
+  assert.match(css, /\.return-list-wrap \{ overflow-x: auto/);
+  assert.match(css, /\.return-list tr\.is-erro td \{ background: var\(--red-pale\); \}/);
+  assert.match(css, /\.return-view-toggle \.button\.is-active \{[^}]*var\(--primary-bg\)/);
+});

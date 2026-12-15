@@ -499,6 +499,11 @@
       </div>
       <input class="hidden" id="returnFileInput" type="file" multiple>
       <p class="return-file-status" id="returnFileStatus" aria-live="polite">Nenhum arquivo selecionado.</p>
+      <div class="return-view-toggle" role="group" aria-label="Forma de visualização da leitura">
+        <span>Visualização:</span>
+        <button class="button small is-active" id="returnViewCardsButton" type="button" aria-pressed="true">🗂️ Cards (sintética)</button>
+        <button class="button small" id="returnViewListButton" type="button" aria-pressed="false">☰ Lista (analítica)</button>
+      </div>
       <div class="return-file-results hidden" id="returnFileResults"></div>
       <div class="pdf-dialog-actions">
         <button class="button small hidden" id="returnFileClearButton" type="button">Limpar leitura</button>
