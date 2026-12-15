@@ -4,7 +4,7 @@
 (() => {
   "use strict";
 
-  const VERSION_QUERY = "20261215-remessa-retorno-situacao-amarela";
+  const VERSION_QUERY = "20261215-remessa-retorno-abas-dda";
   const root = document.getElementById("levantamentoRoot");
   const shell = window.LevFinPagesHost.createShellAdapter({}, window, null);
 

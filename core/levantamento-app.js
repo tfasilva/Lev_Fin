@@ -4929,6 +4929,11 @@
         const returnFilterValueInput = $("returnFilterValueInput");
         const returnFilterClearSearch = $("returnFilterClearSearch");
         const returnDropZoneHint = $("returnDropZoneHint");
+        const returnTabButtons = [...document.querySelectorAll("[data-return-tab]")];
+        const returnTabCounts = {
+          "remessa-retorno": $("returnTabRemessaRetornoCount"),
+          dda: $("returnTabDdaCount")
+        };
         /* Ajuda "?": passar o mouse (ou focar pelo teclado) abre o
            pop-up com a informação completa e tirar o mouse (ou o
            foco) fecha; no celular, tocar abre e tocar de novo fecha.
@@ -5124,27 +5129,62 @@
             occ.tone || (returnOccurrenceIconFor(occ) === "✅" ? "pago"
               : returnOccurrenceIconFor(occ) === "🟡" ? "agendado" : "erro");
           let lastReturnEntries = [];
-          /* Lista (analítica, padrão — abre em lista, tudo junto)
-             ou Cards (sintética, opção): a escolha vale para
-             remessa, retorno e DDA, em todos os arquivos. */
-          let returnViewMode = "list";
-          /* Separado por vencimento: ordenação menor→maior (padrão)
-             ou maior→menor, e filtro por um ou mais vencimentos
-             (conjunto vazio = todos). */
-          let returnDueSort = "asc";
-          const returnDueFilters = new Set();
-          /* Pesquisa dentro do Filtro: por nome (parte do nome, sem
-             diferenciar acento/caixa) e por valor (parte ou o valor
-             todo, só os dígitos). Combina com os vencimentos
-             selecionados e vale na Lista e nos Cards. */
-          let returnNameSearch = "";
-          let returnValueSearch = "";
+          /* Abas separadas: Remessa/Retorno numa aba e DDA em outra,
+             sem misturar. Cada aba tem seu estado próprio de
+             visualização (Lista analítica padrão ou Cards sintética),
+             ordenação por vencimento e filtro (vencimentos em seleção
+             múltipla + pesquisa por nome/valor). */
+          let activeReturnTab = "remessa-retorno";
+          const createReturnTabState = () => ({
+            viewMode: "list", dueSort: "asc", dueFilters: new Set(),
+            nameSearch: "", valueSearch: ""
+          });
+          const returnTabStates = {
+            "remessa-retorno": createReturnTabState(),
+            dda: createReturnTabState()
+          };
+          const returnTabState = () => returnTabStates[activeReturnTab];
+          const returnTabForItem = (item) =>
+            item.isDDA ? "dda" : "remessa-retorno";
+          const returnTabItemCounts = () => {
+            const counts = { "remessa-retorno": 0, dda: 0 };
+            lastReturnEntries.forEach((entry) => {
+              if (!entry.reading.ok) return;
+              entry.reading.items.forEach((item) => {
+                counts[returnTabForItem(item)] += 1;
+              });
+            });
+            return counts;
+          };
+          const refreshReturnTabs = () => {
+            const counts = returnTabItemCounts();
+            returnTabButtons.forEach((button) => {
+              const tab = button.dataset.returnTab;
+              const active = tab === activeReturnTab;
+              button.classList.toggle("is-active", active);
+              button.setAttribute("aria-selected", String(active));
+              button.tabIndex = active ? 0 : -1;
+              if (returnTabCounts[tab])
+                returnTabCounts[tab].textContent = String(counts[tab] || 0);
+              if (active && returnFileResults)
+                returnFileResults.setAttribute("aria-labelledby", button.id);
+            });
+          };
           const normalizeReturnSearch = (text) => String(text || "")
             .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
             .toLowerCase().trim();
-          const clearReturnSearch = () => {
-            returnNameSearch = "";
-            returnValueSearch = "";
+          const clearReturnSearch = (state = returnTabState()) => {
+            state.nameSearch = "";
+            state.valueSearch = "";
+            if (state === returnTabState()) {
+              if (returnFilterNameInput) returnFilterNameInput.value = "";
+              if (returnFilterValueInput) returnFilterValueInput.value = "";
+            }
+          };
+          const resetReturnTabStates = () => {
+            returnTabStates["remessa-retorno"] = createReturnTabState();
+            returnTabStates.dda = createReturnTabState();
+            activeReturnTab = "remessa-retorno";
             if (returnFilterNameInput) returnFilterNameInput.value = "";
             if (returnFilterValueInput) returnFilterValueInput.value = "";
           };
@@ -5223,9 +5263,8 @@
           };
           const clearReturnReading = () => {
             lastReturnEntries = [];
-            returnDueFilters.clear();
-            clearReturnSearch();
-            refreshReturnDueFilterOptions();
+            resetReturnTabStates();
+            refreshReturnTabControls();
             returnFileStatus.textContent = "Nenhum arquivo selecionado.";
             if (returnFileResults) {
               returnFileResults.innerHTML = "";
@@ -5249,9 +5288,9 @@
               ? `Banco selecionado manualmente: ${bank.name} (${bank.code}). Nenhum arquivo selecionado.`
               : "Detecção automática do banco pelo arquivo. Nenhum arquivo selecionado.";
           });
-          /* Vários arquivos de uma vez, tudo junto numa lista só:
-             cada lançamento identifica o arquivo de origem na
-             coluna Arquivo (e no card), sem blocos por arquivo. */
+          /* Vários arquivos de uma vez: cada lançamento identifica
+             o arquivo de origem na coluna Arquivo (e no card), sem
+             blocos por arquivo; DDA fica em aba separada. */
           const computeReturnMatches = () => {
             /* Correspondência com as parcelas considerando TODOS os
                arquivos juntos: cada parcela casa uma vez só, mesmo se
@@ -5289,12 +5328,11 @@
             });
             return { matchCompanies, matchesByKey };
           };
-          /* Lista única, tudo junto: os lançamentos de TODOS os
-             arquivos numa tabela só (abertura padrão), separados
-             apenas por vencimento; o arquivo de origem vai na
-             coluna Arquivo. Cards (sintética) é opção e também vem
-             tudo junto, com o arquivo identificado em cada card.
-             Sem blocos por arquivo. */
+          /* Por aba: Remessa/Retorno numa aba e DDA em outra, cada
+             uma com sua lista (abertura padrão) ou cards, totais e
+             filtro. Dentro da aba, os arquivos ficam juntos,
+             separados por vencimento e identificados na coluna
+             Arquivo (ou no card), sem blocos por arquivo. */
           /* Barra de rolagem horizontal sempre à vista: a barra
              nativa da lista fica no fim dela (lista longa = barra
              abaixo da área visível, coluna Ação inalcançável).
@@ -5329,6 +5367,8 @@
           };
           const renderReturnReadings = () => {
             if (!returnFileResults) return;
+            const tabState = returnTabState();
+            refreshReturnTabs();
             refreshReturnDueFilterOptions();
             const { matchCompanies, matchesByKey } = computeReturnMatches();
             /* Correspondência com o levantamento, separada em
@@ -5380,27 +5420,29 @@
               if (!info.cardText && !info.action) return "";
               return `<div class="return-sync"><span>${info.cardText || info.observation}</span>${info.action}</div>`;
             };
-            /* Achata todos os arquivos numa coleção só de linhas,
-               mantendo a origem (arquivo/índices) em cada linha para
-               a coluna Arquivo e para o sincronizar com confirmação. */
+            /* Achata os arquivos mantendo a origem (arquivo/índices)
+               em cada linha, mas separa por aba: Remessa/Retorno
+               numa aba e DDA em outra, sem misturar. */
             const allRows = [];
             lastReturnEntries.forEach((entry, fileIndex) => {
               if (!entry.reading.ok) return;
               entry.reading.items.forEach((item, itemIndex) =>
                 allRows.push({ entry, fileIndex, item, itemIndex }));
             });
-            /* Filtro antes de agrupar: um ou mais vencimentos +
-               pesquisa por nome e por valor, combinados.
-               Ordenação por vencimento menor→maior (padrão) ou
-               maior→menor, sem vencimento sempre por último, erro
-               primeiro dentro do mesmo vencimento. */
-            const direction = returnDueSort === "desc" ? -1 : 1;
-            const nameQuery = normalizeReturnSearch(returnNameSearch);
-            const valueDigits = returnValueSearch.replace(/\D/g, "");
-            const rows = allRows
+            const tabRows = allRows.filter(({ item }) =>
+              returnTabForItem(item) === activeReturnTab);
+            /* Filtro da aba ativa antes de agrupar: um ou mais
+               vencimentos + pesquisa por nome e por valor,
+               combinados. Ordenação por vencimento menor→maior
+               (padrão) ou maior→menor, sem vencimento sempre por
+               último, erro primeiro dentro do mesmo vencimento. */
+            const direction = tabState.dueSort === "desc" ? -1 : 1;
+            const nameQuery = normalizeReturnSearch(tabState.nameSearch);
+            const valueDigits = tabState.valueSearch.replace(/\D/g, "");
+            const rows = tabRows
               .filter(({ item }) =>
-                (!returnDueFilters.size ||
-                  returnDueFilters.has(item.dueDate || "")) &&
+                (!tabState.dueFilters.size ||
+                  tabState.dueFilters.has(item.dueDate || "")) &&
                 (!nameQuery ||
                   normalizeReturnSearch(item.name).includes(nameQuery)) &&
                 (!valueDigits ||
@@ -5434,43 +5476,52 @@
               ? `📅 Vencimento ${Core.dateBR(group.dueDate)}` : "📅 Sem vencimento";
             const dueGroupSummary = (group) =>
               `${group.entries.length} lançamento(s) · ${formatCentsBR(group.totalCents)}${group.errorCount ? ` · ⛔ ${group.errorCount} com erro` : ""}`;
-            /* Resumo geral compacto (uma faixa, sem bloco por
-               arquivo): arquivos, lançamentos exibidos/total e os
-               totais por processo de toda a leitura. */
-            const overall = lastReturnEntries.reduce((acc, entry) => {
-              if (!entry.reading.ok) { acc.unread += 1; return acc; }
-              const t = entry.reading.totals;
-              acc.read += 1; acc.count += t.count;
-              acc.totalCents += t.totalCents;
-              acc.successCount += t.successCount || 0;
-              acc.successCents += t.successCents || 0;
-              acc.paidCount += t.paidCount || 0;
-              acc.paidCents += t.paidCents || 0;
-              acc.scheduledCount += t.scheduledCount || 0;
-              acc.scheduledCents += t.scheduledCents || 0;
-              acc.errorCount += t.errorCount || 0;
-              acc.errorCents += t.errorCents || 0;
-              acc.ddaCount += t.ddaCount || 0;
-              acc.ddaCents += t.ddaCents || 0;
-              acc.pendingCount += t.pendingCount || 0;
-              acc.pendingCents += t.pendingCents || 0;
+            /* Resumo compacto só da aba ativa: arquivos com
+               lançamentos nesta aba, exibidos/total da aba e totais
+               por processo sem misturar DDA com remessa/retorno. */
+            const overall = tabRows.reduce((acc, { item }) => {
+              acc.count += 1;
+              acc.totalCents += item.amountCents;
+              if (item.status === "sucesso") {
+                acc.successCount += 1;
+                acc.successCents += item.amountCents;
+                if (returnVisualStatusFor(item) === "pago") {
+                  acc.paidCount += 1;
+                  acc.paidCents += item.amountCents;
+                } else {
+                  acc.scheduledCount += 1;
+                  acc.scheduledCents += item.amountCents;
+                }
+              } else if (item.status === "erro") {
+                acc.errorCount += 1;
+                acc.errorCents += item.amountCents;
+              } else if (item.status === "dda") {
+                acc.ddaCount += 1;
+                acc.ddaCents += item.amountCents;
+              } else {
+                acc.pendingCount += 1;
+                acc.pendingCents += item.amountCents;
+              }
               return acc;
-            }, { read: 0, unread: 0, count: 0, totalCents: 0,
+            }, { count: 0, totalCents: 0,
               successCount: 0, successCents: 0, paidCount: 0, paidCents: 0,
               scheduledCount: 0, scheduledCents: 0, errorCount: 0,
               errorCents: 0, ddaCount: 0, ddaCents: 0,
               pendingCount: 0, pendingCents: 0 });
+            const tabFileCount = new Set(tabRows.map((row) => row.fileIndex)).size;
             const visibleCents = rows.reduce(
               (sum, row) => sum + row.item.amountCents, 0);
             const summaryCard = (cls, icon, value, label) =>
               `<div class="return-summary-card ${cls}"><span class="return-summary-icon">${icon}</span><strong>${escapeHTML(value)}</strong><span>${escapeHTML(label)}</span></div>`;
             const summaryHtml = `<div class="return-summary">` + [
               summaryCard("is-info", "🗂️",
-                `${lastReturnEntries.length} arquivo(s)`,
-                `${overall.read} lido(s)${overall.unread ? ` · ${overall.unread} não lido(s)` : ""} · tudo junto na lista`),
+                `${tabFileCount} arquivo(s)`,
+                activeReturnTab === "dda"
+                  ? "com títulos DDA nesta aba"
+                  : "com remessa/retorno nesta aba"),
               summaryCard("is-total", "🧾",
                 `${rows.length} de ${overall.count} · ${formatCentsBR(visibleCents)}`,
-                (returnDueFilters.size || returnNameSearch || returnValueSearch) ? "Lançamentos no filtro/pesquisa" : "Lançamentos na leitura"),
+                (tabState.dueFilters.size || tabState.nameSearch || tabState.valueSearch) ? "Lançamentos no filtro/pesquisa desta aba" : "Lançamentos nesta aba"),
               overall.paidCount ? summaryCard("is-pago", "✅",
                 `${overall.paidCount} · ${formatCentsBR(overall.paidCents)}`,
                 "Pagos — pagamento efetuado") : "",
@@ -5492,9 +5543,15 @@
             const alerts = [];
             lastReturnEntries.forEach((entry) => {
               if (!entry.reading.ok) {
-                alerts.push(`<div class="return-banner is-erro"><span class="return-banner-icon">⛔</span><div><strong>Não deu para ler ${escapeHTML(entry.fileName)}.</strong><br>${escapeHTML(entry.reading.error)}</div></div>`);
+                if (activeReturnTab === "remessa-retorno")
+                  alerts.push(`<div class="return-banner is-erro"><span class="return-banner-icon">⛔</span><div><strong>Não deu para ler ${escapeHTML(entry.fileName)}.</strong><br>${escapeHTML(entry.reading.error)}</div></div>`);
                 return;
               }
+              const hasDda = entry.reading.items.some((item) => item.isDDA);
+              const hasMain = entry.reading.items.some((item) => !item.isDDA);
+              const alertTab = hasDda && hasMain ? "ambas"
+                : hasDda ? "dda" : "remessa-retorno";
+              if (alertTab !== "ambas" && alertTab !== activeReturnTab) return;
               entry.reading.warnings
                 .filter((warning) => !warning.startsWith("Este arquivo é a remessa"))
                 .forEach((warning) => alerts.push(
@@ -5605,8 +5662,9 @@
                 `<col data-return-col-width="${key}" style="width:${returnListColumnWidths[key]}px">`).join("")}</colgroup>`;
             const returnListTotalWidth = () => returnListColumnOrder
               .reduce((sum, key) => sum + returnListColumnWidths[key], 0);
-            const filterEmptyHtml =
-              `<p class="return-filter-empty">Nenhum lançamento com este filtro/pesquisa. Limpe a pesquisa ou marque outros vencimentos no botão Filtro.</p>`;
+            const filterEmptyHtml = tabRows.length
+              ? `<p class="return-filter-empty">Nenhum lançamento com este filtro/pesquisa nesta aba. Limpe a pesquisa ou marque outros vencimentos no botão Filtro.</p>`
+              : `<p class="return-filter-empty">Nenhum lançamento ${activeReturnTab === "dda" ? "DDA" : "de remessa/retorno"} nesta leitura. ${activeReturnTab === "dda" ? "Os lançamentos de remessa/retorno estão na outra aba." : "Os títulos DDA, se houver, estão na aba DDA."}</p>`;
             const cardsHtml = dueGroups.length ? `<div class="return-items">` +
               dueGroups.map((group) =>
                 `<div class="return-due-group-head"><strong>${escapeHTML(dueGroupLabel(group))}</strong><span>${escapeHTML(dueGroupSummary(group))}</span></div>` +
@@ -5620,7 +5678,7 @@
               <thead><tr>${returnListHeaderHtml()}</tr></thead>
               <tbody>${rowsHtml}</tbody></table></div><div class="return-list-scrollbar" aria-hidden="true"><div class="return-list-scrollbar-spacer" style="width:${returnListTotalWidth()}px"></div></div></div>` : filterEmptyHtml;
             returnFileResults.innerHTML = summaryHtml + alerts.join("") +
-              (returnViewMode === "list" ? listHtml : cardsHtml);
+              (tabState.viewMode === "list" ? listHtml : cardsHtml);
             returnFileResults.classList.remove("hidden");
             syncReturnListScrollbar();
           };
@@ -5630,29 +5688,31 @@
              remontadas, para não apagar/perder o foco da pesquisa. */
           const refreshReturnDueFilterOptions = () => {
             if (!returnFilterMenu) return;
+            const tabState = returnTabState();
             const counts = new Map();
             lastReturnEntries.forEach((entry) => {
               if (!entry.reading.ok) return;
               entry.reading.items.forEach((item) => {
+                if (returnTabForItem(item) !== activeReturnTab) return;
                 if (item.dueDate) counts.set(item.dueDate, (counts.get(item.dueDate) || 0) + 1);
               });
             });
             const dates = [...counts.keys()].sort();
-            [...returnDueFilters].forEach((due) => {
-              if (!counts.has(due)) returnDueFilters.delete(due);
+            [...tabState.dueFilters].forEach((due) => {
+              if (!counts.has(due)) tabState.dueFilters.delete(due);
             });
             const optionsBox = returnFilterOptions || returnFilterMenu;
             optionsBox.innerHTML =
-              `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(!returnDueFilters.size)}" data-return-due-filter="">${returnDueFilters.size ? "" : "✓ "}Todos os vencimentos</button>` +
+              `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(!tabState.dueFilters.size)}" data-return-due-filter="">${tabState.dueFilters.size ? "" : "✓ "}Todos os vencimentos</button>` +
               dates.map((due) =>
-                `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(returnDueFilters.has(due))}" data-return-due-filter="${escapeHTML(due)}">${returnDueFilters.has(due) ? "☑ " : "☐ "}${escapeHTML(Core.dateBR(due))} (${counts.get(due)})</button>`).join("");
+                `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(tabState.dueFilters.has(due))}" data-return-due-filter="${escapeHTML(due)}">${tabState.dueFilters.has(due) ? "☑ " : "☐ "}${escapeHTML(Core.dateBR(due))} (${counts.get(due)})</button>`).join("");
             if (returnFilterMenuValue) {
-              const dueLabel = !returnDueFilters.size ? "Todos"
-                : returnDueFilters.size === 1 ? Core.dateBR([...returnDueFilters][0])
-                : `${returnDueFilters.size} vencimentos`;
-              const searching = Boolean(returnNameSearch || returnValueSearch);
+              const dueLabel = !tabState.dueFilters.size ? "Todos"
+                : tabState.dueFilters.size === 1 ? Core.dateBR([...tabState.dueFilters][0])
+                : `${tabState.dueFilters.size} vencimentos`;
+              const searching = Boolean(tabState.nameSearch || tabState.valueSearch);
               returnFilterMenuValue.textContent = searching
-                ? (returnDueFilters.size ? `${dueLabel} + busca` : "Busca")
+                ? (tabState.dueFilters.size ? `${dueLabel} + busca` : "Busca")
                 : dueLabel;
             }
           };
@@ -5684,17 +5744,16 @@
               }
             }
             lastReturnEntries = entries;
-            /* Leitura nova abre alinhada do menor para o maior
-               vencimento, sem filtro; ele inverte/filtra depois. */
-            returnDueSort = "asc";
-            returnDueFilters.clear();
-            clearReturnSearch();
-            refreshReturnDueControl();
-            /* Leitura nova abre em Lista analítica, tudo junto. */
-            setReturnViewMode("list");
+            /* Leitura nova: cada aba volta para Lista analítica,
+               menor→maior vencimento e sem filtro. Abre em
+               Remessa/Retorno; se só houver DDA, abre na aba DDA. */
+            resetReturnTabStates();
+            const tabCounts = returnTabItemCounts();
+            activeReturnTab = tabCounts["remessa-retorno"] || !tabCounts.dda
+              ? "remessa-retorno" : "dda";
+            refreshReturnTabControls();
             const readCount = entries.filter((entry) => entry.reading.ok).length;
-            const itemCount = entries.reduce((sum, entry) =>
-              sum + (entry.reading.ok ? entry.reading.totals.count : 0), 0);
+            const itemCount = tabCounts["remessa-retorno"] + tabCounts.dda;
             const errorCount = entries.reduce((sum, entry) =>
               sum + (entry.reading.ok ? entry.reading.totals.errorCount : 0), 0);
             returnFileStatus.textContent =
@@ -5702,7 +5761,7 @@
               `${readCount < entries.length ? `, ${entries.length - readCount} não lido(s)` : ""}` +
               `, ${itemCount} lançamento(s) no total` +
               `${errorCount ? `, ${errorCount} com erro/rejeição` : ""}. ` +
-              "Tudo junto na lista abaixo; o arquivo de origem está na coluna Arquivo. Leitura de conferência, nada gravado.";
+              `${tabCounts["remessa-retorno"]} em Remessa/Retorno e ${tabCounts.dda} em DDA, separados por aba; o arquivo de origem está na coluna Arquivo. Leitura de conferência, nada gravado.`;
             renderReturnReadings();
           };
           returnDropZone.addEventListener("click", () => returnFileInput.click());
@@ -5732,12 +5791,48 @@
             clearReturnReading();
             returnDropZone.focus();
           });
-          const setReturnViewMode = (mode) => {
-            returnViewMode = mode === "list" ? "list" : "cards";
+          const refreshReturnTabControls = () => {
+            const tabState = returnTabState();
             if (returnViewMenuValue) returnViewMenuValue.textContent =
-              returnViewMode === "list" ? "☰ Lista" : "🗂️ Cards";
+              tabState.viewMode === "list" ? "☰ Lista" : "🗂️ Cards";
             if (returnViewMenu) markReturnMenuChoice(returnViewMenu,
-              returnViewMenu.querySelector(`[data-return-view="${returnViewMode}"]`));
+              returnViewMenu.querySelector(`[data-return-view="${tabState.viewMode}"]`));
+            refreshReturnDueControl();
+            if (returnFilterNameInput)
+              returnFilterNameInput.value = tabState.nameSearch;
+            if (returnFilterValueInput)
+              returnFilterValueInput.value = tabState.valueSearch;
+            refreshReturnTabs();
+            refreshReturnDueFilterOptions();
+          };
+          const setActiveReturnTab = (tab, focus = false) => {
+            activeReturnTab = tab === "dda" ? "dda" : "remessa-retorno";
+            closeReturnMenus();
+            refreshReturnTabControls();
+            if (lastReturnEntries.length) renderReturnReadings();
+            if (focus) {
+              const button = returnTabButtons.find(
+                (item) => item.dataset.returnTab === activeReturnTab);
+              if (button) button.focus();
+            }
+          };
+          returnTabButtons.forEach((button) => {
+            button.addEventListener("click", () =>
+              setActiveReturnTab(button.dataset.returnTab));
+            button.addEventListener("keydown", (event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const index = returnTabButtons.indexOf(button);
+              const next = event.key === "Home" ? 0
+                : event.key === "End" ? returnTabButtons.length - 1
+                : (index + (event.key === "ArrowRight" ? 1 : -1) +
+                    returnTabButtons.length) % returnTabButtons.length;
+              setActiveReturnTab(returnTabButtons[next].dataset.returnTab, true);
+            });
+          });
+          const setReturnViewMode = (mode) => {
+            returnTabState().viewMode = mode === "list" ? "list" : "cards";
+            refreshReturnTabControls();
             if (lastReturnEntries.length) renderReturnReadings();
           };
           if (returnViewMenu) returnViewMenu.addEventListener("click", (event) => {
@@ -5748,13 +5843,14 @@
             setReturnViewMode(option.dataset.returnView);
           });
           const refreshReturnDueControl = () => {
+            const tabState = returnTabState();
             if (returnDueMenuValue) returnDueMenuValue.textContent =
-              returnDueSort === "desc" ? "↓ Maior → menor" : "↑ Menor → maior";
+              tabState.dueSort === "desc" ? "↓ Maior → menor" : "↑ Menor → maior";
             if (returnDueMenu) markReturnMenuChoice(returnDueMenu,
-              returnDueMenu.querySelector(`[data-return-due-sort="${returnDueSort}"]`));
+              returnDueMenu.querySelector(`[data-return-due-sort="${tabState.dueSort}"]`));
           };
           const setReturnDueSort = (sort) => {
-            returnDueSort = sort === "desc" ? "desc" : "asc";
+            returnTabState().dueSort = sort === "desc" ? "desc" : "asc";
             refreshReturnDueControl();
             if (lastReturnEntries.length) renderReturnReadings();
           };
@@ -5769,16 +5865,17 @@
             const option = event.target.closest("[data-return-due-filter]");
             if (!option) return;
             const due = option.dataset.returnDueFilter || "";
+            const tabState = returnTabState();
             if (!due) {
-              /* "Todos" limpa a seleção múltipla e fecha o menu. */
-              returnDueFilters.clear();
+              /* "Todos" limpa a seleção múltipla desta aba e fecha. */
+              tabState.dueFilters.clear();
               closeReturnMenus();
               if (returnFilterMenuButton) returnFilterMenuButton.focus();
             } else {
-              /* Seleção múltipla: marca/desmarca e o menu continua
-                 aberto para escolher mais de um vencimento. */
-              if (returnDueFilters.has(due)) returnDueFilters.delete(due);
-              else returnDueFilters.add(due);
+              /* Seleção múltipla desta aba: marca/desmarca e o menu
+                 continua aberto para escolher mais vencimentos. */
+              if (tabState.dueFilters.has(due)) tabState.dueFilters.delete(due);
+              else tabState.dueFilters.add(due);
             }
             refreshReturnDueFilterOptions();
             if (lastReturnEntries.length) renderReturnReadings();
@@ -5792,9 +5889,10 @@
              cards, combinando com os vencimentos marcados; o menu
              continua aberto e o foco fica no campo. */
           const onReturnSearchInput = () => {
-            returnNameSearch = returnFilterNameInput
+            const tabState = returnTabState();
+            tabState.nameSearch = returnFilterNameInput
               ? returnFilterNameInput.value : "";
-            returnValueSearch = returnFilterValueInput
+            tabState.valueSearch = returnFilterValueInput
               ? returnFilterValueInput.value : "";
             refreshReturnDueFilterOptions();
             if (lastReturnEntries.length) renderReturnReadings();

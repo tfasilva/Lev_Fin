@@ -613,12 +613,44 @@
       outline-offset: 2px;
     }
     .return-file-status { margin: 12px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+    /* Abas Remessa/Retorno x DDA: cada aba com sua lista/cards,
+       totais e filtro, sem misturar. */
+    .return-tabs {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px; margin-top: 14px; padding: 6px;
+      border: 1px solid var(--line); border-radius: var(--radius);
+      background: var(--canvas-subtle);
+    }
+    .return-tab {
+      display: inline-flex; align-items: center; justify-content: center;
+      gap: 8px; min-height: 44px; padding: 8px 12px;
+      border: 1px solid transparent; border-radius: var(--radius-sm);
+      background: transparent; color: var(--muted);
+      font-size: 14px; font-weight: 800; cursor: pointer;
+      white-space: normal; overflow-wrap: anywhere;
+    }
+    .return-tab:hover { color: var(--ink); background: var(--paper); }
+    .return-tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+    .return-tab.is-active {
+      color: var(--green-badge-text); background: var(--green-pale);
+      border-color: var(--green); box-shadow: var(--shadow-sm);
+    }
+    .return-tab[data-return-tab="dda"].is-active {
+      color: var(--blue-badge-text); background: var(--blue-pale);
+      border-color: var(--blue);
+    }
+    .return-tab-count {
+      min-width: 28px; padding: 1px 8px; border-radius: 999px;
+      background: var(--paper); color: var(--ink);
+      border: 1px solid var(--line); font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
 
-    /* Leitura da remessa/retorno: resumo geral com ícones/cores por
-       processo (pago verde; aceito/agendado amarelo,
-       ainda não pago; erro vermelho; aguardando âmbar; DDA azul) e
-       lista única com todos os arquivos, legível no celular. */
-    /* Janela larga e profissional, lista única tudo junto. A
+    /* Leitura da remessa/retorno: resumo por aba com ícones/cores
+       por processo (pago verde; aceito/agendado amarelo, ainda não
+       pago; erro vermelho; aguardando âmbar; DDA azul), legível no
+       celular. */
+    /* Janela larga e profissional, com abas separadas. A
        especificidade maior vence .pdf-dialog (520px, definido
        depois neste arquivo), que estreitava a janela e cortava
        os botões. */
