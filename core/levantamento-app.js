@@ -4924,6 +4924,10 @@
         const returnFilterMenuButton = $("returnFilterMenuButton");
         const returnFilterMenu = $("returnFilterMenu");
         const returnFilterMenuValue = $("returnFilterMenuValue");
+        const returnFilterOptions = $("returnFilterOptions");
+        const returnFilterNameInput = $("returnFilterNameInput");
+        const returnFilterValueInput = $("returnFilterValueInput");
+        const returnFilterClearSearch = $("returnFilterClearSearch");
         const returnDropZoneHint = $("returnDropZoneHint");
         /* Ajuda "?": passar o mouse (ou focar pelo teclado) abre o
            pop-up com a informação completa e tirar o mouse (ou o
@@ -5017,6 +5021,9 @@
             if (target) target.focus();
           });
           menu.addEventListener("keydown", (event) => {
+            /* Nos campos de pesquisa do Filtro, as teclas são do
+               texto (setas/Home/End); só Esc fecha o menu. */
+            if (event.target.closest("input") && event.key !== "Escape") return;
             const options = returnMenuOptions(menu);
             const index = options.indexOf(document.activeElement);
             let target = null;
@@ -5101,14 +5108,30 @@
             "sem-ocorrencia": { icon: "⚠️", badge: "" }
           };
           let lastReturnEntries = [];
-          /* Cards (sintética, padrão) ou Lista (analítica): a escolha
-             vale para remessa, retorno e DDA, em todos os arquivos. */
-          let returnViewMode = "cards";
+          /* Lista (analítica, padrão — abre em lista, tudo junto)
+             ou Cards (sintética, opção): a escolha vale para
+             remessa, retorno e DDA, em todos os arquivos. */
+          let returnViewMode = "list";
           /* Separado por vencimento: ordenação menor→maior (padrão)
              ou maior→menor, e filtro por um ou mais vencimentos
              (conjunto vazio = todos). */
           let returnDueSort = "asc";
           const returnDueFilters = new Set();
+          /* Pesquisa dentro do Filtro: por nome (parte do nome, sem
+             diferenciar acento/caixa) e por valor (parte ou o valor
+             todo, só os dígitos). Combina com os vencimentos
+             selecionados e vale na Lista e nos Cards. */
+          let returnNameSearch = "";
+          let returnValueSearch = "";
+          const normalizeReturnSearch = (text) => String(text || "")
+            .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase().trim();
+          const clearReturnSearch = () => {
+            returnNameSearch = "";
+            returnValueSearch = "";
+            if (returnFilterNameInput) returnFilterNameInput.value = "";
+            if (returnFilterValueInput) returnFilterValueInput.value = "";
+          };
           /* Ordem das colunas da Lista analítica: preferência local
              via adaptador de armazenamento, fora do backup de
              lançamentos. Arrastar o título (ou ‹ › / Alt+←→) muda. */
@@ -5136,6 +5159,7 @@
           const clearReturnReading = () => {
             lastReturnEntries = [];
             returnDueFilters.clear();
+            clearReturnSearch();
             refreshReturnDueFilterOptions();
             returnFileStatus.textContent = "Nenhum arquivo selecionado.";
             if (returnFileResults) {
@@ -5160,35 +5184,9 @@
               ? `Banco selecionado manualmente: ${bank.name} (${bank.code}). Nenhum arquivo selecionado.`
               : "Detecção automática do banco pelo arquivo. Nenhum arquivo selecionado.";
           });
-          /* Vários arquivos de uma vez: cada um identificado (nome,
-             banco detectado/escolhido, remessa/retorno/DDA) e separado
-             na visualização, com totais e erros do próprio arquivo —
-             lançamentos de arquivos diferentes nunca se misturam. */
-          const returnFileKindLabel = (reading) => {
-            if (!reading.ok) return "⛔ Não lido";
-            const onlyDDA = reading.totals.ddaCount &&
-              reading.totals.ddaCount === reading.totals.count;
-            if (onlyDDA) return "📬 DDA — títulos capturados";
-            return reading.kind === "remessa" ? "📤 Remessa" : "📥 Retorno";
-          };
-          const returnFileHeaderHtml = (entry) => {
-            const reading = entry.reading;
-            const bankNote = reading.bankName
-              ? `🏦 ${reading.bankName} (${reading.detectedBankCode || reading.bank})${reading.detection === "automatica" ? " — detectado automaticamente" : " — escolhido manualmente"}`
-              : reading.detectedBankCode
-                ? `🏦 Banco ${reading.detectedBankCode} detectado — sem leitura mapeada`
-                : "🏦 Banco não detectado";
-            const meta = [
-              returnFileKindLabel(reading), bankNote,
-              reading.generatedDate ? `📅 ${Core.dateBR(reading.generatedDate)}` : "",
-              entry.sizeLabel || "",
-              reading.ok ? `${reading.totals.count} lançamento(s) · ${formatCentsBR(reading.totals.totalCents)}` : ""
-            ].filter(Boolean).map((part) => `<span>${escapeHTML(part)}</span>`).join("");
-            return `<div class="return-file-head">
-              <strong class="return-file-name">📄 ${escapeHTML(entry.fileName)}</strong>
-              <div class="return-file-meta">${meta}</div>
-            </div>`;
-          };
+          /* Vários arquivos de uma vez, tudo junto numa lista só:
+             cada lançamento identifica o arquivo de origem na
+             coluna Arquivo (e no card), sem blocos por arquivo. */
           const computeReturnMatches = () => {
             /* Correspondência com as parcelas considerando TODOS os
                arquivos juntos: cada parcela casa uma vez só, mesmo se
@@ -5226,48 +5224,21 @@
             });
             return { matchCompanies, matchesByKey };
           };
-          const renderReturnFileSection = (entry, fileIndex, matchCompanies, matchesByKey) => {
-            const reading = entry.reading;
-            if (!reading.ok) {
-              return `<section class="return-file-section is-erro">${returnFileHeaderHtml(entry)}
-                <div class="return-banner is-erro"><span class="return-banner-icon">⛔</span><div><strong>Não deu para ler este arquivo.</strong><br>${escapeHTML(reading.error)}</div></div></section>`;
-            }
-            const totals = reading.totals;
-            const isRemessa = reading.kind === "remessa";
-            const onlyDDA = totals.ddaCount && totals.ddaCount === totals.count;
-            const bannerClass = totals.errorCount ? "is-erro" : isRemessa ? "is-remessa" : onlyDDA ? "is-dda" : "is-ok";
-            const bannerIcon = totals.errorCount ? "⛔" : isRemessa ? "📤" : onlyDDA ? "📬" : "✅";
-            const bannerTitle = totals.errorCount
-              ? `${totals.errorCount} lançamento(s) com erro/rejeição no processamento`
-              : isRemessa
-                ? "Arquivo de remessa — ainda sem retorno do banco"
-                : onlyDDA
-                  ? "Títulos DDA capturados — a pagar, ainda não pagos"
-                  : "Retorno processado sem erros";
-            const bannerText = isRemessa
-              ? "Este é o arquivo enviado ao banco (código 1 no header), ainda sem as ocorrências do retorno. Abaixo estão os lançamentos enviados; erro de processamento só aparece no arquivo retorno (código 2)."
-              : onlyDDA
-                ? "São os boletos apresentados via DDA (captura de títulos de cobrança): confira fornecedor, vencimento e valor. Não é baixa nem pagamento efetuado."
-                : totals.errorCount
-                  ? "Confira abaixo, em vermelho, o motivo de cada erro/rejeição. Nada foi gravado sozinho nos lançamentos."
-                  : "Lançamentos com ocorrência de sucesso. Se achar a parcela no levantamento, use o botão de sincronizar e confirme antes de baixar.";
-            const summaryCard = (cls, icon, value, label) =>
-              `<div class="return-summary-card ${cls}"><span class="return-summary-icon">${icon}</span><strong>${escapeHTML(value)}</strong><span>${escapeHTML(label)}</span></div>`;
-            const cards = [
-              summaryCard("is-total", "🧾", `${totals.count} · ${formatCentsBR(totals.totalCents)}`, "Lançamentos no arquivo"),
-              totals.successCount ? summaryCard("is-sucesso", "✅", `${totals.successCount} · ${formatCentsBR(totals.successCents)}`, "Processados com sucesso") : "",
-              totals.errorCount ? summaryCard("is-erro", "⛔", `${totals.errorCount} · ${formatCentsBR(totals.errorCents)}`, "Com erro/rejeição") : "",
-              totals.ddaCount ? summaryCard("is-dda", "📬",
-                `${totals.ddaCount} · ${formatCentsBR(totals.ddaCents)}`, "Títulos DDA capturados") : "",
-              totals.pendingCount ? summaryCard("is-pendente", isRemessa ? "📤" : "⚠️",
-                `${totals.pendingCount} · ${formatCentsBR(totals.pendingCents)}`,
-                isRemessa ? "Enviados na remessa" : "Sem ocorrência — conferir") : ""
-            ].join("");
+          /* Lista única, tudo junto: os lançamentos de TODOS os
+             arquivos numa tabela só (abertura padrão), separados
+             apenas por vencimento; o arquivo de origem vai na
+             coluna Arquivo. Cards (sintética) é opção e também vem
+             tudo junto, com o arquivo identificado em cada card.
+             Sem blocos por arquivo. */
+          const renderReturnReadings = () => {
+            if (!returnFileResults) return;
+            refreshReturnDueFilterOptions();
+            const { matchCompanies, matchesByKey } = computeReturnMatches();
             /* Correspondência com o levantamento, separada em
                observação (ex.: Lançado em "EMPRESA") e ação (botão de
                sincronizar): nos cards os dois vão juntos; na Lista
                analítica cada um tem sua coluna. */
-            const syncInfoFor = (item, itemIndex) => {
+            const syncInfoFor = ({ item, fileIndex, itemIndex }) => {
               const match = matchesByKey[`${fileIndex}:${itemIndex}`];
               if (!item.syncAction || !match) return { observation: "", action: "" };
               const companyName = matchCompanies[match.companyIndex]?.name || "";
@@ -5307,44 +5278,153 @@
                 cardText: "🔎 Parcela não encontrada no levantamento — só conferência.",
                 action: "" };
             };
-            const syncHtmlFor = (item, itemIndex) => {
-              const info = syncInfoFor(item, itemIndex);
+            const syncHtmlFor = (row) => {
+              const info = syncInfoFor(row);
               if (!info.cardText && !info.action) return "";
               return `<div class="return-sync"><span>${info.cardText || info.observation}</span>${info.action}</div>`;
             };
-            /* Agrupa por vencimento dentro do arquivo: grupos na
-               ordem escolhida (sem vencimento sempre por último),
-               erro primeiro dentro do mesmo vencimento, filtro
-               (um ou mais vencimentos) aplicado antes de agrupar. */
-            const dueGroups = (() => {
-              const byDue = new Map();
-              reading.items.forEach((item, itemIndex) => {
-                const due = item.dueDate || "";
-                if (returnDueFilters.size && !returnDueFilters.has(due)) return;
-                if (!byDue.has(due)) byDue.set(due, []);
-                byDue.get(due).push({ item, itemIndex });
+            /* Achata todos os arquivos numa coleção só de linhas,
+               mantendo a origem (arquivo/índices) em cada linha para
+               a coluna Arquivo e para o sincronizar com confirmação. */
+            const allRows = [];
+            lastReturnEntries.forEach((entry, fileIndex) => {
+              if (!entry.reading.ok) return;
+              entry.reading.items.forEach((item, itemIndex) =>
+                allRows.push({ entry, fileIndex, item, itemIndex }));
+            });
+            /* Filtro antes de agrupar: um ou mais vencimentos +
+               pesquisa por nome e por valor, combinados.
+               Ordenação por vencimento menor→maior (padrão) ou
+               maior→menor, sem vencimento sempre por último, erro
+               primeiro dentro do mesmo vencimento. */
+            const direction = returnDueSort === "desc" ? -1 : 1;
+            const nameQuery = normalizeReturnSearch(returnNameSearch);
+            const valueDigits = returnValueSearch.replace(/\D/g, "");
+            const rows = allRows
+              .filter(({ item }) =>
+                (!returnDueFilters.size ||
+                  returnDueFilters.has(item.dueDate || "")) &&
+                (!nameQuery ||
+                  normalizeReturnSearch(item.name).includes(nameQuery)) &&
+                (!valueDigits ||
+                  String(item.amountCents).includes(valueDigits)))
+              .sort((a, b) => {
+                const dueA = a.item.dueDate || "", dueB = b.item.dueDate || "";
+                if (!dueA || !dueB) return !dueA && !dueB ? 0 : !dueA ? 1 : -1;
+                if (dueA !== dueB) return direction * dueA.localeCompare(dueB);
+                const erro = (a.item.status === "erro" ? 0 : 1) -
+                  (b.item.status === "erro" ? 0 : 1);
+                return erro || a.fileIndex - b.fileIndex ||
+                  a.itemIndex - b.itemIndex;
               });
-              const direction = returnDueSort === "desc" ? -1 : 1;
-              return [...byDue.entries()]
-                .sort(([a], [b]) => !a ? 1 : !b ? -1 : direction * a.localeCompare(b))
-                .map(([dueDate, entries]) => ({
-                  dueDate,
-                  entries: entries.sort((a, b) =>
-                    (a.item.status === "erro" ? 0 : 1) - (b.item.status === "erro" ? 0 : 1)),
-                  totalCents: entries.reduce((sum, e) => sum + e.item.amountCents, 0),
-                  errorCount: entries.filter((e) => e.item.status === "erro").length
-                }));
+            const dueGroups = (() => {
+              const groups = [];
+              rows.forEach((row) => {
+                const dueDate = row.item.dueDate || "";
+                const last = groups[groups.length - 1];
+                if (last && last.dueDate === dueDate) last.entries.push(row);
+                else groups.push({ dueDate, entries: [row] });
+              });
+              return groups.map((group) => ({
+                ...group,
+                totalCents: group.entries.reduce(
+                  (sum, row) => sum + row.item.amountCents, 0),
+                errorCount: group.entries.filter(
+                  (row) => row.item.status === "erro").length
+              }));
             })();
             const dueGroupLabel = (group) => group.dueDate
               ? `📅 Vencimento ${Core.dateBR(group.dueDate)}` : "📅 Sem vencimento";
             const dueGroupSummary = (group) =>
               `${group.entries.length} lançamento(s) · ${formatCentsBR(group.totalCents)}${group.errorCount ? ` · ⛔ ${group.errorCount} com erro` : ""}`;
-            const itemCardHtml = ({ item, itemIndex }) => {
+            /* Resumo geral compacto (uma faixa, sem bloco por
+               arquivo): arquivos, lançamentos exibidos/total e os
+               totais por processo de toda a leitura. */
+            const overall = lastReturnEntries.reduce((acc, entry) => {
+              if (!entry.reading.ok) { acc.unread += 1; return acc; }
+              const t = entry.reading.totals;
+              acc.read += 1; acc.count += t.count;
+              acc.totalCents += t.totalCents;
+              acc.successCount += t.successCount || 0;
+              acc.successCents += t.successCents || 0;
+              acc.errorCount += t.errorCount || 0;
+              acc.errorCents += t.errorCents || 0;
+              acc.ddaCount += t.ddaCount || 0;
+              acc.ddaCents += t.ddaCents || 0;
+              acc.pendingCount += t.pendingCount || 0;
+              acc.pendingCents += t.pendingCents || 0;
+              return acc;
+            }, { read: 0, unread: 0, count: 0, totalCents: 0,
+              successCount: 0, successCents: 0, errorCount: 0,
+              errorCents: 0, ddaCount: 0, ddaCents: 0,
+              pendingCount: 0, pendingCents: 0 });
+            const visibleCents = rows.reduce(
+              (sum, row) => sum + row.item.amountCents, 0);
+            const summaryCard = (cls, icon, value, label) =>
+              `<div class="return-summary-card ${cls}"><span class="return-summary-icon">${icon}</span><strong>${escapeHTML(value)}</strong><span>${escapeHTML(label)}</span></div>`;
+            const summaryHtml = `<div class="return-summary">` + [
+              summaryCard("is-info", "🗂️",
+                `${lastReturnEntries.length} arquivo(s)`,
+                `${overall.read} lido(s)${overall.unread ? ` · ${overall.unread} não lido(s)` : ""} · tudo junto na lista`),
+              summaryCard("is-total", "🧾",
+                `${rows.length} de ${overall.count} · ${formatCentsBR(visibleCents)}`,
+                (returnDueFilters.size || returnNameSearch || returnValueSearch) ? "Lançamentos no filtro/pesquisa" : "Lançamentos na leitura"),
+              overall.successCount ? summaryCard("is-sucesso", "✅",
+                `${overall.successCount} · ${formatCentsBR(overall.successCents)}`,
+                "Processados com sucesso") : "",
+              overall.errorCount ? summaryCard("is-erro", "⛔",
+                `${overall.errorCount} · ${formatCentsBR(overall.errorCents)}`,
+                "Com erro/rejeição") : "",
+              overall.ddaCount ? summaryCard("is-dda", "📬",
+                `${overall.ddaCount} · ${formatCentsBR(overall.ddaCents)}`,
+                "Títulos DDA capturados") : "",
+              overall.pendingCount ? summaryCard("is-pendente", "📤",
+                `${overall.pendingCount} · ${formatCentsBR(overall.pendingCents)}`,
+                "Aguardando retorno / sem ocorrência") : ""
+            ].join("") + `</div>`;
+            /* Arquivo não lido e avisos: linhas de alerta compactas
+               identificando o arquivo, sem bloco separado. */
+            const alerts = [];
+            lastReturnEntries.forEach((entry) => {
+              if (!entry.reading.ok) {
+                alerts.push(`<div class="return-banner is-erro"><span class="return-banner-icon">⛔</span><div><strong>Não deu para ler ${escapeHTML(entry.fileName)}.</strong><br>${escapeHTML(entry.reading.error)}</div></div>`);
+                return;
+              }
+              entry.reading.warnings
+                .filter((warning) => !warning.startsWith("Este arquivo é a remessa"))
+                .forEach((warning) => alerts.push(
+                  `<div class="return-banner is-remessa"><span class="return-banner-icon">⚠️</span><div><strong>${escapeHTML(entry.fileName)}</strong><br>${escapeHTML(warning)}</div></div>`));
+            });
+            const bankLabelFor = (reading) => reading.bankName
+              ? `🏦 ${escapeHTML(reading.bankName)} (${escapeHTML(reading.detectedBankCode || reading.bank)})`
+              : reading.detectedBankCode
+                ? `🏦 Banco ${escapeHTML(reading.detectedBankCode)}` : "🏦 —";
+            const kindLabelFor = (row) => row.item.isDDA ? "📬 DDA"
+              : row.entry.reading.kind === "remessa" ? "📤 Remessa" : "📥 Retorno";
+            /* Data de pagamento vem no arquivo: boleto (segmento J),
+               transferência/Pix (A, data real da efetivação) e
+               conta/tributo (O). Título DDA (G) não tem, porque ainda
+               não foi pago. Na remessa a data é a prevista; no
+               retorno, a do pagamento. Mostra sempre, junto do
+               vencimento, mesmo quando é o mesmo dia. */
+            const paymentDateLabelFor = (row) => {
+              const { entry, item } = row;
+              if (item.isDDA) return "💸 Pagamento — (DDA, ainda não pago)";
+              if (!item.paymentDate) return "💸 Pagamento — (sem data no arquivo)";
+              return entry.reading.kind === "remessa"
+                ? `💸 Pagamento previsto ${Core.dateBR(item.paymentDate)}`
+                : `💸 Pagamento ${Core.dateBR(item.paymentDate)}`;
+            };
+            const itemCardHtml = (row) => {
+              const { entry, item } = row;
               const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
               const meta = [
+                `📄 ${entry.fileName}`,
+                entry.reading.bankName ? `🏦 ${entry.reading.bankName} (${entry.reading.detectedBankCode || entry.reading.bank})` : entry.reading.detectedBankCode ? `🏦 Banco ${entry.reading.detectedBankCode}` : "🏦 —",
+                kindLabelFor(row),
                 `🏷️ ${item.typeLabel}${item.formLabel ? ` · ${item.formLabel}` : ""}`,
                 item.dueDate ? `📅 Vencimento ${Core.dateBR(item.dueDate)}` : "",
-                item.paymentDate && item.paymentDate !== item.dueDate ? `💸 Pagamento ${Core.dateBR(item.paymentDate)}` : "",
+                paymentDateLabelFor(row),
                 item.documentRef ? `🔖 ${item.documentRef}` : "",
                 item.lot ? `Lote ${item.lot}` : ""
               ].filter(Boolean).map((part) => `<span>${escapeHTML(part)}</span>`).join("");
@@ -5352,7 +5432,6 @@
                 ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
                     `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
                 : "";
-              const syncHtml = syncHtmlFor(item, itemIndex);
               return `<article class="return-item is-${escapeHTML(item.status)}">
                 <div class="return-item-head">
                   <span class="return-item-name">${escapeHTML(item.name || "Favorecido não informado")}</span>
@@ -5361,7 +5440,7 @@
                 <div><span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span></div>
                 <div class="return-item-meta">${meta}</div>
                 ${occurrences}
-                ${syncHtml}
+                ${syncHtmlFor(row)}
               </article>`;
             };
             /* Lista analítica em colunas, títulos centralizados e a
@@ -5377,24 +5456,20 @@
               : item.status === "remessa" ? "📤 Aguardando retorno"
               : item.status === "dda" ? "📬 Capturado (DDA)"
               : "⚠️ Sem ocorrência";
-            const itemRowHtml = ({ item, itemIndex }) => {
+            const itemRowHtml = (row) => {
+              const { entry, item } = row;
+              const reading = entry.reading;
               const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
-              const bankLabel = reading.bankName
-                ? `🏦 ${escapeHTML(reading.bankName)} (${escapeHTML(reading.detectedBankCode || reading.bank)})`
-                : reading.detectedBankCode
-                  ? `🏦 Banco ${escapeHTML(reading.detectedBankCode)}` : "🏦 —";
-              const kindLabel = item.isDDA ? "📬 DDA"
-                : reading.kind === "remessa" ? "📤 Remessa" : "📥 Retorno";
               const situation = item.occurrences.length
                 ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
                     `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
                 : `<span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span>`;
-              const info = syncInfoFor(item, itemIndex);
+              const info = syncInfoFor(row);
               const cells = {
-                bank: `<td class="return-list-bank">${bankLabel}<br><span class="return-list-sub">${reading.detection === "automatica" ? "detectado pelo arquivo" : "escolhido manualmente"}</span></td>`,
+                bank: `<td class="return-list-bank">${bankLabelFor(reading)}<br><span class="return-list-sub">${reading.detection === "automatica" ? "detectado pelo arquivo" : "escolhido manualmente"}</span></td>`,
                 file: `<td class="return-list-file">${escapeHTML(entry.fileName)}</td>`,
-                kind: `<td class="return-list-kind">${kindLabel}${item.typeLabel ? `<br><span class="return-list-sub">${escapeHTML(item.typeLabel)}${item.formLabel ? ` · ${escapeHTML(item.formLabel)}` : ""}</span>` : ""}</td>`,
-                due: `<td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}${item.paymentDate && item.paymentDate !== item.dueDate ? `<br><span class="return-list-sub">Pagamento ${escapeHTML(Core.dateBR(item.paymentDate))}</span>` : ""}</td>`,
+                kind: `<td class="return-list-kind">${kindLabelFor(row)}${item.typeLabel ? `<br><span class="return-list-sub">${escapeHTML(item.typeLabel)}${item.formLabel ? ` · ${escapeHTML(item.formLabel)}` : ""}</span>` : ""}</td>`,
+                due: `<td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}<br><span class="return-list-sub">${escapeHTML(paymentDateLabelFor(row))}</span></td>`,
                 name: `<td class="return-list-name">${escapeHTML(item.name || "Favorecido não informado")}${item.documentRef ? `<br><span class="return-list-sub">🔖 ${escapeHTML(item.documentRef)}</span>` : ""}${item.lot ? `<br><span class="return-list-sub">Lote ${escapeHTML(item.lot)}</span>` : ""}</td>`,
                 amount: `<td class="return-list-amount">${escapeHTML(formatCentsBR(item.amountCents))}</td>`,
                 process: `<td class="return-list-process"><span class="return-badge ${visual.badge}">${escapeHTML(returnProcessLabel(item))}</span></td>`,
@@ -5410,31 +5485,27 @@
                 `<th draggable="true" tabindex="0" data-return-column="${key}" title="Arraste para reordenar a coluna ${escapeHTML(labels[key])} (ou Alt+←/→)" aria-label="Coluna ${escapeHTML(labels[key])}. Arraste para reordenar, ou use Alt mais setas."><button class="return-col-move" type="button" data-return-column-move="-1" data-return-column-key="${key}" aria-label="Mover coluna ${escapeHTML(labels[key])} para a esquerda">‹</button><span>${escapeHTML(labels[key])}</span><button class="return-col-move" type="button" data-return-column-move="1" data-return-column-key="${key}" aria-label="Mover coluna ${escapeHTML(labels[key])} para a direita">›</button></th>`
               ).join("");
             };
-            const filterEmptyHtml = dueGroups.length ? "" :
-              `<p class="return-filter-empty">Nenhum lançamento nestes vencimentos neste arquivo (filtro ativo).</p>`;
-            const itemsHtml = filterEmptyHtml + dueGroups.map((group) =>
-              `<div class="return-due-group-head"><strong>${escapeHTML(dueGroupLabel(group))}</strong><span>${escapeHTML(dueGroupSummary(group))}</span></div>` +
-              group.entries.map(itemCardHtml).join("")).join("");
+            const filterEmptyHtml =
+              `<p class="return-filter-empty">Nenhum lançamento com este filtro/pesquisa. Limpe a pesquisa ou marque outros vencimentos no botão Filtro.</p>`;
+            const cardsHtml = dueGroups.length ? `<div class="return-items">` +
+              dueGroups.map((group) =>
+                `<div class="return-due-group-head"><strong>${escapeHTML(dueGroupLabel(group))}</strong><span>${escapeHTML(dueGroupSummary(group))}</span></div>` +
+                group.entries.map(itemCardHtml).join("")).join("") + `</div>`
+              : filterEmptyHtml;
             const rowsHtml = dueGroups.map((group) =>
               `<tr class="return-due-group-row"><td colspan="10">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
               group.entries.map(itemRowHtml).join("")).join("");
             const listHtml = dueGroups.length ? `<div class="return-list-wrap"><table class="return-list">
               <thead><tr>${returnListHeaderHtml()}</tr></thead>
               <tbody>${rowsHtml}</tbody></table></div>` : filterEmptyHtml;
-            const warnings = reading.warnings.filter((warning) =>
-              !warning.startsWith("Este arquivo é a remessa"));
-            const warningsHtml = warnings.length
-              ? `<ul class="return-warnings">${warnings.map((warning) => `<li>⚠️ ${escapeHTML(warning)}</li>`).join("")}</ul>`
-              : "";
-            return `<section class="return-file-section${totals.errorCount ? " is-erro" : ""}">${returnFileHeaderHtml(entry)}
-              <div class="return-banner ${bannerClass}"><span class="return-banner-icon">${bannerIcon}</span>
-                <div><strong>${escapeHTML(bannerTitle)}</strong><br>${escapeHTML(bannerText)}</div></div>
-              <div class="return-summary">${cards}</div>
-              ${returnViewMode === "list" ? listHtml : `<div class="return-items">${itemsHtml}</div>`}
-              ${warningsHtml}</section>`;
+            returnFileResults.innerHTML = summaryHtml + alerts.join("") +
+              (returnViewMode === "list" ? listHtml : cardsHtml);
+            returnFileResults.classList.remove("hidden");
           };
-          /* Botão Filtro: opções montadas dos vencimentos da leitura
-             (Todos + cada data com a quantidade), escolhida no botão. */
+          /* Botão Filtro: pesquisa por nome/valor (campos fixos no
+             menu) + opções de vencimento montadas da leitura (Todos
+             + cada data com a quantidade). Só as opções são
+             remontadas, para não apagar/perder o foco da pesquisa. */
           const refreshReturnDueFilterOptions = () => {
             if (!returnFilterMenu) return;
             const counts = new Map();
@@ -5448,26 +5519,20 @@
             [...returnDueFilters].forEach((due) => {
               if (!counts.has(due)) returnDueFilters.delete(due);
             });
-            returnFilterMenu.innerHTML =
+            const optionsBox = returnFilterOptions || returnFilterMenu;
+            optionsBox.innerHTML =
               `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(!returnDueFilters.size)}" data-return-due-filter="">${returnDueFilters.size ? "" : "✓ "}Todos os vencimentos</button>` +
               dates.map((due) =>
                 `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(returnDueFilters.has(due))}" data-return-due-filter="${escapeHTML(due)}">${returnDueFilters.has(due) ? "☑ " : "☐ "}${escapeHTML(Core.dateBR(due))} (${counts.get(due)})</button>`).join("");
-            if (returnFilterMenuValue) returnFilterMenuValue.textContent =
-              !returnDueFilters.size ? "Todos"
-              : returnDueFilters.size === 1 ? Core.dateBR([...returnDueFilters][0])
-              : `${returnDueFilters.size} vencimentos`;
-          };
-          const renderReturnReadings = () => {
-            if (!returnFileResults) return;
-            refreshReturnDueFilterOptions();
-            const { matchCompanies, matchesByKey } = computeReturnMatches();
-            const sections = lastReturnEntries.map((entry, fileIndex) =>
-              renderReturnFileSection(entry, fileIndex, matchCompanies, matchesByKey)).join("");
-            const overall = lastReturnEntries.length > 1
-              ? `<div class="return-banner is-info"><span class="return-banner-icon">🗂️</span><div><strong>${lastReturnEntries.length} arquivo(s), separados abaixo.</strong><br>Cada arquivo com sua identificação, seus totais e seus erros — lançamentos não se misturam entre arquivos.</div></div>`
-              : "";
-            returnFileResults.innerHTML = overall + sections;
-            returnFileResults.classList.remove("hidden");
+            if (returnFilterMenuValue) {
+              const dueLabel = !returnDueFilters.size ? "Todos"
+                : returnDueFilters.size === 1 ? Core.dateBR([...returnDueFilters][0])
+                : `${returnDueFilters.size} vencimentos`;
+              const searching = Boolean(returnNameSearch || returnValueSearch);
+              returnFilterMenuValue.textContent = searching
+                ? (returnDueFilters.size ? `${dueLabel} + busca` : "Busca")
+                : dueLabel;
+            }
           };
           const readReturnFiles = async (files) => {
             const list = Array.from(files || []).filter(Boolean);
@@ -5501,7 +5566,10 @@
                vencimento, sem filtro; ele inverte/filtra depois. */
             returnDueSort = "asc";
             returnDueFilters.clear();
+            clearReturnSearch();
             refreshReturnDueControl();
+            /* Leitura nova abre em Lista analítica, tudo junto. */
+            setReturnViewMode("list");
             const readCount = entries.filter((entry) => entry.reading.ok).length;
             const itemCount = entries.reduce((sum, entry) =>
               sum + (entry.reading.ok ? entry.reading.totals.count : 0), 0);
@@ -5512,7 +5580,7 @@
               `${readCount < entries.length ? `, ${entries.length - readCount} não lido(s)` : ""}` +
               `, ${itemCount} lançamento(s) no total` +
               `${errorCount ? `, ${errorCount} com erro/rejeição` : ""}. ` +
-              "Cada arquivo separado abaixo, com sua identificação e seus totais. Leitura de conferência, nada gravado.";
+              "Tudo junto na lista abaixo; o arquivo de origem está na coluna Arquivo. Leitura de conferência, nada gravado.";
             renderReturnReadings();
           };
           returnDropZone.addEventListener("click", () => returnFileInput.click());
@@ -5598,6 +5666,28 @@
               if (again) again.focus();
             }
           });
+          /* Pesquisa por nome/valor: digitar já filtra a lista e os
+             cards, combinando com os vencimentos marcados; o menu
+             continua aberto e o foco fica no campo. */
+          const onReturnSearchInput = () => {
+            returnNameSearch = returnFilterNameInput
+              ? returnFilterNameInput.value : "";
+            returnValueSearch = returnFilterValueInput
+              ? returnFilterValueInput.value : "";
+            refreshReturnDueFilterOptions();
+            if (lastReturnEntries.length) renderReturnReadings();
+          };
+          if (returnFilterNameInput)
+            returnFilterNameInput.addEventListener("input", onReturnSearchInput);
+          if (returnFilterValueInput)
+            returnFilterValueInput.addEventListener("input", onReturnSearchInput);
+          if (returnFilterClearSearch)
+            returnFilterClearSearch.addEventListener("click", () => {
+              clearReturnSearch();
+              refreshReturnDueFilterOptions();
+              if (lastReturnEntries.length) renderReturnReadings();
+              if (returnFilterNameInput) returnFilterNameInput.focus();
+            });
           /* Reordenar colunas da Lista: arrastar o título, botões
              ‹ › (celular) ou Alt+←/→ com o título focado. A ordem
              fica guardada no navegador e vale nas próximas leituras. */
@@ -5700,7 +5790,12 @@
               `${payment.description || item.name} · ${formatCentsBR(item.amountCents)}` +
               `${payment.dueDate ? ` · vencimento ${Core.dateBR(payment.dueDate)}` : ""}\n` +
               `Empresa: ${company.name || ""}\nArquivo: ${entry.fileName}\n` +
-              `${occurrenceText ? `Ocorrência: ${occurrenceText}\n` : ""}\n` +
+              `${occurrenceText ? `Ocorrência: ${occurrenceText}\n` : ""}` +
+              (!isRemessaSync && item.paymentDate
+                ? `Data de pagamento no retorno: ${Core.dateBR(item.paymentDate)}\n`
+                : isBaixa
+                  ? "Data de pagamento: sem data no arquivo (ao confirmar, vale a data de hoje)\n"
+                  : "") + "\n" +
               "O que será alterado:\n" +
               (isRemessaSync
                 ? `• Situação: mantém ${currentStatusLabel} (remessa não autoriza nem paga)\n`

@@ -518,13 +518,13 @@
     .return-help-popover.hidden { display: none; }
     .return-controls {
       display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 8px; margin-bottom: 14px;
+      gap: 10px; margin-bottom: 14px; align-items: stretch;
     }
     .return-menu { position: relative; min-width: 0; }
     .return-menu-button {
-      display: grid; grid-template-columns: 1fr auto; align-items: center;
-      column-gap: 6px; width: 100%; min-height: 44px; height: 100%;
-      padding: 6px 10px; text-align: left; line-height: 1.25;
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+      column-gap: 6px; width: 100%; min-height: 52px; height: 100%;
+      padding: 8px 12px; text-align: left; line-height: 1.3;
       border: 1px solid var(--line); border-radius: var(--radius);
       background: var(--paper); color: var(--ink);
     }
@@ -534,14 +534,16 @@
     .return-menu-button:focus-visible {
       outline: 2px solid var(--focus-ring); outline-offset: 2px;
     }
+    /* Sem corte: rótulo e valor quebram de linha se precisar,
+       nunca viram reticências. */
     .return-menu-label {
       grid-column: 1; color: var(--muted); font-size: 11px; font-weight: 800;
-      letter-spacing: .02em; text-transform: uppercase; white-space: nowrap;
-      overflow: hidden; text-overflow: ellipsis;
+      letter-spacing: .02em; text-transform: uppercase;
+      white-space: normal; overflow-wrap: anywhere;
     }
     .return-menu-value {
-      grid-column: 1; font-size: 13px; font-weight: 700; white-space: nowrap;
-      overflow: hidden; text-overflow: ellipsis;
+      grid-column: 1; font-size: 13.5px; font-weight: 700;
+      white-space: normal; overflow-wrap: anywhere;
     }
     .return-menu-chevron { grid-column: 2; grid-row: 1 / span 2; color: var(--muted); font-size: 14px; }
     .return-menu-list {
@@ -565,12 +567,35 @@
     }
     .return-menu-option[aria-checked="true"] { color: var(--green-badge-text); font-weight: 800; }
     .return-menu-option:disabled { color: var(--muted); cursor: not-allowed; white-space: normal; }
+    /* Filtro: pesquisa por nome e por valor no topo do menu, acima
+       dos vencimentos; campos do mesmo tamanho, sem corte. */
+    .return-filter-menu { min-width: min(330px, calc(100vw - 48px)); }
+    .return-filter-search {
+      display: grid; gap: 10px; padding: 8px 8px 12px;
+      border-bottom: 1px solid var(--line-subtle); margin-bottom: 6px;
+    }
+    .return-filter-field {
+      display: grid; gap: 5px; color: var(--muted);
+      font-size: 12px; font-weight: 800; line-height: 1.3;
+    }
+    .return-filter-field input {
+      width: 100%; min-height: 42px; padding: 8px 10px;
+      border: 1px solid var(--line); border-radius: var(--radius-sm);
+      background: var(--paper); color: var(--ink);
+      font-size: 14px; font-weight: 600;
+    }
+    .return-filter-field input:focus-visible {
+      outline: 2px solid var(--focus-ring); outline-offset: 1px;
+      border-color: var(--green);
+    }
+    .return-filter-clear { justify-self: start; min-height: 36px; }
+    .return-filter-options { display: grid; gap: 2px; }
     .return-dropzone {
       display: grid;
       gap: 4px;
       justify-items: center;
       text-align: center;
-      padding: 26px 16px;
+      padding: 18px 16px;
       border: 2px dashed var(--line);
       border-radius: var(--radius);
       background: var(--paper);
@@ -589,22 +614,21 @@
     }
     .return-file-status { margin: 12px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 
-    /* Leitura da remessa/retorno: resumo com ícones/cores por situação
-       (sucesso verde, erro vermelho, remessa/sem ocorrência âmbar) e
-       um cartão por lançamento, legível no celular. */
-    .return-file-dialog { width: min(860px, calc(100vw - 24px)); }
-    .return-file-results { display: grid; gap: 12px; margin-top: 14px; }
-    /* Vários arquivos: cada um em sua seção identificada (nome, banco,
-       remessa/retorno/DDA, totais), sem misturar lançamentos. */
-    .return-file-section {
-      display: grid; gap: 12px; padding: 14px;
-      border: 1px solid var(--line); border-radius: var(--radius);
-      background: var(--paper);
+    /* Leitura da remessa/retorno: resumo geral com ícones/cores por
+       processo (sucesso verde, erro vermelho, aguardando âmbar, DDA
+       azul) e lista única com todos os arquivos, legível no celular. */
+    /* Janela larga e profissional, lista única tudo junto. A
+       especificidade maior vence .pdf-dialog (520px, definido
+       depois neste arquivo), que estreitava a janela e cortava
+       os botões. */
+    dialog.pdf-dialog.quick-tool-dialog.return-file-dialog {
+      width: min(1440px, calc(100vw - 32px));
+      max-height: min(94dvh, 980px);
     }
-    .return-file-section.is-erro { border-color: var(--red); }
-    .return-file-head { display: grid; gap: 4px; }
-    .return-file-name { font-size: 15px; overflow-wrap: anywhere; }
-    .return-file-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12.5px; }
+    .return-file-dialog .pdf-dialog-content { padding: 22px 24px; }
+    .return-file-dialog .print-dialog-heading h3 { font-size: 19px; }
+    .return-file-results { display: grid; gap: 12px; margin-top: 14px; min-width: 0; }
+    .return-summary-card.is-info { background: var(--blue-pale); border-color: var(--blue); }
     .return-banner.is-info { background: var(--blue-pale); border-color: var(--blue); }
     /* Visualização Cards/Lista, vencimento e filtro vivem nos
        botões em linha (.return-controls) no topo da janela. */
@@ -612,12 +636,20 @@
        Nome, Valor, Processo, Situação, Observação e Ação): títulos
        centralizados, informação abaixo de cada título e rolagem
        horizontal quando não couber (celular incluído). */
-    .return-list-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+    .return-list-wrap {
+      overflow-x: auto; border: 1px solid var(--line);
+      border-radius: var(--radius); background: var(--paper);
+      box-shadow: var(--shadow-sm);
+    }
     .return-list { width: 100%; min-width: 1180px; border-collapse: collapse; font-size: 12.5px; }
     .return-list th, .return-list td {
-      padding: 8px 10px; text-align: center; vertical-align: top;
-      border-bottom: 1px solid var(--line); color: var(--ink);
+      padding: 9px 10px; text-align: center; vertical-align: top;
+      border-bottom: 1px solid var(--line-subtle); color: var(--ink);
+      line-height: 1.45;
     }
+    .return-list tbody tr:nth-child(even) td { background: var(--canvas-subtle); }
+    .return-list tbody tr:hover td { background: var(--green-pale); }
+    .return-list tbody tr.is-erro:hover td { background: var(--red-pale); }
     .return-list th {
       position: sticky; top: 0; z-index: 1;
       background: var(--paper-elevated); color: var(--muted);
@@ -665,7 +697,7 @@
     }
     .return-list-sub { color: var(--muted); font-size: 11.5px; font-weight: 500; }
     .return-list .return-occurrences { text-align: left; }
-    .return-list tr.is-erro td { background: var(--red-pale); }
+    .return-list tbody tr.is-erro td { background: var(--red-pale); }
     .return-list tr.is-sucesso td:first-child { box-shadow: inset 4px 0 0 var(--green); }
     .return-list tr.is-erro td:first-child { box-shadow: inset 4px 0 0 var(--red); }
     .return-list tr.is-remessa td:first-child,
@@ -697,12 +729,13 @@
     .return-banner.is-erro { background: var(--red-pale); border-color: var(--red); }
     .return-banner.is-ok { background: var(--green-pale); border-color: var(--green); }
     .return-summary {
-      display: grid; gap: 10px;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      display: grid; gap: 10px; align-items: stretch;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
     }
     .return-summary-card {
-      display: grid; gap: 2px; justify-items: center; text-align: center;
-      padding: 12px 8px; border-radius: var(--radius);
+      display: grid; gap: 2px; justify-items: center; align-content: center;
+      text-align: center; height: 100%;
+      padding: 12px 10px; border-radius: var(--radius);
       border: 1px solid var(--line); background: var(--paper);
     }
     .return-summary-card .return-summary-icon { font-size: 20px; }
@@ -754,8 +787,13 @@
       .barcode-actions .button { min-height: var(--touch-height); }
       /* Celular: os quatro botões em 2 x 2, toque confortável e
          menus/pop-up sem sair da tela. */
-      .return-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .return-menu-button { min-height: 48px; }
+      .return-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .return-menu-button { min-height: 52px; padding: 8px 10px; }
+      dialog.pdf-dialog.quick-tool-dialog.return-file-dialog {
+        width: calc(100vw - 16px); max-height: 96dvh;
+      }
+      .return-file-dialog .pdf-dialog-content { padding: 16px 14px; }
+      .return-summary { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
       .return-menu-option { min-height: var(--touch-height); white-space: normal; }
       .return-help-button { width: 24px; height: 24px; font-size: 13px; }
       .return-help-popover { width: 100%; }

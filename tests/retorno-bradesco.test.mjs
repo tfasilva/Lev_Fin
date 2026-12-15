@@ -91,6 +91,10 @@ test("retorno Bradesco: remessa avisa que ainda não há ocorrência do banco", 
   assert.match(reading.warnings.join(" "), /remessa enviada ao banco/);
   assert.equal(reading.items[0].name, "FORNECEDOR SINTETICO");
   assert.equal(reading.items[0].dueDate, "2027-01-20");
+  // Data de pagamento vem no arquivo: boleto (J), conta/tributo (O)
+  // e transferencia/Pix (A) trazem a data.
+  assert.deepEqual(reading.items.map((item) => item.paymentDate),
+    ["2027-01-20", "2027-01-20", "2027-01-20"]);
 });
 
 test("retorno Bradesco: retorno separa sucesso, erro com motivo e sem ocorrência", () => {
@@ -140,8 +144,8 @@ test("retorno Bradesco: janela lê e organiza com ícones/cores, sem gravar nada
   assert.match(html, /nada é gravado sozinho/);
   assert.match(app, /Core\.parseRemessaRetornoFile\(text, bank \? bank\.id : "auto"\)/);
   assert.match(app, /file\.arrayBuffer\(\)/);
-  assert.match(app, /Arquivo de remessa — ainda sem retorno do banco/);
-  assert.match(app, /com erro\/rejeição no processamento/);
+  assert.match(app, /Aguardando retorno \/ sem ocorrência/);
+  assert.match(app, /Com erro\/rejeição/);
   const returnBlock = app.slice(app.indexOf("Remessa | Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
   // Baixa só pelo botão de sincronizar, com confirmação antes de salvar.
   assert.match(returnBlock, /data-return-sync/);
@@ -196,6 +200,8 @@ test("retorno Bradesco: captura DDA (G+H+Y) não vira sucesso nem erro", () => {
   assert.equal(reading.items[0].status, "dda");
   assert.equal(reading.items[0].statusLabel, "Entrada de título DDA");
   assert.equal(reading.items[0].dueDate, "2027-01-20");
+  // Titulo DDA (G) nao tem data de pagamento: ainda nao foi pago.
+  assert.equal(reading.items[0].paymentDate, "");
   assert.equal(reading.items[0].syncAction, "");
   assert.equal(reading.items[1].guarantorName, "SACADOR SINTETICO");
 });
@@ -335,7 +341,7 @@ test("Remessa | Retorno: janela com automático, botão do banco e troca limpand
   assert.match(html, /class="return-file-intro">Selecione ou arraste um ou vários arquivos: o banco é detectado pelo arquivo e nada é gravado sem a sua confirmação\./);
   assert.match(html, /id="returnHelpButton"[^>]*aria-expanded="false"[^>]*aria-controls="returnHelpPopover">\?<\/button>/);
   assert.match(html, /id="returnHelpPopover"[^>]*role="note"/);
-  assert.match(html, /Cada arquivo aparece identificado e separado na visualização/);
+  assert.match(html, /Todos os arquivos aparecem juntos, numa lista só/);
   assert.match(html, /só o Bradesco \(CNAB 240\) tem leitura mapeada/);
   assert.match(html, /parcela sai do Pendente/);
   assert.match(html, /sincronizar valida o Pago/);
@@ -367,7 +373,7 @@ test("Remessa | Retorno: janela com automático, botão do banco e troca limpand
   assert.ok(order.every((pos) => pos >= 0), "quatro botões presentes");
   assert.deepEqual(order, [...order].sort((a, b) => a - b), "ordem Banco/Visualização/Vencimento/Filtro");
   assert.match(css, /\.return-controls \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
-  assert.match(css, /\.return-controls \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
+  assert.match(css, /\.return-controls \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); gap: 8px; \}/);
   assert.match(css, /\.return-menu-option\[aria-checked="true"\]/);
   // Menus: clicar abre, fora/Esc fecha, setas navegam.
   assert.match(app, /closeReturnMenus\(\)/);
@@ -377,7 +383,7 @@ test("Remessa | Retorno: janela com automático, botão do banco e troca limpand
   assert.match(css, /\.quick-tool-button \{[^}]*font-size: 10\.5px/);
 });
 
-test("Remessa|Retorno: vários arquivos separados e identificados, sem misturar", () => {
+test("Remessa|Retorno: vários arquivos numa lista única, tudo junto e identificado", () => {
   const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
   const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
@@ -388,17 +394,26 @@ test("Remessa|Retorno: vários arquivos separados e identificados, sem misturar"
   assert.match(returnBlock, /const readReturnFiles = async \(files\)/);
   assert.match(returnBlock, /readReturnFiles\(event\.dataTransfer && event\.dataTransfer\.files\)/);
   assert.doesNotMatch(returnBlock, /files\[0\]/);
-  // Cada arquivo identificado (nome, banco, remessa/retorno/DDA) e em
-  // sua seção, com totais/erros próprios.
-  assert.match(returnBlock, /return-file-section/);
+  // Tudo junto numa lista só, sem blocos por arquivo: a origem vai
+  // na coluna Arquivo (e no card) e o resumo é geral.
+  assert.doesNotMatch(returnBlock, /return-file-section/);
+  assert.doesNotMatch(css, /return-file-section/);
+  assert.doesNotMatch(returnBlock, /separados abaixo/);
   assert.match(returnBlock, /entry\.fileName/);
   assert.match(returnBlock, /detectado automaticamente/);
-  assert.match(returnBlock, /📬 DDA — títulos capturados/);
+  assert.match(returnBlock, /📬 DDA/);
   assert.match(returnBlock, /📤 Remessa/);
   assert.match(returnBlock, /📥 Retorno/);
-  assert.match(returnBlock, /separados abaixo/);
-  assert.match(css, /\.return-file-section \{[^}]*border: 1px solid var\(--line\)/);
-  assert.match(css, /\.return-file-section\.is-erro \{ border-color: var\(--red\); \}/);
+  assert.match(returnBlock, /tudo junto na lista/);
+  assert.match(returnBlock, /const allRows = \[\];/);
+  // Uma tabela só para todos os arquivos.
+  assert.equal((returnBlock.match(/<table class="return-list">/g) || []).length, 1);
+  // Janela larga e profissional, sem texto cortado nos botões.
+  assert.match(css, /dialog\.pdf-dialog\.quick-tool-dialog\.return-file-dialog \{[^}]*width: min\(1440px, calc\(100vw - 32px\)\)/);
+  assert.match(css, /\.return-menu-label \{[\s\S]*?white-space: normal/);
+  assert.match(css, /\.return-menu-value \{[\s\S]*?white-space: normal/);
+  assert.doesNotMatch(css.slice(css.indexOf(".return-menu-label"), css.indexOf(".return-menu-chevron")), /ellipsis/);
+  assert.match(css, /\.return-menu-button \{[\s\S]*?min-height: 52px/);
   // Sincronizar continua por parcela, com confirmação, e a parcela
   // casa uma vez só entre todos os arquivos.
   assert.match(returnBlock, /data-return-sync="\$\{fileIndex\}:\$\{itemIndex\}"/);
@@ -422,20 +437,22 @@ test("Remessa|Retorno: vários arquivos separados e identificados, sem misturar"
   assert.equal(readings[1].totals.errorCount, 1);
 });
 
-test("Remessa | Retorno: botão Visualização alterna Lista analítica / Cards sintética", () => {
+test("Remessa | Retorno: abre em Lista analítica (padrão), Cards sintética é opção", () => {
   const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
   const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
   assert.match(html, /id="returnViewMenuButton"[^>]*aria-haspopup="menu"/);
-  assert.match(html, /id="returnViewMenuValue">🗂️ Cards<\/span>/);
-  assert.match(html, /data-return-view="cards">✓ 🗂️ Cards \(sintética\)<\/button>/);
-  assert.match(html, /data-return-view="list">☰ Lista \(analítica\)<\/button>/);
+  assert.match(html, /id="returnViewMenuValue">☰ Lista<\/span>/);
+  assert.match(html, /data-return-view="cards">🗂️ Cards \(sintética\)<\/button>/);
+  assert.match(html, /data-return-view="list">✓ ☰ Lista \(analítica\)<\/button>/);
   const returnBlock = app.slice(app.indexOf("Remessa | Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
-  assert.match(returnBlock, /let returnViewMode = "cards"/);
+  assert.match(returnBlock, /let returnViewMode = "list"/);
+  // Leitura nova volta para a Lista, tudo junto.
+  assert.match(returnBlock, /setReturnViewMode\("list"\);/);
   assert.match(returnBlock, /setReturnViewMode\(option\.dataset\.returnView\)/);
   assert.match(returnBlock, /returnViewMode === "list" \? listHtml/);
   // Colunas analíticas pedidas, nesta ordem, valendo p/ remessa,
-  // retorno e DDA (mesma seção por arquivo): Banco, Arquivo, Tipo,
+  // retorno e DDA na tabela única: Banco, Arquivo, Tipo,
   // Vencimento, Nome, Valor, Processo, Situação, Observação, Ação.
   const cols = ["Banco", "Arquivo", "Tipo", "Vencimento", "Nome", "Valor",
     "Processo", "Situação", "Observação", "Ação"];
@@ -476,10 +493,9 @@ test("Remessa | Retorno: botão Visualização alterna Lista analítica / Cards 
   assert.match(returnBlock, /data-return-sync="\$\{fileIndex\}:\$\{itemIndex\}"/);
   // Títulos centralizados e rolagem horizontal quando não couber.
   assert.match(css, /\.return-list th \{[\s\S]*?text-align: center/);
-  assert.match(css, /\.return-list-wrap \{ overflow-x: auto/);
+  assert.match(css, /\.return-list-wrap \{[\s\S]*?overflow-x: auto/);
   assert.match(css, /\.return-list \{[^}]*min-width: 1180px/);
-  assert.match(css, /\.return-list-wrap \{ overflow-x: auto/);
-  assert.match(css, /\.return-list tr\.is-erro td \{ background: var\(--red-pale\); \}/);
+  assert.match(css, /\.return-list tbody tr\.is-erro td \{ background: var\(--red-pale\); \}/);
   assert.match(css, /\.return-menu-button\[aria-expanded="true"\] \{[^}]*var\(--green-pale\)/);
 });
 
@@ -508,7 +524,7 @@ test("Remessa | Retorno: botões Vencimento e Filtro, separado por vencimento", 
   assert.match(returnBlock, /returnDueFilters\.delete\(due\)/);
   assert.match(returnBlock, /role="menuitemcheckbox"/);
   assert.match(returnBlock, /\$\{returnDueFilters\.size\} vencimentos/);
-  assert.match(returnBlock, /if \(returnDueFilters\.size && !returnDueFilters\.has\(due\)\) return;/);
+  assert.match(returnBlock, /returnDueFilters\.has\(item\.dueDate \|\| \"\"\)/);
   // Agrupamento por vencimento nos cards e na lista, sem vencimento
   // por último, filtro antes de agrupar.
   assert.match(returnBlock, /const dueGroups/);
@@ -516,7 +532,35 @@ test("Remessa | Retorno: botões Vencimento e Filtro, separado por vencimento", 
   assert.match(returnBlock, /return-due-group-head/);
   assert.match(returnBlock, /return-due-group-row/);
   assert.match(returnBlock, /Sem vencimento/);
-  assert.match(returnBlock, /Nenhum lançamento nestes vencimentos neste arquivo/);
+  assert.match(returnBlock, /Nenhum lançamento com este filtro\/pesquisa/);
+  // Pesquisa por nome e por valor dentro do Filtro, combinando com
+  // os vencimentos e valendo na Lista e nos Cards (mesmas linhas).
+  assert.match(html, /id="returnFilterNameInput" type="search"/);
+  assert.match(html, /Pesquisar por nome/);
+  assert.match(html, /id="returnFilterValueInput" type="text" inputmode="decimal"/);
+  assert.match(html, /Pesquisar por valor/);
+  assert.match(html, /id="returnFilterClearSearch"/);
+  assert.match(returnBlock, /normalizeReturnSearch\(item\.name\)\.includes\(nameQuery\)/);
+  assert.match(returnBlock, /String\(item\.amountCents\)\.includes\(valueDigits\)/);
+  assert.match(returnBlock, /returnFilterNameInput\.addEventListener\("input", onReturnSearchInput\)/);
+  assert.match(returnBlock, /returnFilterValueInput\.addEventListener\("input", onReturnSearchInput\)/);
+  assert.match(returnBlock, /clearReturnSearch\(\);/);
+  // Remontar as opções de vencimento não apaga os campos de pesquisa.
+  assert.match(returnBlock, /const optionsBox = returnFilterOptions \|\| returnFilterMenu;/);
+  assert.match(css, /\.return-filter-search \{/);
+  // Data de pagamento sempre junto do vencimento (mesmo no mesmo
+  // dia); DDA avisa que ainda nao foi pago; remessa e prevista.
+  assert.match(returnBlock, /const paymentDateLabelFor = \(row\)/);
+  assert.match(returnBlock, /Pagamento — \(DDA, ainda não pago\)/);
+  assert.match(returnBlock, /Pagamento previsto/);
+  assert.match(returnBlock, /paymentDateLabelFor\(row\)/);
+  assert.doesNotMatch(returnBlock, /item\.paymentDate !== item\.dueDate/);
+  assert.match(returnBlock, /Data de pagamento no retorno:/);
+  // Colunas reordenaveis pelo titulo, ordem guardada; a data de
+  // pagamento vai dentro da coluna Vencimento (sem coluna nova,
+  // entao a ordem salva continua valendo).
+  assert.match(returnBlock, /due: `<td class="return-list-date">[\s\S]*?paymentDateLabelFor\(row\)/);
+  assert.equal((returnBlock.match(/\["(bank|file|kind|due|name|amount|process|situation|observation|action)",/g) || []).length, 10);
   assert.match(css, /\.return-due-group-head \{/);
   assert.match(css, /\.return-list tr\.return-due-group-row td \{/);
 });
