@@ -313,31 +313,6 @@
       </div>
     </section>
 
-    <!-- Código de barras: retirar espaços (ferramenta rápida, não grava) -->
-    <section class="panel" id="barcodeSection">
-      <div class="panel-heading">
-        <div>
-          <h2 class="panel-title">🧾 Código de Barras sem Espaços</h2>
-          <p class="panel-description">Cole o código de barras ou a linha digitável com espaços, pontos ou hífens e copie o resultado limpo, só com os dígitos na mesma ordem. Não fica gravado no histórico nem no backup.</p>
-        </div>
-      </div>
-      <div class="barcode-grid">
-        <div class="field">
-          <label for="barcodeInput">Código colado</label>
-          <input id="barcodeInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Cole aqui o código com espaços...">
-        </div>
-        <div class="field">
-          <label for="barcodeOutput">Sem espaços</label>
-          <input id="barcodeOutput" type="text" readonly placeholder="O resultado aparece aqui">
-        </div>
-        <div class="barcode-actions">
-          <span class="barcode-count" id="barcodeCount" aria-live="polite"></span>
-          <button class="button small" id="barcodeClearButton" type="button">Limpar</button>
-          <button class="button small primary" id="barcodeCopyButton" type="button">Copiar</button>
-        </div>
-      </div>
-    </section>
-
     <!-- Configurações das Empresas e Backup / Restauração -->
     <details class="custom-section" id="settingsDetails">
       <summary id="settingsSummary">
@@ -461,6 +436,63 @@
       <div class="pdf-dialog-actions">
         <button class="button small" id="cancelAddPaymentDateButton" type="button">Cancelar</button>
         <button class="button primary" id="confirmAddPaymentDateButton" type="button">Adicionar Parcela</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Ferramentas rápidas fixas: código de barras e arquivo retorno.
+       Fora do fluxo da página; abrem em janela e recolhem ao fechar.
+       Nenhuma das duas grava em histórico/backup. -->
+  <div class="quick-tools" aria-label="Ferramentas rápidas">
+    <button class="button quick-tool-button" id="openReturnFileButton" type="button" aria-haspopup="dialog" aria-controls="returnFileDialog" title="Arquivo retorno Bradesco">📄 Retorno Bradesco</button>
+    <button class="button primary quick-tool-button" id="openBarcodeButton" type="button" aria-haspopup="dialog" aria-controls="barcodeDialog" title="Código de barras sem espaços">🧾 Código de barras</button>
+  </div>
+
+  <dialog class="pdf-dialog quick-tool-dialog" id="barcodeDialog" aria-labelledby="barcodeTitle">
+    <div class="pdf-dialog-content">
+      <div class="print-dialog-heading">
+        <div>
+          <h3 id="barcodeTitle">🧾 Código de Barras sem Espaços</h3>
+          <p>Cole o código de barras ou a linha digitável com espaços, pontos ou hífens e copie o resultado limpo, só com os dígitos na mesma ordem. Ao copiar, a janela recolhe. Não fica gravado no histórico nem no backup.</p>
+        </div>
+        <button class="button small print-dialog-close" id="closeBarcodeButton" type="button" aria-label="Fechar janela do código de barras">Fechar</button>
+      </div>
+      <div class="barcode-grid">
+        <div class="field">
+          <label for="barcodeInput">Código colado</label>
+          <input id="barcodeInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Cole aqui o código com espaços...">
+        </div>
+        <div class="field">
+          <label for="barcodeOutput">Sem espaços</label>
+          <input id="barcodeOutput" type="text" readonly placeholder="O resultado aparece aqui">
+        </div>
+        <div class="barcode-actions">
+          <span class="barcode-count" id="barcodeCount" aria-live="polite"></span>
+          <button class="button small" id="barcodeClearButton" type="button">Limpar</button>
+          <button class="button small primary" id="barcodeCopyButton" type="button">Copiar</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="pdf-dialog quick-tool-dialog return-file-dialog" id="returnFileDialog" aria-labelledby="returnFileTitle">
+    <div class="pdf-dialog-content">
+      <div class="print-dialog-heading">
+        <div>
+          <h3 id="returnFileTitle">📄 Arquivo Retorno — Bradesco</h3>
+          <p>Selecione ou arraste o arquivo do Bradesco (CNAB 240) para conferir, lançamento a lançamento, se houve erro no processamento. A leitura é só conferência: nada é gravado nos lançamentos, no histórico nem no backup.</p>
+        </div>
+        <button class="button small print-dialog-close" id="closeReturnFileButton" type="button" aria-label="Fechar janela do arquivo retorno">Fechar</button>
+      </div>
+      <div class="return-dropzone" id="returnDropZone" tabindex="0" role="button" aria-label="Selecionar ou arrastar o arquivo retorno Bradesco">
+        <strong>Clique para selecionar ou arraste o arquivo retorno</strong>
+        <span>Por ora só Bradesco (CNAB 240): retorno ou remessa. Nada é gravado.</span>
+      </div>
+      <input class="hidden" id="returnFileInput" type="file">
+      <p class="return-file-status" id="returnFileStatus" aria-live="polite">Nenhum arquivo selecionado.</p>
+      <div class="return-file-results hidden" id="returnFileResults"></div>
+      <div class="pdf-dialog-actions">
+        <button class="button small hidden" id="returnFileClearButton" type="button">Limpar leitura</button>
       </div>
     </div>
   </dialog>

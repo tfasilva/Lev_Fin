@@ -21,12 +21,42 @@ test("código de barras: retira espaços sem alterar dígitos nem ordem", () => 
   assert.equal(Core.cleanBarcode("123456"), "123456");
 });
 
-test("card do código de barras fica acima das Configurações e não grava", () => {
+test("código de barras sai da página: botão fixo abre janela e recolhe ao copiar", () => {
   const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
-  const barcode = html.indexOf('id="barcodeSection"');
-  const settings = html.indexOf('id="settingsDetails"');
-  assert.ok(barcode > -1 && settings > -1 && barcode < settings);
+  const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  // Não fica mais como card/painel no fluxo da página.
+  assert.doesNotMatch(html, /id="barcodeSection"/);
+  // Botões fixos + janelas.
+  assert.match(html, /class="quick-tools"/);
+  assert.match(html, /id="openBarcodeButton"[^>]*aria-controls="barcodeDialog"/);
+  assert.match(html, /<dialog[^>]*id="barcodeDialog"/);
   assert.match(html, /id="barcodeInput"/);
   assert.match(html, /id="barcodeOutput"[^>]*readonly/);
   assert.match(html, /id="barcodeCopyButton"/);
+  assert.match(html, /id="barcodeClearButton"/);
+  assert.match(html, /id="barcodeCount"/);
+  assert.match(html, /Não fica gravado no histórico nem no backup/);
+  // Fixo no canto, acessível no celular (alvo de toque) e fora da impressão.
+  assert.match(css, /\.quick-tools \{[^}]*position: fixed/);
+  assert.match(css, /\.quick-tool-button \{[^}]*min-height: 44px/);
+  assert.match(css, /@media print \{[\s\S]*\.quick-tools/);
+  // Abre a janela, foca o campo e, ao copiar, recolhe.
+  assert.match(app, /openBarcodeButton[\s\S]*openQuickDialog\(barcodeDialog\)/);
+  assert.match(app, /Copiado ✓[\s\S]*barcodeDialog\.close\(\)/);
+  assert.match(app, /Core\.cleanBarcode\(barcodeInput\.value\)/);
+});
+
+test("retorno Bradesco: botão fixo abre janela de leitura organizada", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  assert.match(html, /id="openReturnFileButton"[^>]*aria-controls="returnFileDialog"/);
+  assert.match(html, /<dialog[^>]*id="returnFileDialog"/);
+  assert.match(html, /id="returnDropZone"/);
+  assert.match(html, /id="returnFileInput" type="file"/);
+  assert.match(html, /id="returnFileResults"/);
+  // Selecionar/arrastar lê o CNAB 240 e organiza; nada é gravado.
+  assert.match(app, /returnDropZone\.addEventListener\("drop"/);
+  assert.match(app, /Core\.parseBradescoReturnFile\(text\)/);
+  assert.doesNotMatch(html, /Aguardando o arquivo de exemplo/);
 });

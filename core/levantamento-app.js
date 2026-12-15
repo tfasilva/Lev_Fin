@@ -4799,13 +4799,44 @@
           $("ocrStatus").textContent = "Importação cancelada.";
         });
 
-        /* Código de barras sem espaços: ferramenta rápida, não grava
-           em histórico/backup. Atualiza ao colar/digitar. */
+        /* Ferramentas rápidas fixas: código de barras e arquivo retorno.
+           Botões flutuantes fora do fluxo da página; cada um abre sua
+           janela e ela recolhe ao fechar. Nada grava em histórico/backup. */
+        const openQuickDialog = (dialog) => {
+          if (!dialog || dialog.open) return;
+          document.documentElement.classList.add("dialog-open");
+          document.body.classList.add("dialog-open");
+          dialog.showModal();
+        };
+        const bindQuickDialogClose = (dialog, closeButton) => {
+          if (!dialog) return;
+          if (closeButton) closeButton.addEventListener("click", () => dialog.close());
+          /* Clique no fundo (backdrop) também recolhe a janela. */
+          dialog.addEventListener("click", (event) => {
+            if (event.target === dialog) dialog.close();
+          });
+          dialog.addEventListener("close", () => {
+            document.documentElement.classList.remove("dialog-open");
+            document.body.classList.remove("dialog-open");
+          });
+        };
+
+        /* Código de barras sem espaços: digita/cola, copia limpo e a
+           janela recolhe. Atualiza ao colar/digitar. */
+        const barcodeDialog = $("barcodeDialog");
         const barcodeInput = $("barcodeInput");
         const barcodeOutput = $("barcodeOutput");
         const barcodeCount = $("barcodeCount");
         const barcodeCopyButton = $("barcodeCopyButton");
         const barcodeClearButton = $("barcodeClearButton");
+        bindQuickDialogClose(barcodeDialog, $("closeBarcodeButton"));
+        if ($("openBarcodeButton")) $("openBarcodeButton").addEventListener("click", () => {
+          openQuickDialog(barcodeDialog);
+          if (barcodeInput) {
+            barcodeInput.focus();
+            barcodeInput.select();
+          }
+        });
         if (barcodeInput && barcodeOutput) {
           const updateBarcode = () => {
             const cleaned = Core.cleanBarcode(barcodeInput.value);
@@ -4815,6 +4846,12 @@
             if (barcodeCopyButton) barcodeCopyButton.disabled = !cleaned;
           };
           barcodeInput.addEventListener("input", updateBarcode);
+          barcodeInput.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" && barcodeCopyButton && !barcodeCopyButton.disabled) {
+              event.preventDefault();
+              barcodeCopyButton.click();
+            }
+          });
           if (barcodeClearButton) barcodeClearButton.addEventListener("click", () => {
             barcodeInput.value = "";
             updateBarcode();
@@ -4834,9 +4871,176 @@
             }
             const original = barcodeCopyButton.textContent;
             barcodeCopyButton.textContent = "Copiado ✓";
-            setTimeout(() => { barcodeCopyButton.textContent = original; }, 1800);
+            notify("Código de barras copiado sem espaços.");
+            /* Copiou, recolhe a janela (o aviso fica visível acima
+               dos botões fixos). */
+            setTimeout(() => {
+              barcodeCopyButton.textContent = original;
+              if (barcodeDialog && barcodeDialog.open) barcodeDialog.close();
+            }, 450);
           });
           updateBarcode();
+        }
+
+        /* Arquivo retorno Bradesco (CNAB 240): selecionar ou arrastar lê
+           e organiza lançamento a lançamento, com ícones/cores por
+           situação, para conferir erro de processamento. É só leitura
+           de conferência: nada grava em lançamento/histórico/backup.
+           Arquivo de remessa (código 1) avisa que ainda não há
+           ocorrência do banco; retorno (código 2) mostra sucesso e
+           erro/rejeição com o motivo de cada ocorrência. */
+        const returnFileDialog = $("returnFileDialog");
+        const returnDropZone = $("returnDropZone");
+        const returnFileInput = $("returnFileInput");
+        const returnFileStatus = $("returnFileStatus");
+        const returnFileResults = $("returnFileResults");
+        const returnFileClearButton = $("returnFileClearButton");
+        bindQuickDialogClose(returnFileDialog, $("closeReturnFileButton"));
+        if ($("openReturnFileButton")) $("openReturnFileButton").addEventListener("click", () => {
+          openQuickDialog(returnFileDialog);
+          if (returnDropZone) returnDropZone.focus();
+        });
+        if (returnDropZone && returnFileInput && returnFileStatus) {
+          const formatReturnFileSize = (bytes) => {
+            if (!Number.isFinite(bytes) || bytes < 0) return "";
+            if (bytes < 1024) return `${bytes} B`;
+            if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(".", ",")} KB`;
+            return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+          };
+          const returnStatusVisual = {
+            sucesso: { icon: "✅", badge: "is-sucesso" },
+            erro: { icon: "⛔", badge: "is-erro" },
+            remessa: { icon: "📤", badge: "" },
+            "sem-ocorrencia": { icon: "⚠️", badge: "" }
+          };
+          const clearReturnReading = () => {
+            returnFileStatus.textContent = "Nenhum arquivo selecionado.";
+            if (returnFileResults) {
+              returnFileResults.innerHTML = "";
+              returnFileResults.classList.add("hidden");
+            }
+            if (returnFileClearButton) returnFileClearButton.classList.add("hidden");
+          };
+          const renderReturnReading = (reading) => {
+            if (!returnFileResults) return;
+            if (!reading.ok) {
+              returnFileResults.innerHTML =
+                `<div class="return-banner is-erro"><span class="return-banner-icon">⛔</span><div><strong>Não deu para ler este arquivo.</strong><br>${escapeHTML(reading.error)}</div></div>`;
+              returnFileResults.classList.remove("hidden");
+              return;
+            }
+            const totals = reading.totals;
+            const isRemessa = reading.kind === "remessa";
+            const bannerClass = totals.errorCount ? "is-erro" : isRemessa ? "is-remessa" : "is-ok";
+            const bannerIcon = totals.errorCount ? "⛔" : isRemessa ? "📤" : "✅";
+            const bannerTitle = totals.errorCount
+              ? `${totals.errorCount} lançamento(s) com erro/rejeição no processamento`
+              : isRemessa
+                ? "Arquivo de remessa — ainda sem retorno do banco"
+                : "Retorno processado sem erros";
+            const bannerText = isRemessa
+              ? "Este é o arquivo enviado ao banco (código 1 no header), ainda sem as ocorrências do retorno. Abaixo estão os lançamentos enviados; erro de processamento só aparece no arquivo retorno (código 2)."
+              : totals.errorCount
+                ? "Confira abaixo, em vermelho, o motivo de cada erro/rejeição. Nada foi gravado nos lançamentos."
+                : "Todos os lançamentos voltaram com ocorrência de sucesso. Nada foi gravado nos lançamentos.";
+            const summaryCard = (cls, icon, value, label) =>
+              `<div class="return-summary-card ${cls}"><span class="return-summary-icon">${icon}</span><strong>${escapeHTML(value)}</strong><span>${escapeHTML(label)}</span></div>`;
+            const cards = [
+              summaryCard("is-total", "🧾", `${totals.count} · ${formatCentsBR(totals.totalCents)}`, "Lançamentos no arquivo"),
+              totals.successCount ? summaryCard("is-sucesso", "✅", `${totals.successCount} · ${formatCentsBR(totals.successCents)}`, "Processados com sucesso") : "",
+              totals.errorCount ? summaryCard("is-erro", "⛔", `${totals.errorCount} · ${formatCentsBR(totals.errorCents)}`, "Com erro/rejeição") : "",
+              totals.pendingCount ? summaryCard("is-pendente", isRemessa ? "📤" : "⚠️",
+                `${totals.pendingCount} · ${formatCentsBR(totals.pendingCents)}`,
+                isRemessa ? "Enviados na remessa" : "Sem ocorrência — conferir") : ""
+            ].join("");
+            /* Erros primeiro: é o que ele abre o arquivo para ver. */
+            const ordered = [...reading.items].sort((a, b) =>
+              (a.status === "erro" ? 0 : 1) - (b.status === "erro" ? 0 : 1));
+            const itemsHtml = ordered.map((item) => {
+              const visual = returnStatusVisual[item.status] || returnStatusVisual.remessa;
+              const meta = [
+                `🏷️ ${item.typeLabel}${item.formLabel ? ` · ${item.formLabel}` : ""}`,
+                item.dueDate ? `📅 Vencimento ${Core.dateBR(item.dueDate)}` : "",
+                item.paymentDate && item.paymentDate !== item.dueDate ? `💸 Pagamento ${Core.dateBR(item.paymentDate)}` : "",
+                item.documentRef ? `🔖 ${item.documentRef}` : "",
+                item.lot ? `Lote ${item.lot}` : ""
+              ].filter(Boolean).map((part) => `<span>${escapeHTML(part)}</span>`).join("");
+              const occurrences = item.occurrences.length
+                ? `<ul class="return-occurrences">${item.occurrences.map((occ) =>
+                    `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
+                : "";
+              return `<article class="return-item is-${escapeHTML(item.status)}">
+                <div class="return-item-head">
+                  <span class="return-item-name">${escapeHTML(item.name || "Favorecido não informado")}</span>
+                  <span class="return-item-amount">${escapeHTML(formatCentsBR(item.amountCents))}</span>
+                </div>
+                <div><span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span></div>
+                <div class="return-item-meta">${meta}</div>
+                ${occurrences}
+              </article>`;
+            }).join("");
+            const warnings = reading.warnings.filter((warning) =>
+              !warning.startsWith("Este arquivo é a remessa"));
+            const warningsHtml = warnings.length
+              ? `<ul class="return-warnings">${warnings.map((warning) => `<li>⚠️ ${escapeHTML(warning)}</li>`).join("")}</ul>`
+              : "";
+            returnFileResults.innerHTML = `
+              <div class="return-banner ${bannerClass}"><span class="return-banner-icon">${bannerIcon}</span>
+                <div><strong>${escapeHTML(bannerTitle)}</strong><br>${escapeHTML(bannerText)}</div></div>
+              <div class="return-summary">${cards}</div>
+              <div class="return-items">${itemsHtml}</div>
+              ${warningsHtml}`;
+            returnFileResults.classList.remove("hidden");
+          };
+          const readReturnFile = async (file) => {
+            if (!file) { clearReturnReading(); return; }
+            const size = formatReturnFileSize(file.size);
+            returnFileStatus.textContent = `Lendo ${file.name}${size ? ` (${size})` : ""}…`;
+            if (returnFileClearButton) returnFileClearButton.classList.remove("hidden");
+            try {
+              /* CNAB vem em Windows-1252 (acentos); UTF-8 também é
+                 aceito porque os campos posicionais são ASCII. */
+              const buffer = await file.arrayBuffer();
+              let text;
+              try { text = new TextDecoder("windows-1252").decode(buffer); }
+              catch (_) { text = new TextDecoder().decode(buffer); }
+              const reading = Core.parseBradescoReturnFile(text);
+              returnFileStatus.textContent = reading.ok
+                ? `${file.name}${size ? ` (${size})` : ""} — ${reading.kindLabel} Bradesco${reading.generatedDate ? ` de ${Core.dateBR(reading.generatedDate)}` : ""}, ${reading.totals.count} lançamento(s). Leitura de conferência, nada gravado.`
+                : `${file.name}${size ? ` (${size})` : ""} — não foi possível ler como retorno Bradesco.`;
+              renderReturnReading(reading);
+            } catch (error) {
+              returnFileStatus.textContent = "Não foi possível abrir este arquivo no navegador. Tente selecionar de novo.";
+              renderReturnReading({ ok: false, error: "O navegador não conseguiu ler o arquivo selecionado." });
+            }
+          };
+          returnDropZone.addEventListener("click", () => returnFileInput.click());
+          returnDropZone.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              returnFileInput.click();
+            }
+          });
+          returnFileInput.addEventListener("change", () => {
+            readReturnFile(returnFileInput.files && returnFileInput.files[0]);
+          });
+          ["dragenter", "dragover"].forEach((name) => returnDropZone.addEventListener(name, (event) => {
+            event.preventDefault();
+            returnDropZone.classList.add("is-dragover");
+          }));
+          ["dragleave", "drop"].forEach((name) => returnDropZone.addEventListener(name, (event) => {
+            event.preventDefault();
+            returnDropZone.classList.remove("is-dragover");
+          }));
+          returnDropZone.addEventListener("drop", (event) => {
+            const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+            readReturnFile(file || null);
+          });
+          if (returnFileClearButton) returnFileClearButton.addEventListener("click", () => {
+            returnFileInput.value = "";
+            clearReturnReading();
+            returnDropZone.focus();
+          });
         }
 
         $("newReportButton").addEventListener("click", startNewReport);
