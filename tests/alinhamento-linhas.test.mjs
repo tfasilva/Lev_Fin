@@ -5,17 +5,18 @@ import { readFileSync } from "node:fs";
 const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
 const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
 
-test("subtotais agrupados no fim do dia, sem quebrar entre lançamentos", () => {
-  // Uma faixa de subtotais por dia, renderizada só na última linha
-  // do dia — nada de subtotal entre lançamentos do mesmo dia.
-  assert.ok(app.includes("dateSubtotalGroups"));
-  assert.ok(app.includes("const subtotalRowHtml = isLastOfDate ?"));
-  assert.ok(app.includes('class="payment-subtotal-method-item" data-subtotal-key='));
-  assert.ok(!app.includes("isLastOfMethod"));
-  // Atualização ao vivo do subtotal segue a mesma chave do grupo.
+test("subtotal fecha cada grupo, sem quebrar entre lançamentos do mesmo grupo", () => {
+  // Separação por situação + método/remessa restaurada (15/12/2026):
+  // a linha de subtotal vem ao fim de cada grupo, não numa faixa
+  // única no fim do dia; dentro do grupo as linhas são contínuas.
+  assert.ok(app.includes("function paymentGroupKey(payment)"));
+  assert.ok(app.includes("const subtotalRowHtml = isLastOfGroup ?"));
+  assert.ok(!app.includes("dateSubtotalGroups"));
+  assert.ok(!app.includes("const subtotalRowHtml = isLastOfDate ?"));
+  // Atualização ao vivo do subtotal usa a mesma chave do grupo.
   assert.ok(app.includes('querySelectorAll(".payment-subtotal-method-item[data-subtotal-key]")'));
-  assert.ok(app.includes("remType + manualTypeSuffix(payment)"));
-  // Faixa única que quebra em telas estreitas sem desalinhar.
+  assert.ok(app.includes("const key = paymentGroupKey(payment);"));
+  // Linha de subtotal quebra em telas estreitas sem desalinhar.
   assert.match(css, /\.payment-subtotal-method-content \{[^}]*flex-wrap: wrap;/s);
   assert.match(css, /\.payment-subtotal-method-item \{[^}]*white-space: nowrap;/s);
 });

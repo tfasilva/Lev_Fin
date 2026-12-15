@@ -2513,11 +2513,16 @@ select.remittance-type-select.is-pending-method option,
 .detail-fields { display: grid; gap: 6px; }
 .detail-fields input { width: 100%; }
 
-/* Espaçamento e alinhamento das linhas de lançamento: mesma régua em
-   todas as colunas e linhas do mesmo dia — padding único nas células,
-   controles com a mesma altura e baseline, Fornecedor e Histórico lado
-   a lado, método/remessa numa fileira só. Sem quebra entre um
-   lançamento e outro. */
+/* Espaçamento e alinhamento das linhas de lançamento — régua única
+   (15/12/2026). Causa do desalinhamento: regras duplicadas e
+   conflitantes ao longo do arquivo (padding da célula em três
+   lugares, .remittance-cell como flex direto no <td> — o que tira
+   a célula do fluxo da tabela e ignora o vertical-align —,
+   vencimento/valor com max-width menor que a coluna e botões de
+   ação de 40px mandando na altura contra controles de 36px).
+   Este bloco é a definição que vale: mesma altura, mesmo padding e
+   mesma largura de caixa em todas as colunas e linhas do dia, sem
+   quebra entre um lançamento e outro do mesmo grupo. */
 #paymentRows tr[data-payment] > td,
 #receiptRows tr[data-receipt] > td {
   padding: 6px 4px;
@@ -2528,9 +2533,11 @@ select.remittance-type-select.is-pending-method option,
 #receiptRows tr[data-receipt] input:not(.confirm-checkbox),
 #receiptRows tr[data-receipt] select {
   width: 100%;
+  max-width: none;
   height: var(--control-height);
   min-height: var(--control-height);
   box-sizing: border-box;
+  margin: 0;
 }
 .detail-fields {
   display: grid;
@@ -2538,15 +2545,33 @@ select.remittance-type-select.is-pending-method option,
   gap: 6px;
   align-items: center;
 }
-#paymentRows .remittance-cell {
+/* A célula continua célula da tabela; quem alinha lado a lado é a
+   fileira interna, com a mesma altura dos demais controles. */
+#paymentRows td.remittance-cell {
+  display: table-cell;
+  height: auto;
+  min-height: 0;
+  vertical-align: middle;
+}
+#paymentRows .remittance-fields {
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  height: var(--control-height);
 }
-#paymentRows .remittance-cell select { flex: 1 1 150px; min-width: 148px; }
-#paymentRows .remittance-cell select.manual-type-select { flex: 0 0 132px; min-width: 132px; }
+#paymentRows .remittance-cell select { flex: 1 1 0; min-width: 0; }
+#paymentRows .remittance-cell select.manual-type-select { flex: 0 0 132px; min-width: 0; }
 #paymentRows .remittance-cell input[type="date"] { flex: 0 0 132px; width: 132px; }
+/* Pago/Autorizado: o texto ocupa a mesma fileira/caixa do método,
+   para a coluna não "pular" entre uma linha e outra. */
+#paymentRows .remittance-cell .remittance-not-needed {
+  flex: 1 1 auto;
+  width: 100%;
+  height: var(--control-height);
+  min-height: var(--control-height);
+}
 /* Sem data (Pendente/manual): o espaço da data fica reservado e
    invisível, para a caixa do método ter a mesma largura e alinhar
    com a das linhas Remessa do mesmo dia. */
@@ -2558,6 +2583,14 @@ select.remittance-type-select.is-pending-method option,
   align-items: center;
   justify-content: center;
   gap: 6px;
+  height: var(--control-height);
+}
+/* Ações na mesma altura dos controles: a linha não fica mais alta
+   por causa dos botões (no celular o alvo de toque volta a 40px). */
+#paymentRows .action-btn-sm,
+#receiptRows .action-btn-sm {
+  width: var(--control-height);
+  height: var(--control-height);
 }
 @media (max-width: 1100px) {
   #paymentRows tr[data-payment], #receiptRows tr[data-receipt] {
@@ -2567,12 +2600,16 @@ select.remittance-type-select.is-pending-method option,
   #paymentRows tr[data-payment] > td,
   #receiptRows tr[data-receipt] > td { padding: 0; }
   .detail-fields { grid-template-columns: 1fr; gap: 8px; }
-  #paymentRows .remittance-cell { flex-wrap: wrap; }
+  #paymentRows .remittance-fields { flex-wrap: wrap; height: auto; }
   #paymentRows .remittance-cell input[type="date"] { flex: 1 1 150px; width: auto; }
   #paymentRows .remittance-cell input[type="date"].hidden { display: none; }
+  #paymentRows .action-btn-sm,
+  #receiptRows .action-btn-sm {
+    width: var(--touch-height);
+    height: var(--touch-height);
+  }
   .payment-subtotal-method-content { justify-content: flex-start; }
 }
-
 
 /* Etapa 3: origem externa (gestão) — só aparece no hospedeiro gestão. */
 .external-seed-info {
