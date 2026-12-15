@@ -1299,14 +1299,14 @@
 
 
   /* Bancos de remessa/retorno (15/12/2026): o botão é genérico
-     ("Remessa|Retorno") e o banco é detectado automaticamente pelo
-     código nas posições 1–3 do header CNAB; a caixa dentro da
+     ("Remessa | Retorno") e o banco é detectado automaticamente pelo
+     código nas posições 1–3 do header CNAB; o botão Banco dentro da
      janela permite escolher manualmente como alternativa/confirmação.
      Hoje só o Bradesco tem leitura mapeada (CNAB 240 acima). Para
      cadastrar outro banco depois: mapear o layout DELE a partir de
      arquivos reais, escrever o parser próprio e adicionar uma
-     entrada aqui com mapped: true e parse apontando para ele — a
-     caixa de seleção é montada deste registro e passa a mostrá-lo.
+     entrada aqui com mapped: true e parse apontando para ele — o
+     botão Banco é montado deste registro e passa a mostrá-lo.
      Nunca apontar o parser de um banco para outro nem marcar como
      mapeado sem leitura conferida: banco não mapeado não lê arquivo. */
   const REMESSA_RETORNO_BANKS = [

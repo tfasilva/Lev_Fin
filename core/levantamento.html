@@ -479,40 +479,76 @@
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">
         <div>
-          <h3 id="returnFileTitle">📄 Remessa|Retorno</h3>
-          <p>Selecione ou arraste um ou vários arquivos de remessa/retorno de uma vez: o banco é detectado automaticamente em cada arquivo e cada um aparece identificado e separado na visualização, com seus totais e erros e a leitura confere, lançamento a lançamento, se houve erro no processamento. Se preferir, escolha o banco manualmente na caixa abaixo. Por ora só o Bradesco (CNAB 240) tem leitura mapeada; se o arquivo for de outro banco, a janela avisa sem fingir leitura, e outros bancos entram quando o layout deles for mapeado. A leitura é de conferência e nada é gravado sozinho: se achar a parcela no levantamento, o botão de sincronizar pede a sua confirmação antes de baixar.</p>
+          <h3 id="returnFileTitle">📄 Remessa | Retorno</h3>
+          <p class="return-file-intro">Selecione ou arraste um ou vários arquivos: o banco é detectado pelo arquivo e nada é gravado sem a sua confirmação.
+            <span class="return-help" id="returnHelp">
+              <button class="return-help-button" id="returnHelpButton" type="button" aria-label="Mais informações sobre remessa e retorno" aria-expanded="false" aria-controls="returnHelpPopover">?</button>
+              <span class="return-help-popover hidden" id="returnHelpPopover" role="note">
+                <strong>Como funciona</strong>
+                <span>Cada arquivo aparece identificado e separado na visualização, com seus totais e erros, e a leitura confere, lançamento a lançamento, se houve erro no processamento.</span>
+                <span>O banco é detectado automaticamente pelo código no arquivo; se preferir, escolha manualmente no botão <strong>Banco</strong>. Por ora só o Bradesco (CNAB 240) tem leitura mapeada: arquivo de outro banco é avisado sem fingir leitura, e outros bancos entram quando o layout deles for mapeado.</span>
+                <span>A leitura é de conferência e nada é gravado sozinho. Lendo a <strong>remessa</strong>, a parcela sai do Pendente e o sincronizar seleciona Remessa com a data da remessa igual ao vencimento. No <strong>retorno</strong>, o sincronizar valida o Pago (inclusão aceita entra como Autorizado). Títulos DDA aparecem em faixa própria, sem contar como pago. Sempre mostrando o que muda e só gravando com a sua confirmação.</span>
+                <span>Nos botões ao lado você escolhe a <strong>Visualização</strong> (Cards sintética ou Lista analítica), a ordem do <strong>Vencimento</strong> (menor → maior ou maior → menor; a leitura abre do menor para o maior) e o <strong>Filtro</strong> por vencimento.</span>
+              </span>
+            </span>
+          </p>
         </div>
         <button class="button small print-dialog-close" id="closeReturnFileButton" type="button" aria-label="Fechar janela de remessa e retorno">Fechar</button>
       </div>
-      <div class="field return-bank-field">
-        <label for="returnBankSelect">🏦 Banco</label>
-        <select id="returnBankSelect">
-          <option value="auto" selected>Automático — detectar pelo arquivo</option>
-          <option value="bradesco">Bradesco (237) — CNAB 240</option>
-          <option value="" disabled>Outros bancos — em breve, quando o layout for mapeado</option>
-        </select>
-        <span class="return-bank-hint" id="returnBankHint">Automático: o banco é detectado pelo código no arquivo. Por ora, só o Bradesco tem leitura mapeada; banco detectado sem layout mapeado não é lido.</span>
+      <!-- Quatro botões em linha: Banco, Visualização, Vencimento e
+           Filtro. Clicar abre as opções; a escolhida fica no botão. -->
+      <div class="return-controls">
+        <div class="return-menu" data-return-menu="bank">
+          <button class="button small return-menu-button" id="returnBankMenuButton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="returnBankMenu" title="Banco: automático (detectar pelo arquivo) ou escolha manual">
+            <span class="return-menu-label">🏦 Banco</span>
+            <span class="return-menu-value" id="returnBankMenuValue">Automático</span>
+            <span class="return-menu-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="return-menu-list hidden" id="returnBankMenu" role="menu" aria-label="Escolher o banco">
+            <button class="return-menu-option" type="button" role="menuitemradio" aria-checked="true" data-return-bank="auto">✓ Automático — detectar pelo arquivo</button>
+            <button class="return-menu-option" type="button" role="menuitemradio" aria-checked="false" data-return-bank="bradesco">Bradesco (237) — CNAB 240</button>
+            <button class="return-menu-option" type="button" role="menuitemradio" aria-checked="false" disabled>Outros bancos — em breve, quando o layout for mapeado</button>
+          </div>
+        </div>
+        <div class="return-menu" data-return-menu="view">
+          <button class="button small return-menu-button" id="returnViewMenuButton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="returnViewMenu" title="Visualização: Cards (sintética) ou Lista (analítica)">
+            <span class="return-menu-label">👁️ Visualização</span>
+            <span class="return-menu-value" id="returnViewMenuValue">🗂️ Cards</span>
+            <span class="return-menu-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="return-menu-list hidden" id="returnViewMenu" role="menu" aria-label="Escolher a visualização">
+            <button class="return-menu-option" type="button" role="menuitemradio" aria-checked="true" data-return-view="cards">✓ 🗂️ Cards (sintética)</button>
+            <button class="return-menu-option" type="button" role="menuitemradio" aria-checked="false" data-return-view="list">☰ Lista (analítica)</button>
+          </div>
+        </div>
+        <div class="return-menu" data-return-menu="due">
+          <button class="button small return-menu-button" id="returnDueMenuButton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="returnDueMenu" title="Vencimento: ordenar do menor para o maior ou do maior para o menor">
+            <span class="return-menu-label">📅 Vencimento</span>
+            <span class="return-menu-value" id="returnDueMenuValue">↑ Menor → maior</span>
+            <span class="return-menu-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="return-menu-list hidden" id="returnDueMenu" role="menu" aria-label="Ordenar por vencimento">
+            <button class="return-menu-option" type="button" role="menuitemradio" aria-checked="true" data-return-due-sort="asc">✓ ↑ Menor → maior</button>
+            <button class="return-menu-option" type="button" role="menuitemradio" aria-checked="false" data-return-due-sort="desc">↓ Maior → menor</button>
+          </div>
+        </div>
+        <div class="return-menu" data-return-menu="filter">
+          <button class="button small return-menu-button" id="returnFilterMenuButton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="returnFilterMenu" title="Filtro: todos os vencimentos ou um vencimento específico">
+            <span class="return-menu-label">🔎 Filtro</span>
+            <span class="return-menu-value" id="returnFilterMenuValue">Todos</span>
+            <span class="return-menu-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="return-menu-list return-menu-list-end hidden" id="returnFilterMenu" role="menu" aria-label="Filtrar por vencimento">
+            <button class="return-menu-option" type="button" role="menuitemradio" aria-checked="true" data-return-due-filter="">✓ Todos os vencimentos</button>
+          </div>
+        </div>
       </div>
       <div class="return-dropzone" id="returnDropZone" tabindex="0" role="button" aria-label="Selecionar ou arrastar um ou vários arquivos de remessa ou retorno">
         <strong>Clique para selecionar ou arraste um ou vários arquivos de remessa/retorno</strong>
-        <span id="returnDropZoneHint">O banco é detectado pelo arquivo (por ora, leitura mapeada só do Bradesco, CNAB 240): remessa, retorno ou títulos DDA. Leitura de conferência; baixa só com a sua confirmação no botão de sincronizar.</span>
+        <span id="returnDropZoneHint">Remessa, retorno ou títulos DDA · leitura de conferência; baixa só com a sua confirmação.</span>
       </div>
       <input class="hidden" id="returnFileInput" type="file" multiple>
       <p class="return-file-status" id="returnFileStatus" aria-live="polite">Nenhum arquivo selecionado.</p>
-      <div class="return-view-toggle" role="group" aria-label="Forma de visualização da leitura">
-        <span>Visualização:</span>
-        <button class="button small is-active" id="returnViewCardsButton" type="button" aria-pressed="true">🗂️ Cards (sintética)</button>
-        <button class="button small" id="returnViewListButton" type="button" aria-pressed="false">☰ Lista (analítica)</button>
-      </div>
-      <div class="return-view-toggle" role="group" aria-label="Ordenar e filtrar por vencimento">
-        <span>Vencimento:</span>
-        <button class="button small is-active" id="returnDueAscButton" type="button" aria-pressed="true" title="Menor vencimento primeiro">↑ Menor → maior</button>
-        <button class="button small" id="returnDueDescButton" type="button" aria-pressed="false" title="Maior vencimento primeiro">↓ Maior → menor</button>
-        <label for="returnDueFilterSelect">Filtrar:</label>
-        <select id="returnDueFilterSelect">
-          <option value="">Todos os vencimentos</option>
-        </select>
-      </div>
       <div class="return-file-results hidden" id="returnFileResults"></div>
       <div class="pdf-dialog-actions">
         <button class="button small hidden" id="returnFileClearButton" type="button">Limpar leitura</button>

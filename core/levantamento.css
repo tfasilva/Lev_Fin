@@ -488,13 +488,83 @@
       min-height: var(--control-height);
     }
     .barcode-count { color: var(--muted); font-size: 13px; white-space: nowrap; margin-right: auto; }
-    /* Remessa|Retorno: detecção automática do banco e caixa de escolha manual (caixa
-       montada do registro de bancos do núcleo) e área de
-       selecionar/arrastar o arquivo. */
-    .return-bank-field { display: grid; gap: 6px; margin-bottom: 14px; }
-    .return-bank-field label { font-weight: 700; }
-    .return-bank-field select { width: 100%; box-sizing: border-box; }
-    .return-bank-hint { color: var(--muted); font-size: 12.5px; }
+    /* Remessa | Retorno: frase curta com o principal e o restante no
+       pop-up do "?" (mouse, toque e teclado); abaixo, os quatro
+       botões em linha — Banco, Visualização, Vencimento e Filtro —
+       cada um abrindo suas opções ao clicar. */
+    .return-file-intro { position: relative; margin: 4px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+    .return-help { display: inline-block; vertical-align: middle; margin-left: 2px; }
+    .return-help-button {
+      display: inline-grid; place-items: center;
+      width: 20px; height: 20px; padding: 0;
+      border: 1.5px solid var(--blue); border-radius: 50%;
+      background: var(--blue-pale); color: var(--blue-badge-text);
+      font-size: 12px; font-weight: 800; line-height: 1; cursor: pointer;
+    }
+    .return-help-button:hover, .return-help-button:focus-visible {
+      background: var(--blue); color: #ffffff;
+      outline: 2px solid var(--focus-ring); outline-offset: 2px;
+    }
+    .return-help-popover {
+      position: absolute; left: 0; top: calc(100% + 8px); z-index: 40;
+      display: grid; gap: 8px;
+      width: min(460px, 100%);
+      padding: 12px 14px;
+      border: 1px solid var(--blue); border-radius: var(--radius);
+      background: var(--paper); color: var(--ink);
+      box-shadow: var(--shadow-lg);
+      font-size: 13px; line-height: 1.5; text-align: left;
+    }
+    .return-help-popover.hidden { display: none; }
+    .return-controls {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px; margin-bottom: 14px;
+    }
+    .return-menu { position: relative; min-width: 0; }
+    .return-menu-button {
+      display: grid; grid-template-columns: 1fr auto; align-items: center;
+      column-gap: 6px; width: 100%; min-height: 44px; height: 100%;
+      padding: 6px 10px; text-align: left; line-height: 1.25;
+      border: 1px solid var(--line); border-radius: var(--radius);
+      background: var(--paper); color: var(--ink);
+    }
+    .return-menu-button:hover, .return-menu-button[aria-expanded="true"] {
+      border-color: var(--green); background: var(--green-pale);
+    }
+    .return-menu-button:focus-visible {
+      outline: 2px solid var(--focus-ring); outline-offset: 2px;
+    }
+    .return-menu-label {
+      grid-column: 1; color: var(--muted); font-size: 11px; font-weight: 800;
+      letter-spacing: .02em; text-transform: uppercase; white-space: nowrap;
+      overflow: hidden; text-overflow: ellipsis;
+    }
+    .return-menu-value {
+      grid-column: 1; font-size: 13px; font-weight: 700; white-space: nowrap;
+      overflow: hidden; text-overflow: ellipsis;
+    }
+    .return-menu-chevron { grid-column: 2; grid-row: 1 / span 2; color: var(--muted); font-size: 14px; }
+    .return-menu-list {
+      position: absolute; left: 0; top: calc(100% + 6px); z-index: 40;
+      display: grid; gap: 2px; min-width: min(280px, calc(100vw - 48px));
+      max-height: min(320px, 60dvh); overflow: auto;
+      padding: 6px; border: 1px solid var(--line); border-radius: var(--radius);
+      background: var(--paper); box-shadow: var(--shadow-lg);
+    }
+    .return-menu-list.hidden { display: none; }
+    .return-menu-list-end { left: auto; right: 0; }
+    .return-menu-option {
+      display: block; width: 100%; min-height: 40px; padding: 8px 10px;
+      border: 0; border-radius: var(--radius-sm);
+      background: transparent; color: var(--ink);
+      font-size: 13.5px; font-weight: 600; text-align: left; cursor: pointer;
+      white-space: nowrap;
+    }
+    .return-menu-option:hover:not(:disabled), .return-menu-option:focus-visible {
+      background: var(--green-pale); outline: 2px solid var(--focus-ring); outline-offset: -2px;
+    }
+    .return-menu-option[aria-checked="true"] { color: var(--green-badge-text); font-weight: 800; }
+    .return-menu-option:disabled { color: var(--muted); cursor: not-allowed; white-space: normal; }
     .return-dropzone {
       display: grid;
       gap: 4px;
@@ -536,15 +606,8 @@
     .return-file-name { font-size: 15px; overflow-wrap: anywhere; }
     .return-file-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12.5px; }
     .return-banner.is-info { background: var(--blue-pale); border-color: var(--blue); }
-    /* Alternância Cards (sintética) / Lista (analítica). */
-    .return-view-toggle {
-      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-      margin-top: 12px; color: var(--muted); font-size: 12.5px; font-weight: 700;
-    }
-    .return-view-toggle .button { min-height: 36px; }
-    .return-view-toggle .button.is-active {
-      background: var(--primary-bg); border-color: var(--primary-bg); color: var(--on-primary);
-    }
+    /* Visualização Cards/Lista, vencimento e filtro vivem nos
+       botões em linha (.return-controls) no topo da janela. */
     /* Lista analítica: colunas alinhadas, rola na horizontal no
        celular sem espremer valor/datas. */
     .return-list-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
@@ -573,8 +636,7 @@
     .return-list tr.is-sem-ocorrencia td:first-child { box-shadow: inset 4px 0 0 var(--amber); }
     .return-list tr.is-dda td:first-child { box-shadow: inset 4px 0 0 var(--blue); }
     .return-list .return-sync { margin-top: 6px; }
-    /* Separação por vencimento (cards e lista) e filtro/ordenação. */
-    .return-view-toggle select { width: auto; min-height: 36px; }
+    /* Separação por vencimento (cards e lista). */
     .return-due-group-head {
       display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
       padding: 8px 12px; border-radius: var(--radius);
@@ -655,7 +717,15 @@
          confortável (40px de altura mínima). */
       .quick-tool-button { height: 40px; min-height: 40px; padding: 4px 10px; font-size: 10.5px; max-width: calc(100vw - 24px); }
       .barcode-actions .button { min-height: var(--touch-height); }
-      .return-bank-field select { min-height: var(--touch-height); }
+      /* Celular: os quatro botões em 2 x 2, toque confortável e
+         menus/pop-up sem sair da tela. */
+      .return-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .return-menu-button { min-height: 48px; }
+      .return-menu-option { min-height: var(--touch-height); white-space: normal; }
+      .return-help-button { width: 24px; height: 24px; font-size: 13px; }
+      .return-help-popover { width: 100%; }
+      /* Menus da coluna da direita abrem alinhados à direita. */
+      .return-menu:nth-child(even) .return-menu-list { left: auto; right: 0; }
     }
     @media print {
       .quick-tools, .quick-tool-dialog { display: none !important; }
