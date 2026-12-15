@@ -66,7 +66,7 @@ test("lançamento manual indica - Por Pix ou - Por Boleto e agrupa separado", ()
   // Grupo do WhatsApp e subtotal da tela respeitam a distinção.
   assert.match(app, /manualTypeSuffix\(payment\)\}_\$\{remittanceDate\}/);
   assert.match(app, /methodConfig\.label \+ manualTypeSuffix\(payment\)/);
-  assert.match(app, /remType \+ manualTypeSuffix\(payment\)/);
+  assert.match(app, /type\}\$\{manualTypeSuffix\(payment\)\}/);
   // Cartão em imagem usa o mesmo sufixo.
   assert.match(app, /methodConfig\.label\.replace\(\/\^\\S\+\\s\+\/, ""\) \+ manualTypeSuffix\(payment\)/);
 });

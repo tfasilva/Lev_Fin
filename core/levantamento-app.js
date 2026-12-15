@@ -1003,6 +1003,18 @@
         return `${base}${date ? ` - ${dateShort(date)}` : ""}`;
       }
 
+      /* Grupo da tela: dia + situação + método no banco (+ Pix/Boleto
+         do manual, + data da remessa quando o método pede data).
+         É a mesma separação do WhatsApp/PDF: cada grupo fecha com a
+         sua linha de subtotal, separando do grupo seguinte. */
+      function paymentGroupKey(payment) {
+        const date = payment.dueDate || "";
+        if (!statusRequiresRemittance(payment.status)) return `${date}__${payment.status}__none`;
+        const type = paymentRemittanceType(payment) || "";
+        const remDate = methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
+        return `${date}__${payment.status}__${type}${manualTypeSuffix(payment)}__${remDate}`;
+      }
+
       /* Salvamento automático do rascunho (histórico só ao clicar em Salvar) */
       function scheduleAutoSave() {
         clearTimeout(state.autoSaveTimer);
@@ -2046,13 +2058,14 @@
           if (remOrder !== 0) return remOrder;
           const manualOrder = manualTypeSuffix(a).localeCompare(manualTypeSuffix(b));
           if (manualOrder !== 0) return manualOrder;
+          const remDateOrder = paymentRemittanceDate(a).localeCompare(paymentRemittanceDate(b));
+          if (remDateOrder !== 0) return remDateOrder;
           return sortRows(a, b, state.paymentSort);
         });
 
         const dateTotals = new Map();
         const dateByStatus = new Map();
         const dateMethodTotals = new Map();
-        const dateSubtotalGroups = new Map();
 
         paymentsToRender.forEach((payment) => {
           const date = payment.dueDate || "";
@@ -2063,19 +2076,9 @@
           const sid = getStatusConfig(payment.status).id;
           statusMap[sid] = (statusMap[sid] || 0) + amount;
 
-          // Chave de subtotal por dia + situação + método no banco
-          const remType = paymentRemittanceType(payment) || "";
-          const isRemReq = statusRequiresRemittance(payment.status);
-          const methodKey = `${date}__${payment.status}__${isRemReq ? remType + manualTypeSuffix(payment) : "none"}`;
+          // Subtotal por grupo: dia + situação + método/remessa
+          const methodKey = paymentGroupKey(payment);
           dateMethodTotals.set(methodKey, (dateMethodTotals.get(methodKey) || 0) + amount);
-          if (!dateSubtotalGroups.has(date)) dateSubtotalGroups.set(date, []);
-          const groups = dateSubtotalGroups.get(date);
-          if (!groups.some((g) => g.key === methodKey)) {
-            const label = isRemReq
-              ? `${getStatusConfig(payment.status).label} - ${remittanceLabel(payment)}`
-              : `${getStatusConfig(payment.status).label}`;
-            groups.push({ key: methodKey, label });
-          }
         });
 
         $("paymentRows").innerHTML = paymentsToRender.map((payment, index) => {
@@ -2096,18 +2099,23 @@
               <th class="col-title">Ações</th>
             </tr>` : "";
           const isLastOfDate = index === paymentsToRender.length - 1 || paymentsToRender[index + 1].dueDate !== payment.dueDate;
-          /* Subtotais agrupados no fim do dia, numa faixa só: nada de
-             linha de subtotal quebrando entre lançamentos do mesmo
-             dia — as linhas ficam contínuas e alinhadas. */
-          const subtotalRowHtml = isLastOfDate ? `
+          /* Separação por situação + método/remessa (como era antes
+             do ajuste de alinhamento): cada grupo fecha com a sua
+             linha de subtotal, que separa do grupo seguinte. Dentro
+             do grupo as linhas seguem contínuas e alinhadas, sem
+             quebra entre lançamentos do mesmo grupo. */
+          const currentGroupKey = paymentGroupKey(payment);
+          const nextPayment = index < paymentsToRender.length - 1 ? paymentsToRender[index + 1] : null;
+          const isLastOfGroup = !nextPayment || paymentGroupKey(nextPayment) !== currentGroupKey;
+          const subtotalLabelText = needsRemittance ? `${statusCfg.label} - ${remittanceLabel(payment)}` : `${statusCfg.label}`;
+          const subtotalRowHtml = isLastOfGroup ? `
             <tr class="payment-subtotal-method-row">
               <td colspan="6">
                 <div class="payment-subtotal-method-content">
-                  ${(dateSubtotalGroups.get(payment.dueDate || "") || []).map((g) => `
-                  <span class="payment-subtotal-method-item" data-subtotal-key="${escapeHTML(g.key)}">
-                    <span>↳ Subtotal (${escapeHTML(g.label)}):</span>
-                    <strong>${formatCurrencyBR(dateMethodTotals.get(g.key) || 0)}</strong>
-                  </span>`).join("")}
+                  <span class="payment-subtotal-method-item" data-subtotal-key="${escapeHTML(currentGroupKey)}">
+                    <span>↳ Subtotal (${escapeHTML(subtotalLabelText)}):</span>
+                    <strong>${formatCurrencyBR(dateMethodTotals.get(currentGroupKey) || 0)}</strong>
+                  </span>
                 </div>
               </td>
             </tr>` : "";
@@ -2141,6 +2149,7 @@
                 </select>
               </td>
               <td class="${remClass}" data-label="Método / Remessa">
+                <div class="remittance-fields">
                 ${!needsRemittance ? `<span class="remittance-not-needed">${escapeHTML(statusCfg.label)} (não se aplica)</span>` : `
                 <select aria-label="Método bancário" data-field="remittanceType" class="remittance-type-select${isPendingMethod(remType) ? " is-pending-method" : ""}"${isPendingMethod(remType) ? ' title="Método pendente: selecione Remessa, Pix ou Boleto"' : ""}>
                   ${remittanceOptionsHTML(remType, true)}
@@ -2151,6 +2160,7 @@
                   <option value="PIX"${payment.manualType === "PIX" ? " selected" : ""}>PIX</option>
                 </select>` : ""}
                 <input aria-label="Data da remessa" type="date" data-field="remittanceDate" value="${escapeHTML(paymentRemittanceDate(payment))}"${hidesDate ? ' class="hidden"' : ""}>`}
+                </div>
               </td>
               <td class="col-center">
                 <div class="row-actions">
@@ -2281,9 +2291,7 @@
         });
         const methodTotals = new Map();
         payments.forEach((payment) => {
-          const remType = paymentRemittanceType(payment) || "";
-          const isRemReq = statusRequiresRemittance(payment.status);
-          const key = `${payment.dueDate || ""}__${payment.status}__${isRemReq ? remType + manualTypeSuffix(payment) : "none"}`;
+          const key = paymentGroupKey(payment);
           methodTotals.set(key, (methodTotals.get(key) || 0) + Core.amountCentsOf(payment));
         });
         $("paymentRows").querySelectorAll(".payment-subtotal-method-item[data-subtotal-key]").forEach((subRow) => {
