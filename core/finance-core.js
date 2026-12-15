@@ -531,27 +531,93 @@
 
   /* Chave de duplicidade do OCR: mesma data, mesmo valor em centavos e
      mesma descrição normalizada (situação entra quando informada). */
+  function importDescriptionOf(item) {
+    if (!item) return "";
+    return item.description || composeDetail(item.supplier, item.history);
+  }
+
   function importKey(item, includeStatus) {
     const date = (item && (item.dueDate || item.date)) || "";
     const cents = amountCentsOf(item || {});
-    const description = normalizeDescription(item && item.description);
+    const description = normalizeDescription(importDescriptionOf(item));
     const status = includeStatus ? String((item && item.status) || "") : "";
     return [date, cents, description, status].join("|");
   }
 
+  function importSupplierOf(item) {
+    if (!item) return "";
+    const supplier = item.supplier || splitDetailParts(importDescriptionOf(item)).supplier;
+    return normalizeDescription(supplier).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  function importDateDiffDays(a, b) {
+    const da = Date.parse(`${a || ""}T00:00:00Z`);
+    const db = Date.parse(`${b || ""}T00:00:00Z`);
+    if (Number.isNaN(da) || Number.isNaN(db)) return Infinity;
+    return Math.abs(Math.round((da - db) / 86400000));
+  }
+
+  /* Classifica cada linha da leitura do print:
+     - "exact": duplicado exato de lançamento já existente ou repetido
+       dentro do próprio print — não entra ao confirmar, salvo força
+       consciente (forceDuplicate) para lançamento legítimo repetido;
+     - "similar": parecido (mesmo valor e mesmo fornecedor/cliente com
+       data próxima, ou mesma data e valor com descrição diferente) —
+       só avisa, não bloqueia;
+     - "new": sem correspondência. */
+  function classifyImportRows(rows, existing, includeStatus) {
+    const existingList = existing || [];
+    const seenExact = new Map();
+    existingList.forEach((item, index) => {
+      const key = importKey(item, includeStatus);
+      if (!seenExact.has(key)) seenExact.set(key, { source: "existing", matchIndex: index });
+    });
+    const earlier = [];
+    return (rows || []).map((row, index) => {
+      const key = importKey(row, includeStatus);
+      const exact = seenExact.get(key);
+      let result;
+      if (exact) {
+        result = { row, index, kind: "exact", source: exact.source, matchIndex: exact.matchIndex };
+      } else {
+        const cents = amountCentsOf(row || {});
+        const supplier = importSupplierOf(row);
+        const date = (row && (row.dueDate || row.date)) || "";
+        const candidates = [
+          ...existingList.map((item, matchIndex) => ({ item, source: "existing", matchIndex })),
+          ...earlier.map((item, matchIndex) => ({ item, source: "print", matchIndex }))
+        ];
+        const similar = candidates.find(({ item }) => {
+          if (!Number.isFinite(cents) || amountCentsOf(item || {}) !== cents) return false;
+          const itemDate = (item && (item.dueDate || item.date)) || "";
+          const diff = importDateDiffDays(date, itemDate);
+          if (diff > 7) return false;
+          const itemSupplier = importSupplierOf(item);
+          if (supplier && itemSupplier && supplier === itemSupplier) return true;
+          return diff === 0;
+        });
+        result = similar
+          ? { row, index, kind: "similar", source: similar.source, matchIndex: similar.matchIndex }
+          : { row, index, kind: "new", source: "", matchIndex: -1 };
+        if (!seenExact.has(key)) seenExact.set(key, { source: "print", matchIndex: index });
+      }
+      earlier.push(row);
+      return result;
+    });
+  }
+
   function dedupeImportRows(rows, existing, includeStatus) {
-    const seen = new Set((existing || []).map((item) => importKey(item, includeStatus)));
     const accepted = [];
     const duplicates = [];
-    (rows || []).forEach((row) => {
-      const key = importKey(row, includeStatus);
-      if (seen.has(key)) duplicates.push(row);
+    const similar = [];
+    classifyImportRows(rows, existing, includeStatus).forEach(({ row, kind }) => {
+      if (kind === "exact" && row.forceDuplicate !== true) duplicates.push(row);
       else {
-        seen.add(key);
         accepted.push(row);
+        if (kind === "similar") similar.push(row);
       }
     });
-    return { accepted, duplicates };
+    return { accepted, duplicates, similar };
   }
 
 
@@ -894,6 +960,7 @@
     splitDetailParts,
     composeDetail,
     importKey,
+    classifyImportRows,
     dedupeImportRows,
     externalOriginKey,
     mergeExternalSeed,

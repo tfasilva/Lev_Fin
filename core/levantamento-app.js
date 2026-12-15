@@ -1482,6 +1482,18 @@
         }
       }
 
+      function existingForImport() {
+        const company = state.draft && state.draft.companies[state.importCompanyIndex];
+        if (!company) return [];
+        return state.importMode === "receipts"
+          ? getCompanyReceipts(company).map((receipt) => ({ ...receipt, dueDate: receipt.date }))
+          : (company.payments || []);
+      }
+
+      function importClassifications() {
+        return Core.classifyImportRows(state.importRows, existingForImport(), state.importMode !== "receipts");
+      }
+
       function renderOcrPreview() {
         const term = normalizeText(state.ocrFilterText);
         const visibleRows = state.importRows
@@ -1490,12 +1502,23 @@
           .sort((a, b) => sortRows(a.row, b.row, state.ocrSort));
 
         const isReceiptImport = state.importMode === "receipts";
+        const classifications = importClassifications();
         renderOcrDiagnostics();
         $("ocrRows").innerHTML = visibleRows.map(({ row, originalIndex }, displayIndex) => {
           const confidence = row.confidence < 75 ? "Leitura baixa | confira com atenção" : `Confiança ${row.confidence}%`;
           const confidenceClass = row.confidence < 75 ? "import-confidence low" : "import-confidence";
+          const classification = classifications[originalIndex] || { kind: "new", source: "" };
+          const duplicateNote = classification.kind === "exact"
+            ? `<div class="import-duplicate-note exact">
+                <strong>⛔ Duplicado — ${classification.source === "print" ? "repetido dentro do próprio print" : "já existe este lançamento"}.</strong>
+                <span>Não será importado ao confirmar, para não lançar em duplicidade.</span>
+                <label class="import-force-duplicate"><input type="checkbox" data-import-force="${originalIndex}"${row.forceDuplicate ? " checked" : ""}> Incluir mesmo assim (lançamento legítimo repetido)</label>
+              </div>`
+            : classification.kind === "similar"
+              ? `<div class="import-duplicate-note similar"><strong>⚠️ Parecido com ${classification.source === "print" ? "outra linha do print" : "lançamento já existente"} — confira.</strong><span>Mesmo valor e fornecedor/cliente com data próxima. Não bloqueia: entra ao confirmar se estiver certo.</span></div>`
+              : "";
 
-          return `<article class="import-row" data-import-row="${originalIndex}">
+          return `<article class="import-row${classification.kind === "exact" && !row.forceDuplicate ? " import-row-duplicate" : ""}" data-import-row="${originalIndex}">
             <div class="import-row-heading">
               <span>${isReceiptImport ? "Recebimento" : "Lançamento"} ${displayIndex + 1}</span>
               <div class="import-row-heading-actions">
@@ -1503,6 +1526,7 @@
                 <button class="action-btn-sm delete" type="button" data-import-remove="${originalIndex}" title="Excluir este lançamento" aria-label="Excluir lançamento ${displayIndex + 1}">✕</button>
               </div>
             </div>
+            ${duplicateNote}
             <div class="import-fields">
               <div class="import-field import-field-date">
                 <label>${isReceiptImport ? "Data do recebimento" : "Vencimento"}</label>
@@ -1554,6 +1578,13 @@
           });
         });
 
+        $("ocrRows").querySelectorAll("[data-import-force]").forEach((input) => {
+          input.addEventListener("change", () => {
+            state.importRows[Number(input.dataset.importForce)].forceDuplicate = input.checked;
+            renderOcrPreview();
+          });
+        });
+
         $("ocrRows").querySelectorAll("[data-import-field]").forEach((input) => {
           const update = () => {
             const card = input.closest("[data-import-row]");
@@ -1586,6 +1617,9 @@
           };
           input.addEventListener("input", update);
           input.addEventListener("change", update);
+          if (["dueDate", "amount", "supplier", "history"].includes(input.dataset.importField)) {
+            input.addEventListener("change", () => renderOcrPreview());
+          }
           if (input.dataset.importField === "supplier" || input.dataset.importField === "history") {
             bindDetailSeparator(input, () => update({ type: "blur" }));
           }
@@ -1619,7 +1653,9 @@
         const isReceiptImport = state.importMode === "receipts";
         const groups = new Map();
         let totalCents = 0;
-        state.importRows.forEach((row) => {
+        const classifications = importClassifications();
+        state.importRows.forEach((row, index) => {
+          if (classifications[index] && classifications[index].kind === "exact" && row.forceDuplicate !== true) return;
           const cents = Core.amountCentsOf(row);
           if (!Number.isFinite(cents) || cents < 0 || row.amount === "") return;
           const date = row.dueDate || "";
@@ -1642,13 +1678,11 @@
               <strong class="${remainingCents < 0 ? "money-negative" : ""}">${isReceiptImport ? "Saldo após recebimentos" : "Saldo após desconto"}: ${formatCentsBR(remainingCents)}</strong>
             </div>`;
           }).join("");
-        const dupCompany = state.draft && state.draft.companies[state.importCompanyIndex];
-        const existingForDup = !dupCompany ? [] : isReceiptImport
-          ? getCompanyReceipts(dupCompany).map((receipt) => ({ ...receipt, dueDate: receipt.date }))
-          : (dupCompany.payments || []);
-        const duplicateCount = Core.dedupeImportRows(state.importRows, existingForDup, !isReceiptImport).duplicates.length;
+        const duplicateCount = classifications.filter((item, index) => item.kind === "exact" && state.importRows[index].forceDuplicate !== true).length;
+        const similarCount = classifications.filter((item) => item.kind === "similar").length;
         summary.innerHTML = `
-          ${duplicateCount ? `<p class="ocr-duplicates-note">${duplicateCount} linha(s) já existem e serão ignoradas como duplicadas ao importar.</p>` : ""}
+          ${duplicateCount ? `<p class="ocr-duplicates-note">⛔ ${duplicateCount} linha(s) duplicada(s) marcada(s) na prévia — não entram ao confirmar nem nos totais abaixo, salvo se você marcar "Incluir mesmo assim".</p>` : ""}
+          ${similarCount ? `<p class="ocr-similar-note">⚠️ ${similarCount} linha(s) parecida(s) com lançamento existente — confira; não bloqueia a importação.</p>` : ""}
           <div class="ocr-summary-heading">
             <div>
               <strong>Resumo da conferência por data</strong>

@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v32-20261214-valor-mascara";
+const CACHE_NAME = "levfin-v33-20261215-ocr-duplicado";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261214-valor-mascara",
-  "./core/ocr-print.js?v=20261214-valor-mascara",
-  "./core/levantamento-app.js?v=20261214-valor-mascara",
-  "./core/levantamento.css?v=20261214-valor-mascara",
-  "./core/levantamento.html?v=20261214-valor-mascara",
+  "./core/finance-core.js?v=20261215-ocr-duplicado",
+  "./core/ocr-print.js?v=20261215-ocr-duplicado",
+  "./core/levantamento-app.js?v=20261215-ocr-duplicado",
+  "./core/levantamento.css?v=20261215-ocr-duplicado",
+  "./core/levantamento.html?v=20261215-ocr-duplicado",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261214-valor-mascara",
+  "./host/pages/pages-bootstrap.js?v=20261215-ocr-duplicado",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",
