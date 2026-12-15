@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v34-20261215-agrupamento-situacao";
+const CACHE_NAME = "levfin-v35-20261215-codigo-barras-botao";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261215-agrupamento-situacao",
-  "./core/ocr-print.js?v=20261215-agrupamento-situacao",
-  "./core/levantamento-app.js?v=20261215-agrupamento-situacao",
-  "./core/levantamento.css?v=20261215-agrupamento-situacao",
-  "./core/levantamento.html?v=20261215-agrupamento-situacao",
+  "./core/finance-core.js?v=20261215-codigo-barras-botao",
+  "./core/ocr-print.js?v=20261215-codigo-barras-botao",
+  "./core/levantamento-app.js?v=20261215-codigo-barras-botao",
+  "./core/levantamento.css?v=20261215-codigo-barras-botao",
+  "./core/levantamento.html?v=20261215-codigo-barras-botao",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261215-agrupamento-situacao",
+  "./host/pages/pages-bootstrap.js?v=20261215-codigo-barras-botao",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

@@ -4799,13 +4799,44 @@
           $("ocrStatus").textContent = "Importação cancelada.";
         });
 
-        /* Código de barras sem espaços: ferramenta rápida, não grava
-           em histórico/backup. Atualiza ao colar/digitar. */
+        /* Ferramentas rápidas fixas: código de barras e arquivo retorno.
+           Botões flutuantes fora do fluxo da página; cada um abre sua
+           janela e ela recolhe ao fechar. Nada grava em histórico/backup. */
+        const openQuickDialog = (dialog) => {
+          if (!dialog || dialog.open) return;
+          document.documentElement.classList.add("dialog-open");
+          document.body.classList.add("dialog-open");
+          dialog.showModal();
+        };
+        const bindQuickDialogClose = (dialog, closeButton) => {
+          if (!dialog) return;
+          if (closeButton) closeButton.addEventListener("click", () => dialog.close());
+          /* Clique no fundo (backdrop) também recolhe a janela. */
+          dialog.addEventListener("click", (event) => {
+            if (event.target === dialog) dialog.close();
+          });
+          dialog.addEventListener("close", () => {
+            document.documentElement.classList.remove("dialog-open");
+            document.body.classList.remove("dialog-open");
+          });
+        };
+
+        /* Código de barras sem espaços: digita/cola, copia limpo e a
+           janela recolhe. Atualiza ao colar/digitar. */
+        const barcodeDialog = $("barcodeDialog");
         const barcodeInput = $("barcodeInput");
         const barcodeOutput = $("barcodeOutput");
         const barcodeCount = $("barcodeCount");
         const barcodeCopyButton = $("barcodeCopyButton");
         const barcodeClearButton = $("barcodeClearButton");
+        bindQuickDialogClose(barcodeDialog, $("closeBarcodeButton"));
+        if ($("openBarcodeButton")) $("openBarcodeButton").addEventListener("click", () => {
+          openQuickDialog(barcodeDialog);
+          if (barcodeInput) {
+            barcodeInput.focus();
+            barcodeInput.select();
+          }
+        });
         if (barcodeInput && barcodeOutput) {
           const updateBarcode = () => {
             const cleaned = Core.cleanBarcode(barcodeInput.value);
@@ -4815,6 +4846,12 @@
             if (barcodeCopyButton) barcodeCopyButton.disabled = !cleaned;
           };
           barcodeInput.addEventListener("input", updateBarcode);
+          barcodeInput.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" && barcodeCopyButton && !barcodeCopyButton.disabled) {
+              event.preventDefault();
+              barcodeCopyButton.click();
+            }
+          });
           if (barcodeClearButton) barcodeClearButton.addEventListener("click", () => {
             barcodeInput.value = "";
             updateBarcode();
@@ -4834,9 +4871,75 @@
             }
             const original = barcodeCopyButton.textContent;
             barcodeCopyButton.textContent = "Copiado ✓";
-            setTimeout(() => { barcodeCopyButton.textContent = original; }, 1800);
+            notify("Código de barras copiado sem espaços.");
+            /* Copiou, recolhe a janela (o aviso fica visível acima
+               dos botões fixos). */
+            setTimeout(() => {
+              barcodeCopyButton.textContent = original;
+              if (barcodeDialog && barcodeDialog.open) barcodeDialog.close();
+            }, 450);
           });
           updateBarcode();
+        }
+
+        /* Arquivo retorno (Bradesco): estrutura do botão/janela pronta —
+           selecionar ou arrastar mostra só nome/tamanho. A leitura
+           organizada ainda NÃO está ativada: entra depois que o arquivo
+           de exemplo for mapeado. O conteúdo não é lido nem gravado. */
+        const returnFileDialog = $("returnFileDialog");
+        const returnDropZone = $("returnDropZone");
+        const returnFileInput = $("returnFileInput");
+        const returnFileStatus = $("returnFileStatus");
+        const returnFileClearButton = $("returnFileClearButton");
+        bindQuickDialogClose(returnFileDialog, $("closeReturnFileButton"));
+        if ($("openReturnFileButton")) $("openReturnFileButton").addEventListener("click", () => {
+          openQuickDialog(returnFileDialog);
+          if (returnDropZone) returnDropZone.focus();
+        });
+        if (returnDropZone && returnFileInput && returnFileStatus) {
+          const formatReturnFileSize = (bytes) => {
+            if (!Number.isFinite(bytes) || bytes < 0) return "";
+            if (bytes < 1024) return `${bytes} B`;
+            if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(".", ",")} KB`;
+            return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+          };
+          const showReturnFileSelection = (file) => {
+            if (!file) {
+              returnFileStatus.textContent = "Nenhum arquivo selecionado. Aguardando o arquivo de exemplo para ativar a leitura.";
+              if (returnFileClearButton) returnFileClearButton.classList.add("hidden");
+              return;
+            }
+            const size = formatReturnFileSize(file.size);
+            returnFileStatus.textContent = `Arquivo selecionado: ${file.name}${size ? ` (${size})` : ""}. Leitura ainda não ativada — aguardando o arquivo de exemplo para mapear o retorno Bradesco. Nada foi lido nem gravado.`;
+            if (returnFileClearButton) returnFileClearButton.classList.remove("hidden");
+          };
+          returnDropZone.addEventListener("click", () => returnFileInput.click());
+          returnDropZone.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              returnFileInput.click();
+            }
+          });
+          returnFileInput.addEventListener("change", () => {
+            showReturnFileSelection(returnFileInput.files && returnFileInput.files[0]);
+          });
+          ["dragenter", "dragover"].forEach((name) => returnDropZone.addEventListener(name, (event) => {
+            event.preventDefault();
+            returnDropZone.classList.add("is-dragover");
+          }));
+          ["dragleave", "drop"].forEach((name) => returnDropZone.addEventListener(name, (event) => {
+            event.preventDefault();
+            returnDropZone.classList.remove("is-dragover");
+          }));
+          returnDropZone.addEventListener("drop", (event) => {
+            const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+            showReturnFileSelection(file || null);
+          });
+          if (returnFileClearButton) returnFileClearButton.addEventListener("click", () => {
+            returnFileInput.value = "";
+            showReturnFileSelection(null);
+            returnDropZone.focus();
+          });
         }
 
         $("newReportButton").addEventListener("click", startNewReport);
