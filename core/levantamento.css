@@ -449,11 +449,18 @@
       justify-items: end;
       gap: 6px;
     }
+    /* Discretos, letra pequena: "Rem." em cima e "Ret." embaixo no
+       de remessa/retorno (nome completo no title/aria-label). */
     .quick-tool-button {
+      display: grid;
+      justify-items: center;
+      align-content: center;
+      gap: 0;
       min-height: 36px;
-      padding: 0 11px;
-      font-size: 12px;
-      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 10.5px;
+      line-height: 1.2;
+      border-radius: 14px;
       box-shadow: var(--shadow-lg);
       font-weight: 700;
       white-space: nowrap;
@@ -581,7 +588,9 @@
         right: max(12px, env(safe-area-inset-right));
         bottom: max(12px, env(safe-area-inset-bottom));
       }
-      .quick-tool-button { min-height: 40px; padding: 0 10px; font-size: 11.5px; max-width: calc(100vw - 24px); }
+      /* Celular: letra continua pequena, mas o alvo de toque fica
+         confortável (40px de altura mínima). */
+      .quick-tool-button { min-height: 40px; padding: 4px 10px; font-size: 10.5px; max-width: calc(100vw - 24px); }
       .barcode-actions .button { min-height: var(--touch-height); }
       .return-bank-field select { min-height: var(--touch-height); }
     }

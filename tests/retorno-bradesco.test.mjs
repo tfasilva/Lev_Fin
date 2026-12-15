@@ -327,7 +327,8 @@ test("Remessa|Retorno: janela com automático, caixa do banco e troca limpando a
   const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
   const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
-  assert.match(html, />📄 Remessa\|Retorno<\/button>/);
+  assert.match(html, /<span>📄 Rem\.<\/span><span>Ret\.<\/span><\/button>/);
+  assert.match(html, /aria-label="Remessa e retorno — o banco é detectado pelo arquivo"/);
   assert.match(html, /id="returnFileTitle">📄 Remessa\|Retorno<\/h3>/);
   assert.match(html, /banco é detectado automaticamente pelo arquivo/);
   assert.match(html, /<option value="auto" selected>Automático — detectar pelo arquivo<\/option>/);
@@ -343,4 +344,5 @@ test("Remessa|Retorno: janela com automático, caixa do banco e troca limpando a
   assert.match(css, /\.return-bank-field \{[^}]*display: grid/);
   assert.match(css, /\.return-bank-field select \{ min-height: var\(--touch-height\); \}/);
   assert.match(css, /\.quick-tool-button \{[^}]*min-height: 36px/);
+  assert.match(css, /\.quick-tool-button \{[^}]*font-size: 10\.5px/);
 });
