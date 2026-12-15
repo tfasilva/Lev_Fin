@@ -15,14 +15,17 @@ const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 // Extrai a chave de grupo real do app e roda com dependências mínimas.
 const keyFnSource = app.match(/function paymentGroupKey\(payment\) \{[\s\S]*?\n      \}/)[0];
 const paymentGroupKey = new Function(
-  "statusRequiresRemittance",
+  "paymentShowsRemittance",
   "paymentRemittanceType",
   "methodRequiresDate",
   "paymentRemittanceDate",
   "manualTypeSuffix",
   `${keyFnSource}; return paymentGroupKey;`,
 )(
-  (status) => status === "pending" || status === "confirmation",
+  // Situação que exige método OU método já registrado (remessa
+  // sincronizada aparece no relatório mesmo Autorizado/Pago).
+  (payment) => payment.status === "pending" || payment.status === "confirmation" ||
+    (payment.remittanceType && payment.remittanceType !== "pending"),
   (payment) => payment.remittanceType || "pending",
   (type) => type === "standard" || type === "pix",
   (payment) => payment.remittanceDate || "",

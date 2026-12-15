@@ -1243,11 +1243,16 @@
         item.statusLabel = "Processado com sucesso";
       }
       if (!item.isDDA) {
-        /* Baixa só quando o banco confirma débito efetuado (00/03);
-           inclusão efetuada (BD/BE) é agendamento aceito: sincroniza
-           como Autorizado, nunca como Pago. */
+        /* Desenho do Thiago (15/12/2026): é ao ler a REMESSA que a
+           parcela sai do método Pendente e seleciona Remessa + data
+           da remessa = vencimento no relatório (situação não muda:
+           quem autoriza é o Master). O RETORNO vem depois, para
+           verificar o pagamento: débito efetuado (00/03) valida
+           Pago; inclusão efetuada (BD/BE) é agendamento aceito,
+           sincroniza como Autorizado, nunca como Pago. */
         const codes = item.occurrences.map((occ) => occ.code);
-        item.syncAction = result.kind !== "retorno" || item.status !== "sucesso" ? ""
+        item.syncAction = result.kind === "remessa" ? "remessa"
+          : result.kind !== "retorno" || item.status !== "sucesso" ? ""
           : codes.some((code) => code === "00" || code === "03") ? "baixa"
           : codes.some((code) => code === "BD" || code === "BE") ? "autorizado" : "";
       }
@@ -1407,6 +1412,9 @@
           const score = (docMatch ? 4 : 0) + (dueMatch ? 2 : 0) +
             (payDateMatch ? 1 : 0) + nameRatio;
           candidates.push({ itemIndex, companyIndex, paymentIndex, score,
+            remittanceType: payment.remittanceType || "",
+            remittanceDate: payment.remittanceDate || "",
+            dueDate: payment.dueDate || "",
             statusKind: payment.statusKind || (payment.status === "paid" ? "paid"
               : payment.status === "authorized" ? "authorized" : "open") });
         });
@@ -1431,9 +1439,14 @@
         const key = `${cand.companyIndex}:${cand.paymentIndex}`;
         if (results[cand.itemIndex] || usedPayments.has(key)) return;
         usedPayments.add(key);
+        const action = items[cand.itemIndex].syncAction;
         results[cand.itemIndex] = {
-          state: cand.statusKind === "paid" ? "already-paid"
-            : cand.statusKind === "authorized" && items[cand.itemIndex].syncAction === "autorizado"
+          state: action === "remessa"
+            ? (cand.remittanceType === "standard" &&
+                cand.remittanceDate === (cand.dueDate || items[cand.itemIndex].dueDate)
+                ? "already-remessa" : "matched")
+            : cand.statusKind === "paid" ? "already-paid"
+            : cand.statusKind === "authorized" && action === "autorizado"
               ? "already-authorized" : "matched",
           companyIndex: cand.companyIndex, paymentIndex: cand.paymentIndex,
           score: cand.score

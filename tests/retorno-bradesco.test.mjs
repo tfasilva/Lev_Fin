@@ -145,7 +145,7 @@ test("retorno Bradesco: janela lê e organiza com ícones/cores, sem gravar nada
   const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
   // Baixa só pelo botão de sincronizar, com confirmação antes de salvar.
   assert.match(returnBlock, /data-return-sync/);
-  assert.match(returnBlock, /window\.confirm\([\s\S]*Dar baixa \(Pago\)/);
+  assert.match(returnBlock, /window\.confirm\([\s\S]*Sincronizar esta parcela/);
   assert.ok(returnBlock.indexOf("window.confirm") < returnBlock.indexOf("scheduleAutoSave()"));
   assert.doesNotMatch(returnBlock, /localStorage|indexedDB/i);
   assert.match(css, /\.return-item\.is-erro \{[^}]*var\(--red\)/);
@@ -438,4 +438,60 @@ test("Remessa|Retorno: separado por vencimento, ordenar e filtrar", () => {
   assert.match(returnBlock, /Nenhum lançamento neste vencimento neste arquivo/);
   assert.match(css, /\.return-due-group-head \{/);
   assert.match(css, /\.return-list tr\.return-due-group-row td \{/);
+});
+
+test("remessa seleciona Remessa + data = vencimento; retorno valida Pago, com confirmação", () => {
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  const returnBlock = app.slice(app.indexOf("Remessa|Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
+  // Prepara: sai do Pendente, método Remessa, data da remessa é o
+  // vencimento, situação pela ocorrência.
+  assert.match(returnBlock, /const remittanceDateISO = payment\.dueDate \|\| item\.dueDate/);
+  assert.match(returnBlock, /payment\.remittanceType = "standard";/);
+  assert.match(returnBlock, /payment\.remittanceDate = remittanceDateISO;/);
+  assert.match(returnBlock, /statusIdForKind\(isBaixa \? "paid" : "authorized"/);
+  // Mostra o que será alterado e só grava após confirmar; ambíguo não
+  // tem botão (match.state matched é exigido no clique).
+  assert.match(returnBlock, /O que será alterado:/);
+  assert.match(returnBlock, /Método no banco: .* → Remessa \(sai do Pendente\)/);
+  assert.match(returnBlock, /Data da remessa: .*\(= vencimento\)/);
+  assert.match(returnBlock, /Situação: mantém .*remessa não autoriza nem paga/);
+  assert.match(returnBlock, /Validar e colocar Pago/);
+  assert.match(returnBlock, /Sincronizar Remessa no relatório/);
+  assert.ok(returnBlock.indexOf("window.confirm") < returnBlock.indexOf('payment.remittanceType = "standard"'));
+  assert.match(returnBlock, /match\.state !== "matched"/);
+  assert.match(returnBlock, /sai do Pendente, método <strong>Remessa<\/strong>, data da remessa = vencimento \(situação não muda\)/);
+  // Já Autorizada/Paga mas ainda Pendente: completa sem duplicar.
+  assert.match(returnBlock, /already-authorized[\s\S]*isPendingMethod\(paymentRemittanceType\(payment\)\)/);
+  // Método registrado aparece no relatório (tela/grupo/WhatsApp/PDF/
+  // Excel) mesmo Autorizado/Pago; sem método continua não se aplica.
+  assert.match(app, /function paymentShowsRemittance\(payment\)/);
+  assert.ok((app.match(/paymentShowsRemittance\(payment\)/g) || []).length >= 6);
+});
+
+test("remessa: sincroniza seleção no relatório; retorno: valida Pago", () => {
+  const remessa = [header("1"), lotHeader("0001", "31"),
+    segmentJ("0001", 1, "FORNECEDOR SINTETICO", 10000),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "FORNECEDOR SINTETICO"),
+    lotTrailer("0001", 4, 10000), fileTrailer(1, 6)].join("\n");
+  const reading = Core.parseRemessaRetornoFile(remessa, "auto");
+  assert.equal(reading.items[0].syncAction, "remessa");
+  const companies = [{ name: "Empresa Sintética", payments: [
+    { supplier: "Fornecedor Sintetico", history: "", dueDate: "2027-01-20",
+      amountCents: 10000, statusKind: "open", remittanceType: "pending", remittanceDate: "" }
+  ]}];
+  assert.equal(Core.matchReturnItemsToPayments(reading.items, companies)[0].state, "matched");
+  companies[0].payments[0].remittanceType = "standard";
+  companies[0].payments[0].remittanceDate = "2027-01-20";
+  assert.equal(Core.matchReturnItemsToPayments(reading.items, companies)[0].state, "already-remessa");
+  // Retorno com débito efetuado continua sendo validação de Pago;
+  // DDA e erro não sincronizam.
+  const retorno = [header("2"), lotHeader("0001", "30"),
+    segmentJ("0001", 1, "BOLETO OK SINTETICO", 10000, "00"),
+    segmentJ52("0001", 2, "EMPRESA SINTETICA", "BOLETO OK SINTETICO"),
+    segmentJ("0001", 3, "BOLETO ERRO SINTETICO", 20000, "01"),
+    segmentJ52("0001", 4, "EMPRESA SINTETICA", "BOLETO ERRO SINTETICO"),
+    lotTrailer("0001", 6, 30000), fileTrailer(1, 8)].join("\n");
+  const ret = Core.parseRemessaRetornoFile(retorno, "auto");
+  assert.equal(ret.items[0].syncAction, "baixa");
+  assert.equal(ret.items[1].syncAction, "");
 });

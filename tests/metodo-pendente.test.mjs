@@ -31,7 +31,7 @@ test("caixa Pendente pontilhada vermelha, igual à de selecionar Pix/Boleto", ()
 test("Pendente aparece coerente em tela, WhatsApp, PDF, Excel e cartão", () => {
   assert.match(app, /if \(isPendingMethod\(type\)\) return PENDING_METHOD_LABEL;/);
   assert.match(app, /needsRemittance \? " · " \+ PENDING_METHOD_LABEL/);
-  assert.match(app, /statusRequiresRemittance\(payment\.status\)\s*\n\s*\? PENDING_METHOD_LABEL/);
+  assert.match(app, /paymentShowsRemittance\(payment\)\s*\n\s*\? PENDING_METHOD_LABEL/);
   assert.match(app, /!isPendingMethod\(paymentRemittanceType\(payment\)\) \? dateBR\(paymentRemittanceDate\(payment\)\)/);
 });
 

@@ -1003,13 +1003,24 @@
         return `${base}${date ? ` - ${dateShort(date)}` : ""}`;
       }
 
+      /* Método registrado aparece no relatório mesmo quando a
+         situação não exige método (ex.: retorno sincronizado marca
+         Remessa + data e Autorizado/Pago — Thiago quer ver qual
+         remessa foi selecionada, fora do Pendente). Sem método
+         registrado e situação que não exige: continua não se aplica. */
+      function paymentShowsRemittance(payment) {
+        if (statusRequiresRemittance(payment.status)) return true;
+        const type = paymentRemittanceType(payment);
+        return !isPendingMethod(type) && Boolean(getRemittanceMethodConfig(type));
+      }
+
       /* Grupo da tela: dia + situação + método no banco (+ Pix/Boleto
          do manual, + data da remessa quando o método pede data).
          É a mesma separação do WhatsApp/PDF: cada grupo fecha com a
          sua linha de subtotal, separando do grupo seguinte. */
       function paymentGroupKey(payment) {
         const date = payment.dueDate || "";
-        if (!statusRequiresRemittance(payment.status)) return `${date}__${payment.status}__none`;
+        if (!paymentShowsRemittance(payment)) return `${date}__${payment.status}__none`;
         const type = paymentRemittanceType(payment) || "";
         const remDate = methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
         return `${date}__${payment.status}__${type}${manualTypeSuffix(payment)}__${remDate}`;
@@ -2085,7 +2096,7 @@
           const originalIndex = company.payments.indexOf(payment);
           const statusCfg = getStatusConfig(payment.status);
           const remType = paymentRemittanceType(payment);
-          const needsRemittance = statusRequiresRemittance(statusCfg.id);
+          const needsRemittance = paymentShowsRemittance(payment);
           const hidesDate = !needsRemittance || !methodRequiresDate(remType);
           const remClass = (hidesDate && remType !== "manual") ? "remittance-cell" : "remittance-cell has-date";
           const isFirstOfDate = index === 0 || paymentsToRender[index - 1].dueDate !== payment.dueDate;
@@ -2955,13 +2966,13 @@
             /* Método com ícone e formato exato do manual
                ("📝 Lançamento Manual - Por Pix/Boleto"), como no
                relatório do WhatsApp. */
-            const methodConfig = statusRequiresRemittance(payment.status)
+            const methodConfig = paymentShowsRemittance(payment)
               ? getRemittanceMethodConfig(paymentRemittanceType(payment)) : null;
             const remittanceDate = methodConfig && methodConfig.requiresDate
               ? paymentRemittanceDate(payment) : "";
             const methodText = methodConfig
               ? `${methodConfig.label}${manualTypeSuffix(payment)}${remittanceDate ? ` - ${dateBR(remittanceDate)}` : ""}`
-              : statusRequiresRemittance(payment.status)
+              : paymentShowsRemittance(payment)
                 ? PENDING_METHOD_LABEL
                 : `${getStatusConfig(payment.status).label || statusLabel(payment)} (não se aplica)`;
             return `
@@ -2978,7 +2989,7 @@
           /* Total do dia só com mais de um método/grupo, como no
              WhatsApp: com um único grupo ele só repetiria o subtotal. */
           const methodGroupCount = new Set(payments.map((payment) => {
-            const needsRemittance = statusRequiresRemittance(payment.status);
+            const needsRemittance = paymentShowsRemittance(payment);
             const type = needsRemittance ? paymentRemittanceType(payment) : "";
             const remittanceDate = needsRemittance && methodRequiresDate(type) ? paymentRemittanceDate(payment) : "";
             return `${payment.status}_${type}${manualTypeSuffix(payment)}_${remittanceDate}`;
@@ -3486,10 +3497,10 @@
         const focus = byDate.find((day) => day.date === focusDate);
         const items = focus ? [
           ...focus.payments.map((payment) => {
-            const methodConfig = statusRequiresRemittance(payment.status)
+            const methodConfig = paymentShowsRemittance(payment)
               ? getRemittanceMethodConfig(paymentRemittanceType(payment)) : null;
             const methodLabel = methodConfig ? methodConfig.label.replace(/^\S+\s+/, "") + manualTypeSuffix(payment)
-              : statusRequiresRemittance(payment.status) ? PENDING_METHOD_LABEL : "";
+              : paymentShowsRemittance(payment) ? PENDING_METHOD_LABEL : "";
             const statusLabel = getStatusConfig(payment.status).label.replace(/^\S+\s+/, "");
             return {
               cents: Core.amountCentsOf(payment),
@@ -3815,8 +3826,8 @@
               getStatusConfig(payment.status).label || payment.status || "",
               ensureDetailParts(payment).supplier || "",
               payment.history || "",
-              statusRequiresRemittance(payment.status) ? remittanceLabel(payment) : "",
-              statusRequiresRemittance(payment.status) && !isPendingMethod(paymentRemittanceType(payment)) ? dateBR(paymentRemittanceDate(payment)) : ""
+              paymentShowsRemittance(payment) ? remittanceLabel(payment) : "",
+              paymentShowsRemittance(payment) && !isPendingMethod(paymentRemittanceType(payment)) ? dateBR(paymentRemittanceDate(payment)) : ""
             ]);
           });
         });
@@ -5039,7 +5050,18 @@
             const flatMatches = Core.matchReturnItemsToPayments(flatItems, matchCompanies);
             const matchesByKey = {};
             flatKeys.forEach((key, flatIndex) => {
-              if (flatMatches[flatIndex]) matchesByKey[key] = flatMatches[flatIndex];
+              if (!flatMatches[flatIndex]) return;
+              const match = flatMatches[flatIndex];
+              /* Já Autorizada/Paga mas ainda no método Pendente: ainda
+                 dá para sincronizar e selecionar Remessa + data, sem
+                 duplicar a situação. */
+              if ((match.state === "already-authorized" || match.state === "already-paid")) {
+                const payment = matchCompanies[match.companyIndex]?.payments[match.paymentIndex];
+                if (payment && isPendingMethod(paymentRemittanceType(payment))) {
+                  match.state = "matched";
+                }
+              }
+              matchesByKey[key] = match;
             });
             return { matchCompanies, matchesByKey };
           };
@@ -5087,9 +5109,16 @@
               if (item.syncAction && match) {
                 if (match.state === "matched") {
                   const companyName = matchCompanies[match.companyIndex]?.name || "";
-                  const label = item.syncAction === "baixa"
-                    ? "🔄 Sincronizar baixa (Pago)" : "🔄 Sincronizar como Autorizado";
-                  syncHtml = `<div class="return-sync"><span>🔎 Parcela encontrada no levantamento${companyName ? ` (${escapeHTML(companyName)})` : ""}.</span><button class="button small primary" type="button" data-return-sync="${fileIndex}:${itemIndex}">${label}</button></div>`;
+                  const label = item.syncAction === "remessa"
+                    ? "🔄 Sincronizar Remessa no relatório"
+                    : item.syncAction === "baixa"
+                      ? "🔄 Validar e colocar Pago" : "🔄 Sincronizar como Autorizado";
+                  const effect = item.syncAction === "remessa"
+                    ? "sai do Pendente, método <strong>Remessa</strong>, data da remessa = vencimento (situação não muda)"
+                    : `método <strong>Remessa</strong>, data da remessa = vencimento, situação <strong>${item.syncAction === "baixa" ? "Pago" : "Autorizado"}</strong>`;
+                  syncHtml = `<div class="return-sync"><span>🔎 Parcela encontrada no levantamento${companyName ? ` (${escapeHTML(companyName)})` : ""}. Ao confirmar: ${effect}.</span><button class="button small primary" type="button" data-return-sync="${fileIndex}:${itemIndex}">${label}</button></div>`;
+                } else if (match.state === "already-remessa") {
+                  syncHtml = `<div class="return-sync"><span>✅ Parcela já está com Remessa selecionada (data = vencimento) — sem duplicar.</span></div>`;
                 } else if (match.state === "already-paid") {
                   syncHtml = `<div class="return-sync"><span>✅ Parcela encontrada e já baixada (Pago) — sem duplicar.</span></div>`;
                 } else if (match.state === "already-authorized") {
@@ -5352,11 +5381,28 @@
             const company = state.draft.companies[match.companyIndex];
             const payment = company.payments[match.paymentIndex];
             const isBaixa = item.syncAction === "baixa";
+            const isRemessaSync = item.syncAction === "remessa";
+            /* Desenho do Thiago (15/12/2026): ao ler a REMESSA, a
+               parcela (cadastrada por dia) sai do método Pendente e
+               seleciona Remessa + data da remessa = vencimento no
+               relatório, sem mudar a situação. O RETORNO vem depois:
+               débito efetuado valida Pago (inclusão = Autorizado).
+               Tudo mostrado aqui e só grava com a confirmação dele. */
+            const remittanceDateISO = payment.dueDate || item.dueDate || "";
+            const currentStatusLabel = getStatusConfig(payment.status).label || payment.status;
+            const occurrenceText = item.occurrences.map((occ) => `${occ.code} — ${occ.label}`).join("; ");
             const ok = window.confirm(
-              `${isBaixa ? "Dar baixa (Pago)" : "Marcar como Autorizado"} nesta parcela do levantamento?\n\n` +
+              `Sincronizar esta parcela do levantamento com o retorno?\n\n` +
               `${payment.description || item.name} · ${formatCentsBR(item.amountCents)}` +
               `${payment.dueDate ? ` · vencimento ${Core.dateBR(payment.dueDate)}` : ""}\n` +
-              `Empresa: ${company.name || ""}\nArquivo: ${entry.fileName}\n\n` +
+              `Empresa: ${company.name || ""}\nArquivo: ${entry.fileName}\n` +
+              `${occurrenceText ? `Ocorrência: ${occurrenceText}\n` : ""}\n` +
+              "O que será alterado:\n" +
+              (isRemessaSync
+                ? `• Situação: mantém ${currentStatusLabel} (remessa não autoriza nem paga)\n`
+                : `• Situação: ${currentStatusLabel} → ${isBaixa ? "Pago" : "Autorizado"}\n`) +
+              `• Método no banco: ${remittanceLabel(payment)} → Remessa (sai do Pendente)\n` +
+              `• Data da remessa: ${remittanceDateISO ? Core.dateBR(remittanceDateISO) : "—"} (= vencimento)\n\n` +
               "Cancelar não altera nada.");
             if (!ok) return;
             button.disabled = true;
@@ -5364,21 +5410,27 @@
               let paidAtISO = item.paymentDate
                 ? new Date(`${item.paymentDate}T12:00:00`).toISOString()
                 : new Date().toISOString();
-              if (isBaixa && isExternalItem(payment) && hasExternalParcels()) {
+              if (!isRemessaSync && isBaixa && isExternalItem(payment) && hasExternalParcels()) {
                 const result = await settleExternalItem(payment, "pagar", "baixar");
                 if (!result) { button.disabled = false; return; }
                 paidAtISO = result.paidAtISO || paidAtISO;
               }
-              payment.status = statusIdForKind(isBaixa ? "paid" : "authorized",
-                isBaixa ? "paid" : "authorized");
-              if (isBaixa) payment.paidAt = paidAtISO;
-              payment.remittanceType = "";
-              payment.remittanceDate = "";
+              if (!isRemessaSync) {
+                payment.status = statusIdForKind(isBaixa ? "paid" : "authorized",
+                  isBaixa ? "paid" : "authorized");
+                if (isBaixa) payment.paidAt = paidAtISO;
+              }
+              payment.remittanceType = "standard";
+              payment.remittanceDate = remittanceDateISO;
               payment.manualType = "";
               renderPayments(); renderTabs(); renderOverview();
               updateWhatsAppPreview(); scheduleAutoSave();
               renderReturnReadings();
-              notify(isBaixa ? "Baixa sincronizada do retorno." : "Parcela sincronizada como Autorizada.");
+              notify(isRemessaSync
+                ? `Remessa selecionada no relatório: ${remittanceDateISO ? Core.dateBR(remittanceDateISO) : ""} (saiu do Pendente).`
+                : isBaixa
+                  ? `Pagamento validado pelo retorno: Remessa ${remittanceDateISO ? Core.dateBR(remittanceDateISO) : ""}, Pago.`
+                  : `Parcela sincronizada: Remessa ${remittanceDateISO ? Core.dateBR(remittanceDateISO) : ""}, Autorizada.`);
             } catch (error) {
               button.disabled = false;
               showError(error);
