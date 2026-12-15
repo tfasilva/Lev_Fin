@@ -439,8 +439,22 @@ test("Remessa | Retorno: botão Visualização alterna Lista analítica / Cards 
   // Vencimento, Nome, Valor, Processo, Situação, Observação, Ação.
   const cols = ["Banco", "Arquivo", "Tipo", "Vencimento", "Nome", "Valor",
     "Processo", "Situação", "Observação", "Ação"];
-  const header = cols.map((col) => `<th>${col}</th>`).join("");
-  assert.ok(returnBlock.includes(header), "cabeçalho da lista na ordem pedida");
+  const positions = cols.map((col) => returnBlock.indexOf(`"${col}"]`));
+  assert.ok(positions.every((pos) => pos >= 0), "colunas definidas");
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b),
+    "ordem padrão das colunas");
+  assert.match(returnBlock, /returnListColumnOrder\.map\(\(key\) => cells\[key\]\)/);
+  // Colunas arrastáveis pelo título, com ‹ › e Alt+setas; ordem
+  // guardada no navegador, fora do backup de lançamentos.
+  assert.match(returnBlock, /draggable="true"[^>]*data-return-column=/);
+  assert.match(returnBlock, /addEventListener\("dragstart"/);
+  assert.match(returnBlock, /addEventListener\("drop"/);
+  assert.match(returnBlock, /data-return-column-move=/);
+  assert.match(returnBlock, /event\.altKey/);
+  assert.match(returnBlock, /levfin_return_list_columns_v1/);
+  assert.match(returnBlock, /setSetting\(RETURN_LIST_COLUMNS_KEY/);
+  assert.doesNotMatch(returnBlock, /localStorage|indexedDB/i);
+  assert.match(css, /\.return-list th\[data-return-column\] \{ cursor: grab; \}/);
   assert.match(returnBlock, /colspan="10"/);
   // Informação abaixo de cada título.
   for (const cls of ["return-list-bank", "return-list-file", "return-list-kind",
@@ -483,18 +497,26 @@ test("Remessa | Retorno: botões Vencimento e Filtro, separado por vencimento", 
   const returnBlock = app.slice(app.indexOf("Remessa | Retorno: o banco é detectado"), app.indexOf('$("newReportButton")'));
   assert.match(returnBlock, /let returnDueSort = "asc"/);
   // Leitura nova abre do menor para o maior, sem filtro.
-  assert.match(returnBlock, /lastReturnEntries = entries;[\s\S]*?returnDueSort = "asc";[\s\S]*?returnDueFilter = "";/);
+  assert.match(returnBlock, /lastReturnEntries = entries;[\s\S]*?returnDueSort = "asc";[\s\S]*?returnDueFilters\.clear\(\);/);
   assert.match(returnBlock, /setReturnDueSort\(option\.dataset\.returnDueSort\)/);
   assert.match(returnBlock, /returnFilterMenu\.addEventListener\("click"/);
   assert.match(returnBlock, /data-return-due-filter="\$\{escapeHTML\(due\)\}"/);
+  // Filtro com seleção múltipla: marca/desmarca mais de um
+  // vencimento, menu continua aberto, "Todos" limpa.
+  assert.match(returnBlock, /const returnDueFilters = new Set\(\);/);
+  assert.match(returnBlock, /returnDueFilters\.add\(due\)/);
+  assert.match(returnBlock, /returnDueFilters\.delete\(due\)/);
+  assert.match(returnBlock, /role="menuitemcheckbox"/);
+  assert.match(returnBlock, /\$\{returnDueFilters\.size\} vencimentos/);
+  assert.match(returnBlock, /if \(returnDueFilters\.size && !returnDueFilters\.has\(due\)\) return;/);
   // Agrupamento por vencimento nos cards e na lista, sem vencimento
   // por último, filtro antes de agrupar.
   assert.match(returnBlock, /const dueGroups/);
-  assert.match(returnBlock, /if \(returnDueFilter && due !== returnDueFilter\) return;/);
+  assert.match(returnBlock, /returnDueFilters\.has\(due\)/);
   assert.match(returnBlock, /return-due-group-head/);
   assert.match(returnBlock, /return-due-group-row/);
   assert.match(returnBlock, /Sem vencimento/);
-  assert.match(returnBlock, /Nenhum lançamento neste vencimento neste arquivo/);
+  assert.match(returnBlock, /Nenhum lançamento nestes vencimentos neste arquivo/);
   assert.match(css, /\.return-due-group-head \{/);
   assert.match(css, /\.return-list tr\.return-due-group-row td \{/);
 });

@@ -5105,12 +5105,37 @@
              vale para remessa, retorno e DDA, em todos os arquivos. */
           let returnViewMode = "cards";
           /* Separado por vencimento: ordenação menor→maior (padrão)
-             ou maior→menor, e filtro por um vencimento específico. */
+             ou maior→menor, e filtro por um ou mais vencimentos
+             (conjunto vazio = todos). */
           let returnDueSort = "asc";
-          let returnDueFilter = "";
+          const returnDueFilters = new Set();
+          /* Ordem das colunas da Lista analítica: preferência local
+             via adaptador de armazenamento, fora do backup de
+             lançamentos. Arrastar o título (ou ‹ › / Alt+←→) muda. */
+          const RETURN_LIST_COLUMNS = [
+            ["bank", "Banco"], ["file", "Arquivo"], ["kind", "Tipo"],
+            ["due", "Vencimento"], ["name", "Nome"], ["amount", "Valor"],
+            ["process", "Processo"], ["situation", "Situação"],
+            ["observation", "Observação"], ["action", "Ação"]
+          ];
+          const RETURN_LIST_COLUMNS_KEY = "levfin_return_list_columns_v1";
+          const loadReturnListColumnOrder = () => {
+            const fallback = RETURN_LIST_COLUMNS.map(([key]) => key);
+            try {
+              const saved = getSetting(RETURN_LIST_COLUMNS_KEY);
+              if (Array.isArray(saved) && saved.length === fallback.length &&
+                  fallback.every((key) => saved.includes(key))) return [...saved];
+            } catch (_) { /* preferência ilegível: volta à ordem padrão */ }
+            return fallback;
+          };
+          let returnListColumnOrder = loadReturnListColumnOrder();
+          const saveReturnListColumnOrder = () => {
+            try { setSetting(RETURN_LIST_COLUMNS_KEY, [...returnListColumnOrder]); }
+            catch (_) { /* sem armazenamento: vale só nesta abertura */ }
+          };
           const clearReturnReading = () => {
             lastReturnEntries = [];
-            returnDueFilter = "";
+            returnDueFilters.clear();
             refreshReturnDueFilterOptions();
             returnFileStatus.textContent = "Nenhum arquivo selecionado.";
             if (returnFileResults) {
@@ -5290,12 +5315,12 @@
             /* Agrupa por vencimento dentro do arquivo: grupos na
                ordem escolhida (sem vencimento sempre por último),
                erro primeiro dentro do mesmo vencimento, filtro
-               aplicado antes de agrupar. */
+               (um ou mais vencimentos) aplicado antes de agrupar. */
             const dueGroups = (() => {
               const byDue = new Map();
               reading.items.forEach((item, itemIndex) => {
                 const due = item.dueDate || "";
-                if (returnDueFilter && due !== returnDueFilter) return;
+                if (returnDueFilters.size && !returnDueFilters.has(due)) return;
                 if (!byDue.has(due)) byDue.set(due, []);
                 byDue.get(due).push({ item, itemIndex });
               });
@@ -5344,7 +5369,8 @@
                Tipo (remessa/retorno) | Vencimento | Nome | Valor |
                Processo (com erro ou sem) | Situação (ocorrência) |
                Observação (onde foi lançado) | Ação (sincronizar).
-               Rola na horizontal quando não couber. */
+               A ordem das colunas pode ser alterada arrastando o
+               título; rola na horizontal quando não couber. */
             const returnProcessLabel = (item) =>
               item.status === "erro" ? "⛔ Com erro"
               : item.status === "sucesso" ? "✅ Sem erro"
@@ -5364,21 +5390,28 @@
                     `<li>${occ.success ? "✅" : "⛔"} <strong>${escapeHTML(occ.code)}</strong> — ${escapeHTML(occ.label)}</li>`).join("")}</ul>`
                 : `<span class="return-badge ${visual.badge}">${visual.icon} ${escapeHTML(item.statusLabel)}</span>`;
               const info = syncInfoFor(item, itemIndex);
-              return `<tr class="is-${escapeHTML(item.status)}">
-                <td class="return-list-bank">${bankLabel}<br><span class="return-list-sub">${reading.detection === "automatica" ? "detectado pelo arquivo" : "escolhido manualmente"}</span></td>
-                <td class="return-list-file">${escapeHTML(entry.fileName)}</td>
-                <td class="return-list-kind">${kindLabel}${item.typeLabel ? `<br><span class="return-list-sub">${escapeHTML(item.typeLabel)}${item.formLabel ? ` · ${escapeHTML(item.formLabel)}` : ""}</span>` : ""}</td>
-                <td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}${item.paymentDate && item.paymentDate !== item.dueDate ? `<br><span class="return-list-sub">Pagamento ${escapeHTML(Core.dateBR(item.paymentDate))}</span>` : ""}</td>
-                <td class="return-list-name">${escapeHTML(item.name || "Favorecido não informado")}${item.documentRef ? `<br><span class="return-list-sub">🔖 ${escapeHTML(item.documentRef)}</span>` : ""}${item.lot ? `<br><span class="return-list-sub">Lote ${escapeHTML(item.lot)}</span>` : ""}</td>
-                <td class="return-list-amount">${escapeHTML(formatCentsBR(item.amountCents))}</td>
-                <td class="return-list-process"><span class="return-badge ${visual.badge}">${escapeHTML(returnProcessLabel(item))}</span></td>
-                <td class="return-list-situation">${situation}</td>
-                <td class="return-list-observation">${info.observation || "—"}</td>
-                <td class="return-list-action">${info.action || "—"}</td>
-              </tr>`;
+              const cells = {
+                bank: `<td class="return-list-bank">${bankLabel}<br><span class="return-list-sub">${reading.detection === "automatica" ? "detectado pelo arquivo" : "escolhido manualmente"}</span></td>`,
+                file: `<td class="return-list-file">${escapeHTML(entry.fileName)}</td>`,
+                kind: `<td class="return-list-kind">${kindLabel}${item.typeLabel ? `<br><span class="return-list-sub">${escapeHTML(item.typeLabel)}${item.formLabel ? ` · ${escapeHTML(item.formLabel)}` : ""}</span>` : ""}</td>`,
+                due: `<td class="return-list-date">${item.dueDate ? escapeHTML(Core.dateBR(item.dueDate)) : "—"}${item.paymentDate && item.paymentDate !== item.dueDate ? `<br><span class="return-list-sub">Pagamento ${escapeHTML(Core.dateBR(item.paymentDate))}</span>` : ""}</td>`,
+                name: `<td class="return-list-name">${escapeHTML(item.name || "Favorecido não informado")}${item.documentRef ? `<br><span class="return-list-sub">🔖 ${escapeHTML(item.documentRef)}</span>` : ""}${item.lot ? `<br><span class="return-list-sub">Lote ${escapeHTML(item.lot)}</span>` : ""}</td>`,
+                amount: `<td class="return-list-amount">${escapeHTML(formatCentsBR(item.amountCents))}</td>`,
+                process: `<td class="return-list-process"><span class="return-badge ${visual.badge}">${escapeHTML(returnProcessLabel(item))}</span></td>`,
+                situation: `<td class="return-list-situation">${situation}</td>`,
+                observation: `<td class="return-list-observation">${info.observation || "—"}</td>`,
+                action: `<td class="return-list-action">${info.action || "—"}</td>`
+              };
+              return `<tr class="is-${escapeHTML(item.status)}">${returnListColumnOrder.map((key) => cells[key]).join("")}</tr>`;
+            };
+            const returnListHeaderHtml = () => {
+              const labels = Object.fromEntries(RETURN_LIST_COLUMNS);
+              return returnListColumnOrder.map((key) =>
+                `<th draggable="true" tabindex="0" data-return-column="${key}" title="Arraste para reordenar a coluna ${escapeHTML(labels[key])} (ou Alt+←/→)" aria-label="Coluna ${escapeHTML(labels[key])}. Arraste para reordenar, ou use Alt mais setas."><button class="return-col-move" type="button" data-return-column-move="-1" data-return-column-key="${key}" aria-label="Mover coluna ${escapeHTML(labels[key])} para a esquerda">‹</button><span>${escapeHTML(labels[key])}</span><button class="return-col-move" type="button" data-return-column-move="1" data-return-column-key="${key}" aria-label="Mover coluna ${escapeHTML(labels[key])} para a direita">›</button></th>`
+              ).join("");
             };
             const filterEmptyHtml = dueGroups.length ? "" :
-              `<p class="return-filter-empty">Nenhum lançamento neste vencimento neste arquivo (filtro ativo).</p>`;
+              `<p class="return-filter-empty">Nenhum lançamento nestes vencimentos neste arquivo (filtro ativo).</p>`;
             const itemsHtml = filterEmptyHtml + dueGroups.map((group) =>
               `<div class="return-due-group-head"><strong>${escapeHTML(dueGroupLabel(group))}</strong><span>${escapeHTML(dueGroupSummary(group))}</span></div>` +
               group.entries.map(itemCardHtml).join("")).join("");
@@ -5386,7 +5419,7 @@
               `<tr class="return-due-group-row"><td colspan="10">${escapeHTML(dueGroupLabel(group))} — ${escapeHTML(dueGroupSummary(group))}</td></tr>` +
               group.entries.map(itemRowHtml).join("")).join("");
             const listHtml = dueGroups.length ? `<div class="return-list-wrap"><table class="return-list">
-              <thead><tr><th>Banco</th><th>Arquivo</th><th>Tipo</th><th>Vencimento</th><th>Nome</th><th>Valor</th><th>Processo</th><th>Situação</th><th>Observação</th><th>Ação</th></tr></thead>
+              <thead><tr>${returnListHeaderHtml()}</tr></thead>
               <tbody>${rowsHtml}</tbody></table></div>` : filterEmptyHtml;
             const warnings = reading.warnings.filter((warning) =>
               !warning.startsWith("Este arquivo é a remessa"));
@@ -5412,13 +5445,17 @@
               });
             });
             const dates = [...counts.keys()].sort();
-            if (returnDueFilter && !counts.has(returnDueFilter)) returnDueFilter = "";
+            [...returnDueFilters].forEach((due) => {
+              if (!counts.has(due)) returnDueFilters.delete(due);
+            });
             returnFilterMenu.innerHTML =
-              `<button class="return-menu-option" type="button" role="menuitemradio" aria-checked="${String(!returnDueFilter)}" data-return-due-filter="">${returnDueFilter ? "" : "✓ "}Todos os vencimentos</button>` +
+              `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(!returnDueFilters.size)}" data-return-due-filter="">${returnDueFilters.size ? "" : "✓ "}Todos os vencimentos</button>` +
               dates.map((due) =>
-                `<button class="return-menu-option" type="button" role="menuitemradio" aria-checked="${String(returnDueFilter === due)}" data-return-due-filter="${escapeHTML(due)}">${returnDueFilter === due ? "✓ " : ""}${escapeHTML(Core.dateBR(due))} (${counts.get(due)})</button>`).join("");
+                `<button class="return-menu-option" type="button" role="menuitemcheckbox" aria-checked="${String(returnDueFilters.has(due))}" data-return-due-filter="${escapeHTML(due)}">${returnDueFilters.has(due) ? "☑ " : "☐ "}${escapeHTML(Core.dateBR(due))} (${counts.get(due)})</button>`).join("");
             if (returnFilterMenuValue) returnFilterMenuValue.textContent =
-              returnDueFilter ? Core.dateBR(returnDueFilter) : "Todos";
+              !returnDueFilters.size ? "Todos"
+              : returnDueFilters.size === 1 ? Core.dateBR([...returnDueFilters][0])
+              : `${returnDueFilters.size} vencimentos`;
           };
           const renderReturnReadings = () => {
             if (!returnFileResults) return;
@@ -5463,7 +5500,7 @@
             /* Leitura nova abre alinhada do menor para o maior
                vencimento, sem filtro; ele inverte/filtra depois. */
             returnDueSort = "asc";
-            returnDueFilter = "";
+            returnDueFilters.clear();
             refreshReturnDueControl();
             const readCount = entries.filter((entry) => entry.reading.ok).length;
             const itemCount = entries.reduce((sum, entry) =>
@@ -5541,12 +5578,93 @@
           if (returnFilterMenu) returnFilterMenu.addEventListener("click", (event) => {
             const option = event.target.closest("[data-return-due-filter]");
             if (!option) return;
-            returnDueFilter = option.dataset.returnDueFilter || "";
-            closeReturnMenus();
-            if (returnFilterMenuButton) returnFilterMenuButton.focus();
+            const due = option.dataset.returnDueFilter || "";
+            if (!due) {
+              /* "Todos" limpa a seleção múltipla e fecha o menu. */
+              returnDueFilters.clear();
+              closeReturnMenus();
+              if (returnFilterMenuButton) returnFilterMenuButton.focus();
+            } else {
+              /* Seleção múltipla: marca/desmarca e o menu continua
+                 aberto para escolher mais de um vencimento. */
+              if (returnDueFilters.has(due)) returnDueFilters.delete(due);
+              else returnDueFilters.add(due);
+            }
             refreshReturnDueFilterOptions();
             if (lastReturnEntries.length) renderReturnReadings();
+            if (due) {
+              const again = returnFilterMenu.querySelector(
+                `[data-return-due-filter="${due}"]`);
+              if (again) again.focus();
+            }
           });
+          /* Reordenar colunas da Lista: arrastar o título, botões
+             ‹ › (celular) ou Alt+←/→ com o título focado. A ordem
+             fica guardada no navegador e vale nas próximas leituras. */
+          const moveReturnListColumn = (key, targetIndex) => {
+            const from = returnListColumnOrder.indexOf(key);
+            const to = Math.max(0, Math.min(returnListColumnOrder.length - 1, targetIndex));
+            if (from < 0 || from === to) return;
+            returnListColumnOrder.splice(from, 1);
+            returnListColumnOrder.splice(to, 0, key);
+            saveReturnListColumnOrder();
+            if (lastReturnEntries.length) renderReturnReadings();
+            const head = returnFileResults &&
+              returnFileResults.querySelector(`th[data-return-column="${key}"]`);
+            if (head) head.focus();
+          };
+          let draggedReturnColumn = "";
+          if (returnFileResults) {
+            returnFileResults.addEventListener("dragstart", (event) => {
+              const head = event.target.closest("th[data-return-column]");
+              if (!head) return;
+              draggedReturnColumn = head.dataset.returnColumn;
+              if (event.dataTransfer) {
+                event.dataTransfer.effectAllowed = "move";
+                try { event.dataTransfer.setData("text/plain", draggedReturnColumn); } catch (_) {}
+              }
+              head.classList.add("is-dragging");
+            });
+            returnFileResults.addEventListener("dragover", (event) => {
+              const head = event.target.closest("th[data-return-column]");
+              if (!head || !draggedReturnColumn) return;
+              event.preventDefault();
+              if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+              returnFileResults.querySelectorAll("th.is-drop-target")
+                .forEach((el) => el.classList.remove("is-drop-target"));
+              head.classList.add("is-drop-target");
+            });
+            returnFileResults.addEventListener("drop", (event) => {
+              const head = event.target.closest("th[data-return-column]");
+              if (!head || !draggedReturnColumn) return;
+              event.preventDefault();
+              const key = draggedReturnColumn;
+              draggedReturnColumn = "";
+              moveReturnListColumn(key,
+                returnListColumnOrder.indexOf(head.dataset.returnColumn));
+            });
+            returnFileResults.addEventListener("dragend", () => {
+              draggedReturnColumn = "";
+              returnFileResults.querySelectorAll("th.is-dragging, th.is-drop-target")
+                .forEach((el) => el.classList.remove("is-dragging", "is-drop-target"));
+            });
+            returnFileResults.addEventListener("click", (event) => {
+              const moveButton = event.target.closest("[data-return-column-move]");
+              if (!moveButton) return;
+              const key = moveButton.dataset.returnColumnKey;
+              moveReturnListColumn(key,
+                returnListColumnOrder.indexOf(key) + Number(moveButton.dataset.returnColumnMove));
+            });
+            returnFileResults.addEventListener("keydown", (event) => {
+              const head = event.target.closest("th[data-return-column]");
+              if (!head || !event.altKey) return;
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              const key = head.dataset.returnColumn;
+              moveReturnListColumn(key, returnListColumnOrder.indexOf(key) +
+                (event.key === "ArrowRight" ? 1 : -1));
+            });
+          }
           /* Sincronizar com a parcela encontrada: só com confirmação
              dele, nunca automático; já baixada não baixa de novo. */
           if (returnFileResults) returnFileResults.addEventListener("click", async (event) => {

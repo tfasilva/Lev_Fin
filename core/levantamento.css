@@ -624,6 +624,24 @@
       font-size: 11.5px; text-transform: uppercase; letter-spacing: .02em;
       text-align: center; white-space: nowrap;
     }
+    .return-list th[data-return-column] { cursor: grab; }
+    .return-list th[data-return-column]:active { cursor: grabbing; }
+    .return-list th[data-return-column]:focus-visible {
+      outline: 2px solid var(--focus-ring); outline-offset: -2px;
+    }
+    .return-list th.is-dragging { opacity: .55; }
+    .return-list th.is-drop-target {
+      background: var(--green-pale); box-shadow: inset 3px 0 0 var(--green);
+    }
+    .return-col-move {
+      border: 0; background: transparent; color: var(--muted);
+      font-size: 14px; font-weight: 800; line-height: 1;
+      padding: 2px 3px; cursor: pointer; vertical-align: middle;
+    }
+    .return-col-move:hover, .return-col-move:focus-visible {
+      color: var(--green-badge-text);
+      outline: 2px solid var(--focus-ring); outline-offset: 0;
+    }
     .return-list td.return-list-amount {
       text-align: right; font-weight: 800; white-space: nowrap;
       font-variant-numeric: tabular-nums;
