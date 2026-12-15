@@ -2490,7 +2490,13 @@ select.remittance-type-select.is-pending-method option,
 .ocr-mapping label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .ocr-mapping select { min-height: var(--control-height, 36px); }
 .import-row-issues { margin: 8px 0 0; color: var(--warning); font-size: 12.5px; font-weight: 600; }
-.ocr-duplicates-note { margin: 0 0 10px; color: var(--warning); font-weight: 600; }
+.ocr-duplicates-note { margin: 0 0 10px; color: var(--red-badge-text); font-weight: 700; }
+.ocr-similar-note { margin: 0 0 10px; color: var(--warning); font-weight: 600; }
+.import-row-duplicate { opacity: .72; border-color: var(--red-badge-text); }
+.import-duplicate-note { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; }
+.import-duplicate-note.exact { color: var(--red-badge-text); background: var(--red-badge); border: 1px dashed var(--red-badge-text); }
+.import-duplicate-note.similar { color: var(--warning); border: 1px dashed var(--warning); }
+.import-force-duplicate { display: inline-flex; gap: 6px; align-items: center; font-weight: 700; cursor: pointer; }
 
 /* Cartão em imagem da empresa (prévia do que vai para o WhatsApp). */
 .company-card-preview {
