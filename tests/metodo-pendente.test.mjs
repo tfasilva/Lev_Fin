@@ -38,5 +38,5 @@ test("Pendente aparece coerente em tela, WhatsApp, PDF, Excel e cartão", () => 
 test("Pendente salva e relata sem bloquear; Pago/Autorizado seguem não se aplica", () => {
   assert.match(app, /if \(!isPendingMethod\(remType\) && !getRemittanceMethodConfig\(remType\)\)/);
   assert.match(app, /remittance-not-needed/);
-  assert.match(sw, /levfin-v46-20261215-data-atualiza/);
+  assert.match(sw, /levfin-v47-20261217-codigo-barras-caixa/);
 });

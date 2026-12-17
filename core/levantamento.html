@@ -453,23 +453,24 @@
       <div class="print-dialog-heading">
         <div>
           <h3 id="barcodeTitle">🧾 Código de Barras sem Espaços</h3>
-          <p>Cole o código de barras ou a linha digitável com espaços, pontos ou hífens e copie o resultado limpo, só com os dígitos na mesma ordem. Ao copiar, a janela recolhe. Não fica gravado no histórico nem no backup.</p>
+          <p>Cole o código de barras ou a linha digitável na caixa abaixo: os espaços, pontos e hífens saem automaticamente e o código limpo aparece na caixa seguinte, só com os dígitos na mesma ordem. Ao copiar, a janela recolhe. Não fica gravado no histórico nem no backup.</p>
         </div>
         <button class="button small print-dialog-close" id="closeBarcodeButton" type="button" aria-label="Fechar janela do código de barras">Fechar</button>
       </div>
       <div class="barcode-grid">
         <div class="field">
-          <label for="barcodeInput">Código colado</label>
-          <input id="barcodeInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Cole aqui o código com espaços...">
+          <label for="barcodeInput">Cole o código aqui</label>
+          <input id="barcodeInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Cole aqui o código com espaços e pontos...">
         </div>
         <div class="field">
-          <label for="barcodeOutput">Sem espaços</label>
+          <label for="barcodeOutput">Código limpo — sem espaços e pontos</label>
           <input id="barcodeOutput" type="text" readonly placeholder="O resultado aparece aqui">
         </div>
         <div class="barcode-actions">
           <span class="barcode-count" id="barcodeCount" aria-live="polite"></span>
+          <button class="button small" id="barcodePasteButton" type="button">📋 Colar e limpar</button>
           <button class="button small" id="barcodeClearButton" type="button">Limpar</button>
-          <button class="button small primary" id="barcodeCopyButton" type="button">Copiar</button>
+          <button class="button small primary" id="barcodeCopyButton" type="button" disabled>Copiar</button>
         </div>
       </div>
     </div>

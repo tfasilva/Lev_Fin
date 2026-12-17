@@ -73,3 +73,20 @@ test("Remessa | Retorno: botão fixo menor abre janela com detecção automátic
   assert.match(app, /Core\.listRemessaRetornoBanks\(\)/);
   assert.doesNotMatch(html, /Aguardando o arquivo de exemplo/);
 });
+
+test("código de barras: colar na caixa limpa espaços e pontos na hora", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  // Caixa de colar e caixa do resultado, com os nomes do caminho real.
+  assert.match(html, /Cole o código aqui/);
+  assert.match(html, /Código limpo — sem espaços e pontos/);
+  assert.match(html, /id="barcodePasteButton"[^>]*>📋 Colar e limpar<\/button>/);
+  // Colar (Ctrl+V/menu), arrastar e digitar atualizam o resultado;
+  // o botão lê a área de transferência quando o navegador permite.
+  assert.match(app, /barcodeInput\.addEventListener\("paste"/);
+  assert.match(app, /clipboardData\.getData\("text\/plain"\)/);
+  assert.match(app, /barcodeInput\.addEventListener\("drop"/);
+  assert.match(app, /barcodeInput\.addEventListener\("input", updateBarcode\)/);
+  assert.match(app, /navigator\.clipboard\.readText\(\)/);
+  assert.match(app, /insertBarcodeText\(text, true\)/);
+});

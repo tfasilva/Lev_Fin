@@ -4898,9 +4898,11 @@
         const barcodeCount = $("barcodeCount");
         const barcodeCopyButton = $("barcodeCopyButton");
         const barcodeClearButton = $("barcodeClearButton");
+        const barcodePasteButton = $("barcodePasteButton");
         bindQuickDialogClose(barcodeDialog, $("closeBarcodeButton"));
         if ($("openBarcodeButton")) $("openBarcodeButton").addEventListener("click", () => {
           openQuickDialog(barcodeDialog);
+          if (barcodeInput) barcodeInput.dispatchEvent(new Event("input"));
           if (barcodeInput) {
             barcodeInput.focus();
             barcodeInput.select();
@@ -4913,8 +4915,61 @@
             const digits = (cleaned.match(/\d/g) || []).length;
             if (barcodeCount) barcodeCount.textContent = cleaned ? `${digits} dígito${digits === 1 ? "" : "s"}` : "";
             if (barcodeCopyButton) barcodeCopyButton.disabled = !cleaned;
+            return cleaned;
           };
+          /* Colar é o caminho principal: lê o texto colado na hora e
+             já mostra o código sem espaços/pontos, sem depender só do
+             evento input (que alguns navegadores/teclados não disparam
+             do mesmo jeito ao colar). Arrastar o texto para a caixa e
+             o botão "Colar e limpar" usam o mesmo caminho. */
+          const insertBarcodeText = (text, replaceAll = false) => {
+            const value = String(text == null ? "" : text);
+            if (!value) return;
+            if (replaceAll || barcodeInput.selectionStart == null) {
+              barcodeInput.value = value;
+            } else {
+              const start = barcodeInput.selectionStart;
+              const end = barcodeInput.selectionEnd == null ? start : barcodeInput.selectionEnd;
+              barcodeInput.value = barcodeInput.value.slice(0, start) + value + barcodeInput.value.slice(end);
+              const cursor = start + value.length;
+              try { barcodeInput.setSelectionRange(cursor, cursor); } catch (error) { /* caixa sem seleção */ }
+            }
+            updateBarcode();
+          };
+          barcodeInput.addEventListener("paste", (event) => {
+            const clipboardData = event.clipboardData || window.clipboardData;
+            const text = clipboardData ? (clipboardData.getData("text/plain") || clipboardData.getData("text")) : "";
+            if (!text) return;
+            event.preventDefault();
+            event.stopPropagation();
+            insertBarcodeText(text);
+          });
+          barcodeInput.addEventListener("drop", (event) => {
+            const text = event.dataTransfer ? (event.dataTransfer.getData("text/plain") || event.dataTransfer.getData("text")) : "";
+            if (!text) return;
+            event.preventDefault();
+            event.stopPropagation();
+            insertBarcodeText(text, true);
+          });
           barcodeInput.addEventListener("input", updateBarcode);
+          barcodeInput.addEventListener("change", updateBarcode);
+          if (barcodePasteButton) barcodePasteButton.addEventListener("click", async () => {
+            try {
+              if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error("sem leitura da área de transferência");
+              const text = await navigator.clipboard.readText();
+              if (!text) {
+                notify("Nada para colar: copie o código primeiro.");
+                barcodeInput.focus();
+                return;
+              }
+              insertBarcodeText(text, true);
+              barcodeInput.focus();
+            } catch (error) {
+              barcodeInput.focus();
+              barcodeInput.select();
+              notify("Cole o código na caixa com Ctrl+V: os espaços e pontos saem automaticamente.");
+            }
+          });
           barcodeInput.addEventListener("keydown", (event) => {
             if (event.key === "Enter" && barcodeCopyButton && !barcodeCopyButton.disabled) {
               event.preventDefault();
