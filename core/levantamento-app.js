@@ -674,6 +674,7 @@
         };
         const parentId = sanitizeImportedId(report.parentId);
         if (parentId) normalized.parentId = parentId;
+        if (report.preservedBeforeTopDeletion === true) normalized.preservedBeforeTopDeletion = true;
         if (typeof report.closedAt === "string" && !Number.isNaN(Date.parse(report.closedAt))) {
           normalized.closedAt = new Date(report.closedAt).toISOString();
         }
@@ -1899,15 +1900,16 @@
           }
         });
         $("receiptRows").querySelectorAll("[data-remove-receipt]").forEach((btn) => {
-          btn.addEventListener("click", () => {
+          btn.addEventListener("click", async () => {
             const company2 = state.draft.companies[state.activeCompany];
-            const snapshot = { draft: snapshotDraft() };
+            const snapshot = { draft: snapshotDraft(), history: readHistoryReports() };
+            if (!await preserveDraftBelowBeforeTopDeletion()) return;
             getCompanyReceipts(company2).splice(Number(btn.dataset.removeReceipt), 1);
             renderReceipts();
             renderOverview();
             updateWhatsAppPreview();
             scheduleAutoSave();
-            showUndo("Recebimento removido.", snapshot);
+            showUndo("Recebimento removido em cima; cópia preservada embaixo no histórico/semana.", snapshot);
           });
         });
         $("receiptRows").querySelectorAll("[data-duplicate-receipt]").forEach((btn) => {
@@ -2006,19 +2008,20 @@
         }
       }
 
-      function clearCompanyReceipts() {
+      async function clearCompanyReceipts() {
         const company = state.draft.companies[state.activeCompany];
         const list = getCompanyReceipts(company);
         if (!list.length) return;
         const vinculados = list.filter(isExternalItem).length;
-        if (!window.confirm(`Tem certeza que deseja apagar os recebimentos manuais da empresa ${company.name}?${vinculados ? ` ${vinculados} linha(s) do gestão serão mantidas.` : ""}`)) return;
-        const snapshot = { draft: snapshotDraft() };
+        if (!window.confirm(`Apagar os recebimentos manuais da empresa ${company.name} só em cima? Antes, o levantamento atual fica salvo embaixo no histórico/semana.${vinculados ? ` ${vinculados} linha(s) do gestão serão mantidas em cima.` : ""}`)) return;
+        const snapshot = { draft: snapshotDraft(), history: readHistoryReports() };
+        if (!await preserveDraftBelowBeforeTopDeletion()) return;
         company.receipts = list.filter(isExternalItem);
         renderReceipts();
         renderOverview();
         updateWhatsAppPreview();
         scheduleAutoSave();
-        showUndo(`Recebimentos de ${company.name} foram removidos.`, snapshot);
+        showUndo(`Recebimentos de ${company.name} removidos em cima; cópia preservada embaixo no histórico/semana.`, snapshot);
       }
 
       function renderTabs() {
@@ -2293,16 +2296,17 @@
         });
 
         $("paymentRows").querySelectorAll("[data-remove]").forEach((btn) => {
-          btn.addEventListener("click", () => {
+          btn.addEventListener("click", async () => {
             readActiveCompany();
-            const snapshot = { draft: snapshotDraft() };
+            const snapshot = { draft: snapshotDraft(), history: readHistoryReports() };
+            if (!await preserveDraftBelowBeforeTopDeletion()) return;
             company.payments.splice(Number(btn.dataset.remove), 1);
             renderPayments();
             renderTabs();
             renderOverview();
             updateWhatsAppPreview();
             scheduleAutoSave();
-            showUndo("Lançamento removido.", snapshot);
+            showUndo("Lançamento removido em cima; cópia preservada embaixo no histórico/semana.", snapshot);
           });
         });
 
@@ -2640,7 +2644,14 @@
           return;
         }
         const allReports = ensureClosedFrozen(readHistoryReports());
-        const latest = latestReportsByRoot(allReports)
+        const latestByRoot = latestReportsByRoot(allReports);
+        const latestIds = new Set(latestByRoot.map((report) => String(report.id)));
+        /* Cópia preservada ao apagar em cima continua visível embaixo
+           mesmo depois de salvar uma versão nova sem o lançamento:
+           em cima apaga para não ficar massante, embaixo não apaga. */
+        const preservedOlder = allReports.filter((report) =>
+          report.preservedBeforeTopDeletion === true && !latestIds.has(String(report.id)));
+        const latest = [...latestByRoot, ...preservedOlder]
           .sort((a, b) => String(b.endDate).localeCompare(String(a.endDate)) || String(b.savedAt).localeCompare(String(a.savedAt)));
         const today = todayISO();
         const term = normalizeText(state.historySearch || "");
@@ -2660,6 +2671,7 @@
         const active = currentActiveAll.slice(0, limit);
         const versionCount = (report) => allReports.filter((r) => (r.rootId || r.id) === (report.rootId || report.id)).length;
         const versionLabel = (report) => `versão ${report.version || 1}${versionCount(report) > 1 ? ` de ${versionCount(report)}` : ""}`;
+        const preservedLabel = (report) => report.preservedBeforeTopDeletion ? " · 🗄️ preservado ao apagar em cima — continua salvo embaixo" : "";
 
         const closedDayHtml = (report) => {
           const expanded = state.expandedHistoryDays.has(String(report.id));
@@ -2668,7 +2680,7 @@
               ${historyToggleButton("day", report.id, expanded, `detalhes de ${dateBR(report.endDate)}`)}
               <div class="history-summary">
                 <span class="history-title">📅 ${escapeHTML(reportTitleLine(report))}</span>
-                <span class="history-meta">Fechado · tudo pago/confirmado · ${versionLabel(report)}</span>
+                <span class="history-meta">Fechado · tudo pago/confirmado · ${versionLabel(report)}${preservedLabel(report)}</span>
                 ${reportSyntheticHtml(report)}
               </div>
             </div>
@@ -2711,7 +2723,7 @@
                 ${historyToggleButton("day", report.id, expanded, `detalhes de ${dateBR(report.endDate)}`)}
                 <div class="history-summary">
                   <span class="history-title">📅 ${escapeHTML(reportTitleLine(report))}</span>
-                  <span class="history-meta">⚠️ ${pendencies.total} pendência(s): ${pendencies.payments} lançamento(s) não pago(s) e ${pendencies.receipts} recebimento(s) não confirmado(s) · ${versionLabel(report)}</span>
+                  <span class="history-meta">⚠️ ${pendencies.total} pendência(s): ${pendencies.payments} lançamento(s) não pago(s) e ${pendencies.receipts} recebimento(s) não confirmado(s) · ${versionLabel(report)}${preservedLabel(report)}</span>
                   ${reportSyntheticHtml(report)}
                 </div>
                 <div class="history-actions">
@@ -2737,7 +2749,7 @@
                 ${historyToggleButton("day", report.id, expanded, `detalhes de ${label}`)}
                 <div class="history-summary">
                   <div class="history-title">📅 Levantamento: ${escapeHTML(label)}</div>
-                  <div class="history-meta">Salvo em ${escapeHTML(dateSaved)} · ${report.companies.length} empresas · ${totalPayments} lançamento(s) · ${versionLabel(report)}${pendencies ? ` · ${pendencies} pendência(s)` : ""}</div>
+                  <div class="history-meta">Salvo em ${escapeHTML(dateSaved)} · ${report.companies.length} empresas · ${totalPayments} lançamento(s) · ${versionLabel(report)}${pendencies ? ` · ${pendencies} pendência(s)` : ""}${preservedLabel(report)}</div>
                   ${reportSyntheticHtml(report)}
                 </div>
                 <div class="history-actions">
@@ -2841,6 +2853,10 @@
 
         if (existing && comparableReport(existing) === comparableReport(record)) {
           savedRecord = existing;
+          if (options.preservedBeforeTopDeletion && !existing.preservedBeforeTopDeletion) {
+            existing.preservedBeforeTopDeletion = true;
+            changed = true;
+          }
           if (closed && !existing.frozenTotals) {
             existing.frozenTotals = Core.frozenTotalsFor(existing, reportStatusKind, (company) => companyPeriodOf(company));
             existing.closedAt = existing.closedAt || new Date().toISOString();
@@ -2851,6 +2867,7 @@
           record.parentId = existing.id;
           record.version = (existing.version || 1) + 1;
           record.id = Date.now() + Math.floor(Math.random() * 1000);
+          if (options.preservedBeforeTopDeletion) record.preservedBeforeTopDeletion = true;
           delete record.closedAt;
           delete record.frozenTotals;
           if (closed) {
@@ -2863,6 +2880,7 @@
           record.id = Date.now() + Math.floor(Math.random() * 1000);
           record.rootId = record.id;
           record.version = 1;
+          if (options.preservedBeforeTopDeletion) record.preservedBeforeTopDeletion = true;
           delete record.closedAt;
           delete record.frozenTotals;
           if (closed) {
@@ -2878,6 +2896,130 @@
           if (ok === false) return { ok: false, record: savedRecord, changed, closed, pendencies };
         }
         return { ok: true, record: savedRecord, changed, closed, pendencies };
+      }
+
+
+      /* Apagar em cima não apaga embaixo (pedido do Thiago): antes de
+         remover lançamento/recebimento, limpar a empresa ou iniciar
+         outro levantamento na área de trabalho, o estado atual é
+         preservado no histórico/semana lá embaixo. Se ele salvar depois
+         a versão já sem o lançamento, a cópia preservada continua
+         visível embaixo (renderHistory inclui preservados antigos).
+         Se não der para preservar, não apaga em cima. */
+      function meaningfulTopItem(item, kind) {
+        if (!item) return false;
+        const description = String(item.description || "").trim();
+        const amount = Number(item.amountCents) > 0 || Number(item.amount) > 0;
+        const date = kind === "receipt" ? item.date : item.dueDate;
+        return Boolean(description || amount || date);
+      }
+      function topItemKey(item, kind) {
+        const normalized = kind === "receipt" ? normalizeImportedReceipt(item) : normalizeImportedPayment(item);
+        return normalized ? JSON.stringify(normalized) : null;
+      }
+      function reportContainsDraftItems(report) {
+        return state.draft.companies.every((company, index) => {
+          const savedCompany = report.companies[index];
+          if (!savedCompany) return false;
+          const containsAll = (items, savedItems, kind) => {
+            const counts = new Map();
+            (savedItems || []).forEach((item) => {
+              const key = topItemKey(item, kind);
+              if (key) counts.set(key, (counts.get(key) || 0) + 1);
+            });
+            return (items || []).filter((item) => meaningfulTopItem(item, kind)).every((item) => {
+              const key = topItemKey(item, kind);
+              if (!key || !counts.get(key)) return false;
+              counts.set(key, counts.get(key) - 1);
+              return true;
+            });
+          };
+          return containsAll(company.payments, savedCompany.payments, "payment") &&
+            containsAll(company.receipts, savedCompany.receipts, "receipt");
+        });
+      }
+      async function preserveDraftBelowBeforeTopDeletion() {
+        readMetadata();
+        const hasItems = state.draft.companies.some((company) =>
+          (company.payments || []).some((item) => meaningfulTopItem(item, "payment")) ||
+          (company.receipts || []).some((item) => meaningfulTopItem(item, "receipt")));
+        if (!hasItems) return true;
+        const invalid = !isValidISODate(state.draft.startDate) || !isValidISODate(state.draft.endDate) ||
+          state.draft.companies.some((company) =>
+            (company.payments || []).some((item) => meaningfulTopItem(item, "payment") && !topItemKey(item, "payment")) ||
+            (company.receipts || []).some((item) => meaningfulTopItem(item, "receipt") && !topItemKey(item, "receipt")));
+        if (invalid) {
+          notify("Não apaguei em cima: confira datas/valores para o lançamento ficar salvo embaixo no histórico/semana.", true);
+          return false;
+        }
+        const history = readHistoryReports();
+        const rootId = state.draft.rootId || state.draft.id;
+        const sameRoot = (report) => !rootId || String(report.rootId || report.id) === String(rootId);
+        const preserved = history.filter((report) => report.preservedBeforeTopDeletion && sameRoot(report));
+        if (preserved.some(reportContainsDraftItems)) return true;
+        if (preserved.length) {
+          /* Já há cópia preservada deste levantamento: une os itens
+             atuais nela, sem criar outra cópia e sem perder o que já
+             foi apagado em cima antes. */
+          const target = preserved.sort((a, b) => (b.version || 1) - (a.version || 1))[0];
+          state.draft.companies.forEach((company, index) => {
+            const normalizedCompany = normalizeImportedCompany(company);
+            if (!normalizedCompany) return;
+            if (!target.companies[index]) { target.companies[index] = normalizedCompany; return; }
+            const savedCompany = target.companies[index];
+            const union = (currentItems, savedItems, kind) => {
+              const counts = new Map();
+              (savedItems || []).forEach((item) => {
+                const key = topItemKey(item, kind);
+                if (key) counts.set(key, (counts.get(key) || 0) + 1);
+              });
+              const merged = [...(savedItems || [])];
+              (currentItems || []).filter((item) => meaningfulTopItem(item, kind)).forEach((item) => {
+                const key = topItemKey(item, kind);
+                if (counts.get(key)) counts.set(key, counts.get(key) - 1);
+                else merged.push(JSON.parse(key));
+              });
+              return merged;
+            };
+            const payments = union(company.payments, savedCompany.payments, "payment");
+            const receipts = union(company.receipts, savedCompany.receipts, "receipt");
+            target.companies[index] = { ...normalizedCompany, payments, receipts };
+          });
+          target.startDate = target.startDate < state.draft.startDate ? target.startDate : state.draft.startDate;
+          target.endDate = target.endDate > state.draft.endDate ? target.endDate : state.draft.endDate;
+          target.referenceTime = state.draft.referenceTime || target.referenceTime;
+          target.savedAt = new Date().toISOString();
+          delete target.frozenTotals;
+          delete target.closedAt;
+          const ok = await writeHistoryReports(history);
+          if (ok === false || !readHistoryReports().some((report) => report.preservedBeforeTopDeletion && reportContainsDraftItems(report))) {
+            notify("Não apaguei em cima: não foi possível preservar embaixo no histórico. Exporte um backup agora.", true);
+            return false;
+          }
+          renderHistory().catch(showError);
+          return true;
+        }
+        const alreadyBelow = history.find((report) => sameRoot(report) && reportContainsDraftItems(report));
+        if (alreadyBelow) {
+          alreadyBelow.preservedBeforeTopDeletion = true;
+          const ok = await writeHistoryReports(history);
+          if (ok === false) {
+            notify("Não apaguei em cima: não foi possível preservar embaixo no histórico. Exporte um backup agora.", true);
+            return false;
+          }
+          renderHistory().catch(showError);
+          return true;
+        }
+        const result = await archiveDraftToHistory(state.draft, { preservedBeforeTopDeletion: true });
+        if (!result.ok || !readHistoryReports().some((report) => report.preservedBeforeTopDeletion && reportContainsDraftItems(report))) {
+          notify("Não apaguei em cima: não foi possível preservar embaixo no histórico. Exporte um backup agora.", true);
+          return false;
+        }
+        state.draft.id = result.record.id;
+        state.draft.rootId = result.record.rootId || result.record.id;
+        state.draft.version = result.record.version || 1;
+        renderHistory().catch(showError);
+        return true;
       }
 
       async function saveReport(silent = false) {
@@ -3318,9 +3460,14 @@
         if (!target) return;
         const rootId = target.rootId || target.id;
         const versions = history.filter((r) => (r.rootId || r.id) === rootId);
-        if (!window.confirm(`Excluir este levantamento (${versions.length} versão(ões)) do histórico?`)) return;
+        const onlyPreservedCopy = target.preservedBeforeTopDeletion === true && versions.length > 1;
+        if (!window.confirm(onlyPreservedCopy
+          ? "Excluir só esta cópia preservada do histórico? As outras versões continuam salvas embaixo."
+          : `Excluir este levantamento (${versions.length} versão(ões)) do histórico?`)) return;
         const snapshot = { history: JSON.parse(JSON.stringify(history)) };
-        writeHistoryReports(history.filter((r) => (r.rootId || r.id) !== rootId));
+        writeHistoryReports(onlyPreservedCopy
+          ? history.filter((r) => String(r.id) !== String(id))
+          : history.filter((r) => (r.rootId || r.id) !== rootId));
         if (String(state.draft.id) === String(id)) { state.draft.id = null; state.draft.rootId = null; state.draft.version = null; $("saveReportButton").textContent = "💾 Salvar Levantamento"; }
         renderHistory();
         showUndo("Levantamento excluído do histórico.", snapshot);
@@ -4065,24 +4212,26 @@
         }
       }
 
-      function clearCompanyPayments() {
+      async function clearCompanyPayments() {
         const company = state.draft.companies[state.activeCompany];
         if (!company.payments.length) return;
         const vinculados = company.payments.filter(isExternalItem).length;
-        if (!window.confirm(`Tem certeza que deseja apagar os lançamentos manuais da empresa ${company.name}?${vinculados ? ` ${vinculados} linha(s) do gestão serão mantidas.` : ""}`)) return;
+        if (!window.confirm(`Apagar os lançamentos manuais da empresa ${company.name} só em cima? Antes, o levantamento atual fica salvo embaixo no histórico/semana.${vinculados ? ` ${vinculados} linha(s) do gestão serão mantidas em cima.` : ""}`)) return;
         readActiveCompany();
-        const snapshot = { draft: snapshotDraft() };
+        const snapshot = { draft: snapshotDraft(), history: readHistoryReports() };
+        if (!await preserveDraftBelowBeforeTopDeletion()) return;
         company.payments = company.payments.filter(isExternalItem);
         renderPayments();
         renderTabs();
         renderOverview();
         updateWhatsAppPreview();
         scheduleAutoSave();
-        showUndo(`Lançamentos de ${company.name} foram removidos.`, snapshot);
+        showUndo(`Lançamentos de ${company.name} removidos em cima; cópia preservada embaixo no histórico/semana.`, snapshot);
       }
 
-      function startNewReport() {
-        if (window.confirm("Iniciar um novo levantamento? Os dados atuais não salvos serão descartados.")) {
+      async function startNewReport() {
+        if (window.confirm("Iniciar um novo levantamento? Antes de limpar em cima, o levantamento atual fica salvo embaixo no histórico/semana.")) {
+          if (!await preserveDraftBelowBeforeTopDeletion()) return;
           storageRemove(AUTOSAVE_KEY);
           state.draft = newDraft();
           state.activeCompany = 0;

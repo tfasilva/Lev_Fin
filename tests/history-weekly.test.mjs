@@ -148,3 +148,17 @@ test("identidade LevvFinn no cabeçalho, trava, favicon e PWA", () => {
   assert.match(sw, /levfin-v47-20261217-codigo-barras-caixa/);
   assert.match(sw, /assets\/logo-levvfinn\.svg/);
 });
+
+test("apagar em cima não apaga embaixo: preserva no histórico/semana antes", () => {
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  // Todos os caminhos de apagar/limpar em cima preservam antes;
+  // se não preservar, não apaga.
+  assert.match(app, /async function preserveDraftBelowBeforeTopDeletion\(\)/);
+  assert.equal((app.match(/if \(!await preserveDraftBelowBeforeTopDeletion\(\)\) return;/g) || []).length, 5);
+  assert.match(app, /archiveDraftToHistory\(state\.draft, \{ preservedBeforeTopDeletion: true \}\)/);
+  assert.match(app, /preservedOlder = allReports\.filter/);
+  assert.match(app, /preservado ao apagar em cima — continua salvo embaixo/);
+  assert.match(app, /onlyPreservedCopy/);
+  assert.match(html, /Apagar lançamento\/dia em cima não apaga embaixo/);
+});
