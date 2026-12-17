@@ -145,6 +145,20 @@ test("identidade LevvFinn no cabeçalho, trava, favicon e PWA", () => {
   assert.match(index, /rel="apple-touch-icon" href="icons\/apple-touch-icon\.svg/);
   assert.deepEqual(manifest.icons.map((icon) => icon.sizes), ["192x192", "512x512", "512x512"]);
   assert.ok(manifest.icons.every((icon) => icon.type === "image/svg+xml" && icon.src.endsWith("20261212-layout-ocr")));
-  assert.match(sw, /levfin-v46-20261215-data-atualiza/);
+  assert.match(sw, /levfin-v47-20261217-codigo-barras-caixa/);
   assert.match(sw, /assets\/logo-levvfinn\.svg/);
+});
+
+test("apagar em cima não apaga embaixo: preserva no histórico/semana antes", () => {
+  const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  // Todos os caminhos de apagar/limpar em cima preservam antes;
+  // se não preservar, não apaga.
+  assert.match(app, /async function preserveDraftBelowBeforeTopDeletion\(\)/);
+  assert.equal((app.match(/if \(!await preserveDraftBelowBeforeTopDeletion\(\)\) return;/g) || []).length, 5);
+  assert.match(app, /archiveDraftToHistory\(state\.draft, \{ preservedBeforeTopDeletion: true \}\)/);
+  assert.match(app, /preservedOlder = allReports\.filter/);
+  assert.match(app, /preservado ao apagar em cima — continua salvo embaixo/);
+  assert.match(app, /onlyPreservedCopy/);
+  assert.match(html, /Apagar lançamento\/dia em cima não apaga embaixo/);
 });

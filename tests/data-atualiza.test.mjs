@@ -42,5 +42,5 @@ test("data da prévia de leitura reorganiza no blur, não no change", () => {
 });
 
 test("cache/service worker versionados para a correção chegar no Pages", () => {
-  assert.match(sw, /levfin-v46-20261215-data-atualiza/);
+  assert.match(sw, /levfin-v47-20261217-codigo-barras-caixa/);
 });
