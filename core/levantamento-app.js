@@ -1141,16 +1141,24 @@
       /* Período automático (regra do Thiago, 21/12/2026): semana útil
          de segunda a sexta, data inicial no dia atual (terça começa
          terça) e data final na sexta-feira — com ou sem lançamento.
+         Relatório aberto de outra semana segue a semana dele, não a
+         de hoje: semana que vem abre de segunda a sexta dela, e
+         semana já passada abre de segunda a sexta da semana passada
+         à qual o relatório pertencia (_reportWeekKey, gravado ao
+         abrir; rascunho novo, sem âncora, segue a semana atual).
          Só sincroniza a empresa do rascunho atual — histórico/backup
          não é reescrito e lançamento de dia já passado da semana
          continua salvo (o salvamento grava o rascunho inteiro).
          Ajuste manual nas datas marca periodManual e a regra para de
-         mexer até ele tocar em "Período automático"; as caixas ficam
-         sempre abertas para alterar. */
+         mexer até ele tocar em "Período automático", que volta para
+         a semana do relatório aberto; as caixas ficam sempre abertas
+         para alterar. */
       function autoAdjustCompanyPeriod(company) {
         if (!company || company.periodManual === true) return false;
         if (!state.draft || !state.draft.companies.includes(company)) return false;
-        const auto = Core.autoPeriodForWeek(todayISO());
+        const auto = Core.isValidISODate(state.draft._reportWeekKey)
+          ? Core.autoPeriodForReportWeek(state.draft._reportWeekKey, todayISO())
+          : Core.autoPeriodForWeek(todayISO());
         if (!auto) return false;
         const changed = company.startDate !== auto.startDate || company.endDate !== auto.endDate;
         company.startDate = auto.startDate;
@@ -2933,6 +2941,7 @@
         delete base._storage;
         delete base._reopenedFrom;
         delete base._workDateISO;
+        delete base._reportWeekKey;
         const segments = Core.splitReportByWorkWeek(base);
         /* Duplicados antigos da mesma semana consolidam antes de
            salvar, para o salvamento cair no card certo. */
@@ -3634,6 +3643,16 @@
         const draft = JSON.parse(JSON.stringify(report));
         draft._storage = "local";
         draft._workDateISO = todayISO();
+        /* Abrir recalcula as datas pela semana do relatório (regra
+           do Thiago, 21/12/2026): esta semana pega do dia atual até
+           sexta; semana que vem, segunda a sexta dela; semana já
+           passada, segunda a sexta da semana à qual ele pertencia.
+           O periodManual gravado (inclusive o que a divisão por
+           semana impôs) não segura a data velha na abertura — ajuste
+           manual continua valendo enquanto o relatório está aberto,
+           e "Período automático" volta para a semana dele. Nenhum
+           lançamento muda de semana: só a janela exibida/processada. */
+        draft._reportWeekKey = Core.reportWeekKeyOf(report);
         if (reopenClosed) draft._reopenedFrom = report.id;
         delete draft.closedAt;
         delete draft.frozenTotals;
@@ -3643,10 +3662,12 @@
           if (company.bankName === undefined || company.bankName === null) company.bankName = (entry && typeof entry === "object" ? (entry.bankName || "") : "");
           if (company.startDate === undefined) company.startDate = "";
           if (company.endDate === undefined) company.endDate = "";
+          company.periodManual = false;
           if (company.referenceTime === undefined) company.referenceTime = "";
           if (!Array.isArray(company.receipts)) company.receipts = [];
         });
         state.draft = draft; state.activeCompany = 0;
+        draft.companies.forEach((company) => autoAdjustCompanyPeriod(company));
         $("saveReportButton").textContent = "💾 Atualizar Levantamento";
         render();
         notify(reopenClosed
@@ -5069,7 +5090,9 @@
           active.periodManual = false;
           const changed = autoAdjustCompanyPeriod(active);
           renderPayments(); renderReceipts(); renderOverview(); updateWhatsAppPreview(); scheduleAutoSave();
-          notify("Período automático: do dia atual até a sexta-feira da semana.");
+          notify(Core.isValidISODate(state.draft._reportWeekKey)
+            ? "Período automático: datas da semana deste relatório."
+            : "Período automático: do dia atual até a sexta-feira da semana.");
         });
 
         $("searchPaymentsInput").addEventListener("input", (e) => {

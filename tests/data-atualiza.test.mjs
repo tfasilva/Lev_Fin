@@ -42,5 +42,5 @@ test("data da prévia de leitura reorganiza no blur, não no change", () => {
 });
 
 test("cache/service worker versionados para a correção chegar no Pages", () => {
-  assert.match(sw, /levfin-v51-20261221-historico-sem-duplicar/);
+  assert.match(sw, /levfin-v52-20261221-datas-relatorio/);
 });
