@@ -1179,6 +1179,17 @@
         return cents === null ? null : cents / 100;
       }
 
+      /* Valor editado na prévia: amount e amountCents andam juntos.
+         O resumo/total leem amountCents (Core.amountCentsOf); se só
+         amount mudasse, o resumo ficava com o valor velho do print
+         enquanto a caixa mostrava o novo. */
+      function setImportRowAmount(row, text) {
+        const cents = String(text).trim() === "" ? null : Core.parseMoneyToCents(text);
+        row.amountCents = cents;
+        row.amount = cents === null ? "" : cents / 100;
+        return row.amount;
+      }
+
       function formatReviewAmount(value) {
         if (value === '' || value === null || !Number.isFinite(Number(value))) return '';
         /* Padrão do Thiago: valor sempre com R$ e duas casas,
@@ -1354,8 +1365,10 @@
               row.ocrAmountMissing = false;
             } else if (Math.abs(previous - candidateValue) <= 0.01) {
               row.amount = Math.round(candidateValue * 100) / 100;
+              row.amountCents = Math.round(candidateValue * 100);
             } else if (confidence >= row.amountConfidence + 6) {
               row.amount = Math.round(candidateValue * 100) / 100;
+              row.amountCents = Math.round(candidateValue * 100);
               row.amountConfidence = confidence;
             } else if (row.amountConfidence >= confidence + 6) {
               // Keep the full-table value when its amount cell was read more clearly.
@@ -1363,6 +1376,7 @@
               row.ocrAmountOriginal = previous;
               row.ocrAmountSuggestion = candidateValue;
               row.amount = "";
+              row.amountCents = null;
               row.confidence = Math.min(row.confidence, 60);
               row.amountConflict = true;
             }
@@ -1618,8 +1632,7 @@
             const index = Number(card.dataset.importRow);
             const field = input.dataset.importField;
             if (field === "amount") {
-              const parsedAmount = parseReviewAmount(input.value);
-              state.importRows[index].amount = input.value.trim() === "" ? "" : (parsedAmount !== null && Number.isFinite(parsedAmount) ? parsedAmount : "");
+              setImportRowAmount(state.importRows[index], input.value);
             } else if (field === "confirmed") state.importRows[index].confirmed = input.checked;
             else if (field === "supplier" || field === "history") {
               ensureDetailParts(state.importRows[index]);
@@ -1662,13 +1675,10 @@
           }
           if (input.dataset.importField === "amount") {
             input.addEventListener("blur", () => {
-              const parsedAmount = parseReviewAmount(input.value);
-              if (input.value.trim() === "") { state.importRows[Number(input.closest("[data-import-row]").dataset.importRow)].amount = ""; input.value = ""; }
-              else if (parsedAmount !== null && Number.isFinite(parsedAmount)) {
-                const index = Number(input.closest("[data-import-row]").dataset.importRow);
-                state.importRows[index].amount = parsedAmount;
-                input.value = formatReviewAmount(parsedAmount);
-              }
+              const index = Number(input.closest("[data-import-row]").dataset.importRow);
+              const parsedAmount = setImportRowAmount(state.importRows[index], input.value);
+              input.value = parsedAmount === "" ? "" : formatReviewAmount(parsedAmount);
+              renderOcrSummary();
             });
           }
         });

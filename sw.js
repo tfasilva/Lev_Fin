@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v48-20261221-periodo-segunda-sexta";
+const CACHE_NAME = "levfin-v49-20261221-ocr-total-previa";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261221-periodo-segunda-sexta",
-  "./core/ocr-print.js?v=20261221-periodo-segunda-sexta",
-  "./core/levantamento-app.js?v=20261221-periodo-segunda-sexta",
-  "./core/levantamento.css?v=20261221-periodo-segunda-sexta",
-  "./core/levantamento.html?v=20261221-periodo-segunda-sexta",
+  "./core/finance-core.js?v=20261221-ocr-total-previa",
+  "./core/ocr-print.js?v=20261221-ocr-total-previa",
+  "./core/levantamento-app.js?v=20261221-ocr-total-previa",
+  "./core/levantamento.css?v=20261221-ocr-total-previa",
+  "./core/levantamento.html?v=20261221-ocr-total-previa",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261221-periodo-segunda-sexta",
+  "./host/pages/pages-bootstrap.js?v=20261221-ocr-total-previa",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

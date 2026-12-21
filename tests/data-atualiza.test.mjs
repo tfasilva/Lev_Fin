@@ -42,5 +42,5 @@ test("data da prévia de leitura reorganiza no blur, não no change", () => {
 });
 
 test("cache/service worker versionados para a correção chegar no Pages", () => {
-  assert.match(sw, /levfin-v48-20261221-periodo-segunda-sexta/);
+  assert.match(sw, /levfin-v49-20261221-ocr-total-previa/);
 });
