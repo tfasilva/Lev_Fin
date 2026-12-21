@@ -4,7 +4,7 @@
 (() => {
   "use strict";
 
-  const VERSION_QUERY = "20261221-ocr-total-previa";
+  const VERSION_QUERY = "20261221-relatorios-semana";
   const root = document.getElementById("levantamentoRoot");
   const shell = window.LevFinPagesHost.createShellAdapter({}, window, null);
 

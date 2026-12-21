@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v49-20261221-ocr-total-previa";
+const CACHE_NAME = "levfin-v50-20261221-relatorios-semana";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261221-ocr-total-previa",
-  "./core/ocr-print.js?v=20261221-ocr-total-previa",
-  "./core/levantamento-app.js?v=20261221-ocr-total-previa",
-  "./core/levantamento.css?v=20261221-ocr-total-previa",
-  "./core/levantamento.html?v=20261221-ocr-total-previa",
+  "./core/finance-core.js?v=20261221-relatorios-semana",
+  "./core/ocr-print.js?v=20261221-relatorios-semana",
+  "./core/levantamento-app.js?v=20261221-relatorios-semana",
+  "./core/levantamento.css?v=20261221-relatorios-semana",
+  "./core/levantamento.html?v=20261221-relatorios-semana",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261221-ocr-total-previa",
+  "./host/pages/pages-bootstrap.js?v=20261221-relatorios-semana",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",
