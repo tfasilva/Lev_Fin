@@ -453,11 +453,17 @@
       <div class="print-dialog-heading">
         <div>
           <h3 id="barcodeTitle">🧾 Código de Barras sem Espaços</h3>
-          <p>Cole o código de barras ou a linha digitável na caixa abaixo: os espaços, pontos e hífens saem automaticamente e o código limpo aparece na caixa seguinte, só com os dígitos na mesma ordem. Ao copiar, a janela recolhe. Não fica gravado no histórico nem no backup.</p>
+          <p>Cole o código de barras ou a linha digitável na caixa abaixo — ou envie a imagem do código de barras ou do boleto inteiro, que a leitura preenche a caixa sozinha, só depois de conferir o dígito verificador. Os espaços, pontos e hífens saem automaticamente e o código limpo aparece na caixa seguinte, só com os dígitos na mesma ordem. Ao copiar, a janela recolhe. Não fica gravado no histórico nem no backup.</p>
         </div>
         <button class="button small print-dialog-close" id="closeBarcodeButton" type="button" aria-label="Fechar janela do código de barras">Fechar</button>
       </div>
       <div class="barcode-grid">
+        <div class="barcode-dropzone" id="barcodeDropZone" tabindex="0" role="button" aria-label="Enviar imagem do código de barras ou do boleto">
+          <strong>📷 Ler imagem do código de barras ou do boleto</strong>
+          <span>Toque para selecionar, arraste a imagem para cá ou cole com Ctrl+V. A leitura acontece neste aparelho e nada fica gravado.</span>
+          <input id="barcodeFileInput" type="file" accept="image/*,.pdf" hidden>
+        </div>
+        <p class="barcode-status" id="barcodeStatus" aria-live="polite"></p>
         <div class="field">
           <label for="barcodeInput">Cole o código aqui</label>
           <input id="barcodeInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Cole aqui o código com espaços e pontos...">
