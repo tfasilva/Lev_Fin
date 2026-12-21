@@ -1034,6 +1034,177 @@
     return String(value == null ? "" : value).replace(/[\s.\-]/g, "");
   }
 
+  /* Leitura de código de barras por imagem (pedido do Thiago,
+     21/12/2026): imagem do código isolado ou do boleto inteiro.
+     O código do boleto é Interleaved 2 de 5 (ITF), 44 dígitos.
+     A leitura é 100% no navegador, sem servidor e sem biblioteca
+     nova: o app tenta o BarcodeDetector nativo quando existe e,
+     como reserva, este leitor próprio varre a imagem linha a
+     linha (e coluna a coluna, para foto virada) decodificando o
+     ITF. Só entra código com dígito verificador conferido —
+     leitura que não confere é descartada, nunca "corrigida". */
+  function barcodeMod10(digits) {
+    let sum = 0;
+    let weight = 2;
+    for (let i = digits.length - 1; i >= 0; i -= 1) {
+      let product = Number(digits[i]) * weight;
+      if (product > 9) product = Math.floor(product / 10) + (product % 10);
+      sum += product;
+      weight = weight === 2 ? 1 : 2;
+    }
+    return (10 - (sum % 10)) % 10;
+  }
+  function barcodeMod11(digits, arrecadacao) {
+    let sum = 0;
+    let weight = 2;
+    for (let i = digits.length - 1; i >= 0; i -= 1) {
+      sum += Number(digits[i]) * weight;
+      weight = weight === 9 ? 2 : weight + 1;
+    }
+    const resto = sum % 11;
+    if (arrecadacao) return resto === 0 || resto === 1 ? 0 : 11 - resto;
+    return resto === 0 || resto === 1 ? 1 : 11 - resto;
+  }
+  /* Confere 44 (código de barras), 47 (linha digitável de boleto)
+     ou 48 (linha digitável de arrecadação/concessionária). */
+  function validateBarcode(value) {
+    const digits = cleanBarcode(value);
+    if (!/^\d+$/.test(digits)) return { ok: false, digits, kind: "" };
+    if (digits.length === 44) {
+      const semDv = digits.slice(0, 4) + digits.slice(5);
+      const ok = barcodeMod11(semDv) === Number(digits[4]);
+      return { ok, digits, kind: ok ? "codigo-barras" : "" };
+    }
+    if (digits.length === 47) {
+      const camposOk =
+        barcodeMod10(digits.slice(0, 9)) === Number(digits[9]) &&
+        barcodeMod10(digits.slice(10, 20)) === Number(digits[20]) &&
+        barcodeMod10(digits.slice(21, 31)) === Number(digits[31]);
+      const barras = digits.slice(0, 4) + digits[32] + digits.slice(33) +
+        digits.slice(4, 9) + digits.slice(10, 20) + digits.slice(21, 31);
+      const ok = camposOk && validateBarcode(barras).ok;
+      return { ok, digits, kind: ok ? "linha-digitavel" : "" };
+    }
+    if (digits.length === 48) {
+      const mod11 = digits[2] === "8" || digits[2] === "9";
+      let ok = true;
+      for (let bloco = 0; bloco < 4 && ok; bloco += 1) {
+        const trecho = digits.slice(bloco * 12, bloco * 12 + 11);
+        const dv = mod11 ? barcodeMod11(trecho, true) : barcodeMod10(trecho);
+        ok = dv === Number(digits[bloco * 12 + 11]);
+      }
+      return { ok, digits, kind: ok ? "arrecadacao" : "" };
+    }
+    return { ok: false, digits, kind: "" };
+  }
+
+  /* Padrões ITF: cada dígito tem 5 elementos, 2 largos e 3
+     estreitos (W = largo, N = estreito). Nos pares, as barras
+     carregam o primeiro dígito e os espaços, o segundo. */
+  const ITF_PATTERNS = {
+    NNWWN: "0", WNNNW: "1", NWNNW: "2", WWNNN: "3", NNWNW: "4",
+    WNWNN: "5", NWWNN: "6", NNNWW: "7", WNNWN: "8", NWNWN: "9"
+  };
+  function itfDigitFromRuns(runs) {
+    if (!runs || runs.length !== 5) return "";
+    const order = runs.map((width, index) => [width, index]).sort((a, b) => b[0] - a[0]);
+    /* Os 2 elementos mais largos são os W; exige folga mínima
+       entre o 2º e o 3º para não aceitar ruído como dígito. */
+    if (order[1][0] < order[2][0] * 1.35) return "";
+    const wide = new Set([order[0][1], order[1][1]]);
+    const pattern = runs.map((unused, index) => (wide.has(index) ? "W" : "N")).join("");
+    return ITF_PATTERNS[pattern] || "";
+  }
+  /* Decodifica ITF a partir das larguras alternadas barra/espaço
+     de uma linha da imagem (começando numa barra). Devolve os
+     dígitos ou "" — quem chama confere o dígito verificador. */
+  function decodeItfRuns(runs) {
+    if (!Array.isArray(runs) || runs.length < 17) return "";
+    for (let start = 0; start + 16 < runs.length; start += 2) {
+      /* Início ITF: 4 elementos estreitos (barra/espaço/barra/espaço). */
+      const head = runs.slice(start, start + 4);
+      const narrow = Math.min(...head);
+      if (Math.max(...head) > narrow * 1.8) continue;
+      let digits = "";
+      let pos = start + 4;
+      let valid = true;
+      while (pos + 9 < runs.length) {
+        const pair = runs.slice(pos, pos + 10);
+        const first = itfDigitFromRuns([pair[0], pair[2], pair[4], pair[6], pair[8]]);
+        const second = itfDigitFromRuns([pair[1], pair[3], pair[5], pair[7], pair[9]]);
+        if (!first || !second) { valid = false; break; }
+        digits += first + second;
+        pos += 10;
+        /* Fim ITF: barra larga, espaço estreito, barra estreita. */
+        const tail = runs.slice(pos, pos + 3);
+        if (tail.length === 3 && tail[0] > tail[1] * 1.5 && tail[0] > tail[2] * 1.5 &&
+            digits.length >= 20 && digits.length % 2 === 0 &&
+            (digits.length === 44 || runs.length - (pos + 3) <= 1)) {
+          return digits;
+        }
+      }
+      if (valid && digits.length >= 44) return digits.slice(0, 44);
+    }
+    return "";
+  }
+  function barcodeRunsFromLine(line, threshold) {
+    const runs = [];
+    let current = line[0] < threshold;
+    let width = 0;
+    let started = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const dark = line[i] < threshold;
+      if (dark === current) { width += 1; continue; }
+      if (started || current) { runs.push(width); started = true; }
+      current = dark;
+      width = 1;
+    }
+    if (started || current) runs.push(width);
+    return runs;
+  }
+  /* Varre a imagem em tons de cinza (Uint8ClampedArray ou array)
+     procurando um ITF válido: linhas e colunas (foto virada de
+     lado), nos dois sentidos (de cabeça para baixo) e com três
+     limiares de contraste. Devolve só código com dígito
+     verificador conferido; sem leitura válida, "". */
+  function scanBarcodeImage(gray, width, height) {
+    if (!gray || !width || !height || gray.length < width * height) return "";
+    let min = 255;
+    let max = 0;
+    const sampleStep = Math.max(1, Math.floor((width * height) / 20000));
+    for (let i = 0; i < width * height; i += sampleStep) {
+      if (gray[i] < min) min = gray[i];
+      if (gray[i] > max) max = gray[i];
+    }
+    if (max - min < 40) return "";
+    const thresholds = [0.5, 0.35, 0.65].map((f) => min + (max - min) * f);
+    const tryLine = (line) => {
+      for (const threshold of thresholds) {
+        const runs = barcodeRunsFromLine(line, threshold);
+        const found = decodeItfRuns(runs);
+        if (found && validateBarcode(found).ok) return found;
+        const reversed = decodeItfRuns([...runs].reverse());
+        if (reversed && validateBarcode(reversed).ok) return reversed;
+      }
+      return "";
+    };
+    const rowStep = Math.max(1, Math.floor(height / 500));
+    for (let y = 0; y < height; y += rowStep) {
+      const line = new Array(width);
+      for (let x = 0; x < width; x += 1) line[x] = gray[y * width + x];
+      const found = tryLine(line);
+      if (found) return found;
+    }
+    const colStep = Math.max(1, Math.floor(width / 500));
+    for (let x = 0; x < width; x += colStep) {
+      const line = new Array(height);
+      for (let y = 0; y < height; y += 1) line[y] = gray[y * width + x];
+      const found = tryLine(line);
+      if (found) return found;
+    }
+    return "";
+  }
+
 
   /* Leitor de arquivo retorno/remessa Bradesco — CNAB 240 (15/12/2026).
      Mapeado dos arquivos reais do Thiago (remessa O, J+J-52 e A+B/Pix;
@@ -1642,6 +1813,9 @@
     whatsappBalanceObservationLines,
     whatsappCompanyReportLines,
     cleanBarcode,
+    validateBarcode,
+    decodeItfRuns,
+    scanBarcodeImage,
     parseBradescoReturnFile,
     listRemessaRetornoBanks,
     detectRemessaRetornoBank,
