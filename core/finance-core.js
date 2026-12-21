@@ -339,6 +339,25 @@
     return { startDate: todayISODate, endDate: addDaysISO(week.startDate, 4) };
   }
 
+  /* Período automático de um relatório aberto (regra do Thiago,
+     21/12/2026): as datas são as da semana útil à qual o relatório
+     pertence, não as da semana de hoje. Relatório da semana atual
+     segue a regra do dia (inicial = dia atual, final = sexta);
+     relatório de semana que vem abre de segunda a sexta daquela
+     semana; relatório de semana já passada abre de segunda a sexta
+     da semana passada à qual ele pertencia. weekKey é a segunda da
+     semana do relatório (qualquer data daquela semana serve, ela é
+     normalizada para a segunda). */
+  function autoPeriodForReportWeek(weekKey, todayISODate) {
+    if (!isValidISODate(weekKey) || !isValidISODate(todayISODate)) return null;
+    const monday = weekRangeForISODate(weekKey).startDate;
+    const current = autoPeriodForWeek(todayISODate);
+    if (current && weekRangeForISODate(current.startDate).startDate === monday) {
+      return current;
+    }
+    return { startDate: monday, endDate: addDaysISO(monday, 4) };
+  }
+
   function detailDates(period, movementDates) {
     const movements = [...new Set((movementDates || []).filter(isValidISODate))].sort();
     if (!hasPeriod(period)) return movements;
@@ -1806,6 +1825,7 @@
     detailDates,
     fridayOfWeekISO,
     autoPeriodForWeek,
+    autoPeriodForReportWeek,
     reportPendencies,
     isClosedReport,
     frozenTotalsFor,

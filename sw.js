@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v51-20261221-historico-sem-duplicar";
+const CACHE_NAME = "levfin-v52-20261221-datas-relatorio";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261221-historico-sem-duplicar",
-  "./core/ocr-print.js?v=20261221-historico-sem-duplicar",
-  "./core/levantamento-app.js?v=20261221-historico-sem-duplicar",
-  "./core/levantamento.css?v=20261221-historico-sem-duplicar",
-  "./core/levantamento.html?v=20261221-historico-sem-duplicar",
+  "./core/finance-core.js?v=20261221-datas-relatorio",
+  "./core/ocr-print.js?v=20261221-datas-relatorio",
+  "./core/levantamento-app.js?v=20261221-datas-relatorio",
+  "./core/levantamento.css?v=20261221-datas-relatorio",
+  "./core/levantamento.html?v=20261221-datas-relatorio",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261221-historico-sem-duplicar",
+  "./host/pages/pages-bootstrap.js?v=20261221-datas-relatorio",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",
