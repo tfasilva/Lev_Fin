@@ -460,6 +460,109 @@
       .sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)));
   }
 
+  /* Semana útil do relatório (regra do Thiago, 21/12/2026): segunda a
+     sexta. Lançamento de sábado/domingo pertence à semana útil que
+     acabou de fechar (a mesma segunda), para não se perder na divisão. */
+  function workWeekForISODate(isoDate) {
+    const week = weekRangeForISODate(isoDate);
+    if (!week) return null;
+    return {
+      startDate: week.startDate,
+      endDate: addDaysISO(week.startDate, 4),
+      key: week.key,
+      label: "Semana de " + dateBR(week.startDate).slice(0, 5) + " a " + dateBR(addDaysISO(week.startDate, 4))
+    };
+  }
+
+  /* Divide um levantamento que atravessa mais de uma semana útil em um
+     relatório por semana (21/12 a 01/01 vira semana de 21/12 e semana
+     de 28/12), cada um só com os lançamentos/recebimentos da sua
+     semana — sem duplicar nem perder item: item sem data válida fica
+     na primeira semana, item de fim de semana fica na semana dele.
+     O saldo informado acompanha cada semana (é o saldo daquela
+     semana); período de cada empresa é recortado para a semana e
+     marcado manual quando há divisão, para abrir sem o automático
+     puxar para a semana atual. Relatório de uma semana só volta
+     inteiro, só ganhando a chave da semana. */
+  function splitReportByWorkWeek(report) {
+    const clone = (value) => JSON.parse(JSON.stringify(value || {}));
+    if (!report || !Array.isArray(report.companies)) return [clone(report)];
+    const movementDates = [];
+    report.companies.forEach((company) => {
+      ((company && company.payments) || []).forEach((item) => {
+        if (isValidISODate(item && item.dueDate)) movementDates.push(item.dueDate);
+      });
+      ((company && company.receipts) || []).forEach((item) => {
+        if (isValidISODate(item && item.date)) movementDates.push(item.date);
+      });
+    });
+    const bounds = [report.startDate, report.endDate, ...movementDates].filter(isValidISODate).sort();
+    if (!bounds.length) return [clone(report)];
+    const spanStart = bounds[0];
+    const spanEnd = bounds[bounds.length - 1];
+    const firstMonday = weekRangeForISODate(spanStart).startDate;
+    const lastMonday = weekRangeForISODate(spanEnd).startDate;
+    const mondays = [];
+    for (let monday = firstMonday; monday <= lastMonday; monday = addDaysISO(monday, 7)) {
+      mondays.push(monday);
+    }
+    const multiWeek = mondays.length > 1;
+    return mondays.map((monday, segmentIndex) => {
+      const sunday = addDaysISO(monday, 6);
+      const segment = clone(report);
+      segment.startDate = spanStart > monday ? spanStart : monday;
+      /* Semana seguinte existindo, esta fecha na sexta; sábado/domingo
+         só entra no fim quando o próprio período termina neles. */
+      segment.endDate = spanEnd <= sunday ? spanEnd : addDaysISO(monday, 4);
+      segment.weekKey = monday;
+      delete segment.frozenTotals;
+      delete segment.closedAt;
+      segment.companies = (report.companies || []).map((company) => {
+        const next = clone(company);
+        const inWeek = (date) => isValidISODate(date) &&
+          weekRangeForISODate(date).startDate === monday;
+        next.payments = ((company && company.payments) || [])
+          .filter((item) => inWeek(item && item.dueDate) ||
+            (segmentIndex === 0 && !isValidISODate(item && item.dueDate)))
+          .map(clone);
+        next.receipts = ((company && company.receipts) || [])
+          .filter((item) => inWeek(item && item.date) ||
+            (segmentIndex === 0 && !isValidISODate(item && item.date)))
+          .map(clone);
+        if (isValidISODate(next.startDate) && isValidISODate(next.endDate)) {
+          const start = next.startDate > segment.startDate ? next.startDate : segment.startDate;
+          const end = next.endDate < segment.endDate ? next.endDate : segment.endDate;
+          if (start <= end) { next.startDate = start; next.endDate = end; }
+          else { next.startDate = segment.startDate; next.endDate = segment.endDate; }
+        } else {
+          next.startDate = segment.startDate;
+          next.endDate = segment.endDate;
+        }
+        if (multiWeek) next.periodManual = true;
+        return next;
+      });
+      return segment;
+    });
+  }
+
+  /* Onde o relatório salvo mora na tela: semana atual/futura fica em
+     "Levantamentos ativos"; quando a semana útil dele já passou
+     (sexta-feira anterior a hoje) e ainda há pendência, desce para
+     "Dias anteriores com pendência", visível e sem fechar; sem
+     pendência e já passado, fecha no histórico semanal de sempre. */
+  function reportWeekState(report, todayISODate, statusKind) {
+    if (!report || !isValidISODate(todayISODate)) return "active";
+    if (isClosedReport(report, todayISODate, statusKind)) return "closed";
+    const monday = isValidISODate(report.weekKey)
+      ? report.weekKey
+      : (isValidISODate(report.endDate) ? weekRangeForISODate(report.endDate).startDate : null);
+    if (monday && addDaysISO(monday, 4) < todayISODate &&
+        reportPendencies(report, statusKind).total > 0) {
+      return "past-pending";
+    }
+    return "active";
+  }
+
   function reportHasContent(report) {
     return ((report && report.companies) || []).some((company) =>
       ((company && company.payments) || []).length > 0 ||
@@ -1520,6 +1623,9 @@
     isClosedReport,
     frozenTotalsFor,
     weekRangeForISODate,
+    workWeekForISODate,
+    splitReportByWorkWeek,
+    reportWeekState,
     groupClosedReportsByWeek,
     reportHasContent,
     previousDayRolloverPlan,

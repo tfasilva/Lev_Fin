@@ -674,6 +674,15 @@
         };
         const parentId = sanitizeImportedId(report.parentId);
         if (parentId) normalized.parentId = parentId;
+        /* Divisão por semana útil: chave da semana, grupo da divisão e
+           original substituído precisam sobreviver ao histórico/backup,
+           senão a divisão se desfaz ao recarregar. */
+        if (isValidISODate(report.weekKey)) normalized.weekKey = report.weekKey;
+        const splitGroupId = sanitizeImportedId(report.splitGroupId);
+        if (splitGroupId) normalized.splitGroupId = splitGroupId;
+        const splitFromId = sanitizeImportedId(report.splitFromId);
+        if (splitFromId) normalized.splitFromId = splitFromId;
+        if (report.supersededBySplit === true) normalized.supersededBySplit = true;
         if (report.preservedBeforeTopDeletion === true) normalized.preservedBeforeTopDeletion = true;
         if (typeof report.closedAt === "string" && !Number.isNaN(Date.parse(report.closedAt))) {
           normalized.closedAt = new Date(report.closedAt).toISOString();
@@ -2655,8 +2664,9 @@
           $("unlockHistoryButton").addEventListener("click", () => applySystemLockUI(true));
           return;
         }
-        const allReports = ensureClosedFrozen(readHistoryReports());
-        const latestByRoot = latestReportsByRoot(allReports);
+        const allReports = ensureClosedFrozen(splitLegacyMultiWeekReports(readHistoryReports()));
+        const latestByRoot = latestReportsByRoot(allReports)
+          .filter((report) => report.supersededBySplit !== true);
         const latestIds = new Set(latestByRoot.map((report) => String(report.id)));
         /* Cópia preservada ao apagar em cima continua visível embaixo
            mesmo depois de salvar uma versão nova sem o lançamento:
@@ -2674,10 +2684,12 @@
             `${dateBR(report.startDate)} ${dateBR(report.endDate)} ${week ? week.label : ""} ${report.companies.map((c) => c.name).join(" ")}`
           ).includes(term);
         };
-        const closed = latest.filter((report) => Core.isClosedReport(report, today, reportStatusKind) && matches(report));
-        const activeAll = latest.filter((report) => !Core.isClosedReport(report, today, reportStatusKind) && matches(report));
+        const closed = latest.filter((report) => Core.reportWeekState(report, today, reportStatusKind) === "closed" && matches(report));
+        const activeAll = latest.filter((report) => Core.reportWeekState(report, today, reportStatusKind) !== "closed" && matches(report));
+        /* Semana útil já encerrada com pendência desce para dias
+           anteriores; semana atual/futura fica nos ativos. */
         const pastPending = activeAll.filter((report) =>
-          report.endDate < today && Core.reportPendencies(report, reportStatusKind).total > 0);
+          Core.reportWeekState(report, today, reportStatusKind) === "past-pending");
         const currentActiveAll = activeAll.filter((report) => !pastPending.includes(report));
         const limit = state.historyLimit || 20;
         const active = currentActiveAll.slice(0, limit);
@@ -2774,7 +2786,9 @@
           }).join("")}
           ${currentActiveAll.length > active.length ? `<button class="button small" type="button" id="historyMoreButton">Mostrar mais (${currentActiveAll.length - active.length} restante(s))</button>` : ""}` : "";
 
-        $("historyList").innerHTML = (pastPendingHtml + closedHtml + activeHtml) ||
+        /* Ordem do Thiago: levantamentos ativos acima dos dias
+           anteriores com pendência; histórico fechado por último. */
+        $("historyList").innerHTML = (activeHtml + pastPendingHtml + closedHtml) ||
           `<div class="empty-history">Nenhum levantamento salvo ainda. Crie o primeiro acima e clique em 'Salvar Levantamento'.</div>`;
 
         $("historyList").querySelectorAll("[data-history-week-toggle]").forEach((button) => {
@@ -2844,70 +2858,157 @@
         });
       }
 
-      /* Grava um rascunho no histórico/backup sem sobrescrever versões.
-         Com closeIfEligible, dia passado sem pendência recebe totais
-         congelados e closedAt; com pendência, fica ativo. */
-      async function archiveDraftToHistory(draft, options = {}) {
-        const record = JSON.parse(JSON.stringify(draft));
-        record.savedAt = new Date().toISOString();
-        record.schemaVersion = 2;
-        delete record._storage;
-        delete record._reopenedFrom;
-        delete record._workDateISO;
-        const history = readHistoryReports();
-        const existing = draft.id !== null && draft.id !== undefined
-          ? history.find((r) => String(r.id) === String(draft.id))
-          : null;
-        const pendencies = Core.reportPendencies(record, reportStatusKind);
-        const closed = Boolean(options.closeIfEligible && Core.isClosedReport(record, todayISO(), reportStatusKind));
+      /* Relatório antigo já salvo atravessando semanas (antes da
+         divisão): nasce um relatório por semana a partir dele e o
+         original fica marcado como substituído — continua no
+         histórico/backup, só sai da lista para não duplicar. Nada é
+         apagado; abrir qualquer semana traz só os itens dela. */
+      function splitLegacyMultiWeekReports(reports) {
+        const latestIds = new Set(latestReportsByRoot(reports).map((r) => String(r.id)));
         let changed = false;
-        let savedRecord = record;
+        const additions = [];
+        reports.forEach((report) => {
+          const visible = latestIds.has(String(report.id)) || report.preservedBeforeTopDeletion === true;
+          if (!visible || report.supersededBySplit === true) return;
+          const segments = Core.splitReportByWorkWeek(report);
+          if (segments.length < 2) return;
+          const splitGroupId = report.splitGroupId || report.rootId || report.id;
+          segments.forEach((segment, index) => {
+            const exists = [...reports, ...additions].some((r) =>
+              String(r.splitGroupId || "") === String(splitGroupId) && r.weekKey === segment.weekKey &&
+              r.supersededBySplit !== true);
+            if (exists) return;
+            segment.id = Date.now() + Math.floor(Math.random() * 1000) + index;
+            segment.rootId = segment.id;
+            segment.version = 1;
+            segment.splitGroupId = splitGroupId;
+            segment.splitFromId = report.id;
+            segment.savedAt = report.savedAt;
+            segment.schemaVersion = 2;
+            if (report.preservedBeforeTopDeletion === true) segment.preservedBeforeTopDeletion = true;
+            additions.push(segment);
+          });
+          report.supersededBySplit = true;
+          changed = true;
+        });
+        if (!changed) return reports;
+        const next = [...additions, ...reports];
+        writeHistoryReports(next);
+        return readHistoryReports();
+      }
 
-        if (existing && comparableReport(existing) === comparableReport(record)) {
-          savedRecord = existing;
-          if (options.preservedBeforeTopDeletion && !existing.preservedBeforeTopDeletion) {
-            existing.preservedBeforeTopDeletion = true;
+      /* Grava um rascunho no histórico/backup sem sobrescrever versões.
+         Levantamento que atravessa mais de uma semana útil é salvo
+         como um relatório por semana (regra do Thiago, 21/12/2026),
+         cada semana com sua própria cadeia de versões ligada pelo
+         splitGroupId; salvar de novo atualiza a versão de cada semana
+         sem duplicar relatório. Com closeIfEligible, semana passada
+         sem pendência recebe totais congelados e closedAt; com
+         pendência, fica ativa e depois desce para dias anteriores. */
+      async function archiveDraftToHistory(draft, options = {}) {
+        const base = JSON.parse(JSON.stringify(draft));
+        base.savedAt = new Date().toISOString();
+        base.schemaVersion = 2;
+        delete base._storage;
+        delete base._reopenedFrom;
+        delete base._workDateISO;
+        const segments = Core.splitReportByWorkWeek(base);
+        const history = readHistoryReports();
+        const splitGroupId = segments.length > 1
+          ? (base.splitGroupId || base.rootId || base.id || (Date.now() + Math.floor(Math.random() * 1000)))
+          : (base.splitGroupId || null);
+        let changed = false;
+        const savedRecords = [];
+
+        segments.forEach((segment, segmentIndex) => {
+          segment.savedAt = base.savedAt;
+          segment.schemaVersion = 2;
+          if (splitGroupId) segment.splitGroupId = splitGroupId;
+          const existing = segments.length > 1
+            ? history
+                .filter((r) => String(r.splitGroupId || "") === String(splitGroupId) &&
+                  r.weekKey === segment.weekKey && r.supersededBySplit !== true)
+                .sort((a, b) => (b.version || 1) - (a.version || 1) ||
+                  String(b.savedAt).localeCompare(String(a.savedAt)))[0] || null
+            : (draft.id !== null && draft.id !== undefined
+                ? history.find((r) => String(r.id) === String(draft.id) && r.supersededBySplit !== true) || null
+                : null);
+          const closed = Boolean(options.closeIfEligible &&
+            Core.isClosedReport(segment, todayISO(), reportStatusKind));
+          let savedRecord = segment;
+
+          if (existing && comparableReport(existing) === comparableReport(segment)) {
+            savedRecord = existing;
+            if (options.preservedBeforeTopDeletion && !existing.preservedBeforeTopDeletion) {
+              existing.preservedBeforeTopDeletion = true;
+              changed = true;
+            }
+            if (closed && !existing.frozenTotals) {
+              existing.frozenTotals = Core.frozenTotalsFor(existing, reportStatusKind, (company) => companyPeriodOf(company));
+              existing.closedAt = existing.closedAt || new Date().toISOString();
+              changed = true;
+            }
+          } else if (existing) {
+            segment.rootId = existing.rootId || existing.id;
+            segment.parentId = existing.id;
+            segment.version = (existing.version || 1) + 1;
+            segment.id = Date.now() + Math.floor(Math.random() * 1000) + segmentIndex;
+            if (options.preservedBeforeTopDeletion) segment.preservedBeforeTopDeletion = true;
+            delete segment.closedAt;
+            delete segment.frozenTotals;
+            if (closed) {
+              segment.frozenTotals = Core.frozenTotalsFor(segment, reportStatusKind, (company) => companyPeriodOf(company));
+              segment.closedAt = new Date().toISOString();
+            }
+            history.unshift(segment);
+            changed = true;
+          } else {
+            segment.id = Date.now() + Math.floor(Math.random() * 1000) + segmentIndex;
+            segment.rootId = segment.id;
+            segment.version = 1;
+            if (options.preservedBeforeTopDeletion) segment.preservedBeforeTopDeletion = true;
+            delete segment.closedAt;
+            delete segment.frozenTotals;
+            if (closed) {
+              segment.frozenTotals = Core.frozenTotalsFor(segment, reportStatusKind, (company) => companyPeriodOf(company));
+              segment.closedAt = new Date().toISOString();
+            }
+            history.unshift(segment);
             changed = true;
           }
-          if (closed && !existing.frozenTotals) {
-            existing.frozenTotals = Core.frozenTotalsFor(existing, reportStatusKind, (company) => companyPeriodOf(company));
-            existing.closedAt = existing.closedAt || new Date().toISOString();
+          savedRecords.push(savedRecord);
+        });
+
+        /* Rascunho aberto de um relatório antigo inteiro: o original
+           sai da lista (continua no backup) e as semanas assumem. */
+        if (segments.length > 1 && draft.id !== null && draft.id !== undefined) {
+          const original = history.find((r) => String(r.id) === String(draft.id) &&
+            !savedRecords.includes(r) && r.supersededBySplit !== true);
+          if (original && Core.splitReportByWorkWeek(original).length > 1) {
+            original.supersededBySplit = true;
             changed = true;
           }
-        } else if (existing) {
-          record.rootId = existing.rootId || existing.id;
-          record.parentId = existing.id;
-          record.version = (existing.version || 1) + 1;
-          record.id = Date.now() + Math.floor(Math.random() * 1000);
-          if (options.preservedBeforeTopDeletion) record.preservedBeforeTopDeletion = true;
-          delete record.closedAt;
-          delete record.frozenTotals;
-          if (closed) {
-            record.frozenTotals = Core.frozenTotalsFor(record, reportStatusKind, (company) => companyPeriodOf(company));
-            record.closedAt = new Date().toISOString();
-          }
-          history.unshift(record);
-          changed = true;
-        } else {
-          record.id = Date.now() + Math.floor(Math.random() * 1000);
-          record.rootId = record.id;
-          record.version = 1;
-          if (options.preservedBeforeTopDeletion) record.preservedBeforeTopDeletion = true;
-          delete record.closedAt;
-          delete record.frozenTotals;
-          if (closed) {
-            record.frozenTotals = Core.frozenTotalsFor(record, reportStatusKind, (company) => companyPeriodOf(company));
-            record.closedAt = new Date().toISOString();
-          }
-          history.unshift(record);
-          changed = true;
         }
+
+        const today = todayISO();
+        const primary = savedRecords.find((r) => r.startDate <= today && today <= r.endDate) ||
+          savedRecords.find((r) => r.startDate > today) || savedRecords[savedRecords.length - 1];
+        const pendencies = savedRecords.reduce((acc, record) => {
+          const item = Core.reportPendencies(record, reportStatusKind);
+          return {
+            payments: acc.payments + item.payments,
+            receipts: acc.receipts + item.receipts,
+            total: acc.total + item.total
+          };
+        }, { payments: 0, receipts: 0, total: 0 });
+        const closed = savedRecords.every((record) =>
+          Core.isClosedReport(record, today, reportStatusKind));
 
         if (changed) {
           const ok = await writeHistoryReports(history);
-          if (ok === false) return { ok: false, record: savedRecord, changed, closed, pendencies };
+          if (ok === false) return { ok: false, record: primary, records: savedRecords, changed, closed, pendencies, splitGroupId };
         }
-        return { ok: true, record: savedRecord, changed, closed, pendencies };
+        return { ok: true, record: primary, records: savedRecords, changed, closed, pendencies, splitGroupId };
       }
 
 
@@ -2929,10 +3030,15 @@
         const normalized = kind === "receipt" ? normalizeImportedReceipt(item) : normalizeImportedPayment(item);
         return normalized ? JSON.stringify(normalized) : null;
       }
-      function reportContainsDraftItems(report) {
+      function reportContainsDraftItems(reportOrList) {
+        const reports = Array.isArray(reportOrList) ? reportOrList : [reportOrList];
         return state.draft.companies.every((company, index) => {
-          const savedCompany = report.companies[index];
-          if (!savedCompany) return false;
+          const savedCompanies = reports.map((r) => r.companies[index]).filter(Boolean);
+          if (!savedCompanies.length) return false;
+          const savedCompany = {
+            payments: savedCompanies.flatMap((c) => c.payments || []),
+            receipts: savedCompanies.flatMap((c) => c.receipts || [])
+          };
           const containsAll = (items, savedItems, kind) => {
             const counts = new Map();
             (savedItems || []).forEach((item) => {
@@ -2950,6 +3056,19 @@
             containsAll(company.receipts, savedCompany.receipts, "receipt");
         });
       }
+      /* Preservado embaixo pode estar dividido por semana: a união
+         dos relatórios preservados do grupo precisa conter tudo. */
+      function draftItemsPreservedBelow() {
+        const preserved = readHistoryReports().filter((r) => r.preservedBeforeTopDeletion);
+        if (preserved.some(reportContainsDraftItems)) return true;
+        const groups = new Map();
+        preserved.forEach((report) => {
+          const key = String(report.splitGroupId || report.rootId || report.id);
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(report);
+        });
+        return [...groups.values()].some((group) => group.length > 1 && reportContainsDraftItems(group));
+      }
       async function preserveDraftBelowBeforeTopDeletion() {
         readMetadata();
         const hasItems = state.draft.companies.some((company) =>
@@ -2966,9 +3085,13 @@
         }
         const history = readHistoryReports();
         const rootId = state.draft.rootId || state.draft.id;
-        const sameRoot = (report) => !rootId || String(report.rootId || report.id) === String(rootId);
+        const splitGroupId = state.draft.splitGroupId || rootId;
+        const sameRoot = (report) => !rootId ||
+          String(report.rootId || report.id) === String(rootId) ||
+          String(report.splitGroupId || "") === String(splitGroupId);
         const preserved = history.filter((report) => report.preservedBeforeTopDeletion && sameRoot(report));
-        if (preserved.some(reportContainsDraftItems)) return true;
+        if (preserved.some(reportContainsDraftItems) ||
+            (preserved.length > 1 && reportContainsDraftItems(preserved))) return true;
         if (preserved.length) {
           /* Já há cópia preservada deste levantamento: une os itens
              atuais nela, sem criar outra cópia e sem perder o que já
@@ -3004,7 +3127,7 @@
           delete target.frozenTotals;
           delete target.closedAt;
           const ok = await writeHistoryReports(history);
-          if (ok === false || !readHistoryReports().some((report) => report.preservedBeforeTopDeletion && reportContainsDraftItems(report))) {
+          if (ok === false || !draftItemsPreservedBelow()) {
             notify("Não apaguei em cima: não foi possível preservar embaixo no histórico. Exporte um backup agora.", true);
             return false;
           }
@@ -3023,13 +3146,14 @@
           return true;
         }
         const result = await archiveDraftToHistory(state.draft, { preservedBeforeTopDeletion: true });
-        if (!result.ok || !readHistoryReports().some((report) => report.preservedBeforeTopDeletion && reportContainsDraftItems(report))) {
+        if (!result.ok || !draftItemsPreservedBelow()) {
           notify("Não apaguei em cima: não foi possível preservar embaixo no histórico. Exporte um backup agora.", true);
           return false;
         }
         state.draft.id = result.record.id;
         state.draft.rootId = result.record.rootId || result.record.id;
         state.draft.version = result.record.version || 1;
+        if (result.splitGroupId) state.draft.splitGroupId = result.splitGroupId;
         renderHistory().catch(showError);
         return true;
       }
@@ -3049,9 +3173,12 @@
         state.draft.id = result.record.id;
         state.draft.rootId = result.record.rootId;
         state.draft.version = result.record.version;
+        if (result.splitGroupId) state.draft.splitGroupId = result.splitGroupId;
         state.draft._workDateISO = todayISO();
         $("saveReportButton").textContent = "💾 Atualizar Levantamento";
-        if (!silent) notify(`Levantamento salvo no histórico (versão ${result.record.version}).`);
+        if (!silent) notify(result.records && result.records.length > 1
+          ? `Levantamento salvo em ${result.records.length} relatórios, um por semana, no histórico.`
+          : `Levantamento salvo no histórico (versão ${result.record.version}).`);
         renderHistory();
       }
 
@@ -3148,7 +3275,30 @@
       }
 
       function renderPdfArea(selectedIndexes) {
-        readMetadata();
+        if (!state.pdfSegmentRendering) {
+          readMetadata();
+          /* Período atravessando semanas: um relatório por semana no
+             mesmo PDF, cada um com período e consolidado próprios. */
+          const segments = Core.splitReportByWorkWeek(state.draft);
+          if (segments.length > 1) {
+            const originalDraft = state.draft;
+            const parts = [];
+            state.pdfSegmentRendering = true;
+            try {
+              segments.forEach((segment) => {
+                state.draft = segment;
+                renderPdfArea(selectedIndexes);
+                parts.push($("pdfPrintArea").innerHTML);
+              });
+            } finally {
+              state.draft = originalDraft;
+              state.pdfSegmentRendering = false;
+            }
+            $("pdfPrintArea").innerHTML = parts
+              .map((part) => `<div style="page-break-after: always;">${part}</div>`).join("");
+            return;
+          }
+        }
         const companies = state.draft.companies.filter((_, index) => selectedIndexes.includes(index));
         const statusLabel = (payment) => (getStatusConfig(payment.status).label || "").replace(/^[^\p{L}\p{N}]+/u, "").trim() || getStatusConfig(payment.status).label || "";
         const statusClass = (payment) => { const k = statusCountAs(payment.status); return k === "paid" ? "is-paid" : k === "authorized" ? "is-authorized" : "is-pending"; };
@@ -3891,11 +4041,15 @@
         if (!state.draft) return "";
         readMetadata();
         const lines = [];
-        state.draft.companies.forEach((company, index) => {
-          lines.push(...formatWhatsAppPeriodHeader(company));
-          lines.push("");
-          lines.push(...formatCompanyWhatsApp(company, index));
-          lines.push(WHATSAPP_SEPARATOR);
+        /* Período atravessando semanas gera um relatório por semana,
+           na mesma mensagem, cada um com seu cabeçalho de período. */
+        Core.splitReportByWorkWeek(state.draft).forEach((segment) => {
+          segment.companies.forEach((company, index) => {
+            lines.push(...formatWhatsAppPeriodHeader(company));
+            lines.push("");
+            lines.push(...formatCompanyWhatsApp(company, index));
+            lines.push(WHATSAPP_SEPARATOR);
+          });
         });
 
         return lines.join("\n").trim();
@@ -3923,8 +4077,18 @@
         const company = state.draft && state.draft.companies[state.activeCompany];
         if (!company) return;
         stampCompanyCopyTime(company);
-        const header = state.activeCompany === 0 ? [...formatWhatsAppPeriodHeader(company), ""] : [];
-        const text = [...header, ...formatCompanyWhatsApp(company, state.activeCompany)].join("\n");
+        const segments = Core.splitReportByWorkWeek({
+          startDate: company.startDate || state.draft.startDate,
+          endDate: company.endDate || state.draft.endDate,
+          referenceTime: company.referenceTime || state.draft.referenceTime || "",
+          companies: [company]
+        });
+        const text = segments.map((segment) => {
+          const segmentCompany = segment.companies[0];
+          const header = state.activeCompany === 0 || segments.length > 1
+            ? [...formatWhatsAppPeriodHeader(segmentCompany), ""] : [];
+          return [...header, ...formatCompanyWhatsApp(segmentCompany, state.activeCompany)].join("\n");
+        }).join("\n" + WHATSAPP_SEPARATOR + "\n");
         updateWhatsAppPreview(); scheduleAutoSave();
         if (!navigator.clipboard || !navigator.clipboard.writeText) {
           throw new Error("A cópia automática não está disponível neste navegador.");
@@ -4003,54 +4167,60 @@
         }
         const money = (cents) => (cents / 100).toFixed(2).replace(".", ",");
         const rows = [];
-        rows.push(["RESUMO POR EMPRESA"]);
-        rows.push(["Empresa", "Banco", "Período inicial", "Período final", "Horário de corte", "Saldo bancário atual (R$)", "Total Geral (R$)", "Total Pago (R$)", "Total em Aberto (R$)", "Recebimentos Previstos (R$)", "Saldo após pagamentos em aberto (R$)", "Saldo projetado com recebimentos (R$)"]);
-        const summaries = state.draft.companies.map((company) => companyFinance(company));
-        state.draft.companies.forEach((company, index) => {
-          const summary = summaries[index];
-          const period = getCompanyPeriod(company);
-          rows.push([
-            company.name, getCompanyBankName(company), dateBR(period.startDate), dateBR(period.endDate), period.referenceTime || "",
-            money(summary.balanceCents), money(summary.payableCents), money(summary.paidCents),
-            money(summary.openForBalanceCents), money(summary.receiptsCents),
-            money(summary.afterOpenCents), money(summary.projectedCents)
-          ]);
-        });
-        const consolidated = Core.sumSummaries(summaries);
-        rows.push(["CONSOLIDADO", "", "", "", "", money(consolidated.balanceCents), money(consolidated.payableCents),
-          money(consolidated.paidCents), money(consolidated.openForBalanceCents), money(consolidated.receiptsCents),
-          money(consolidated.afterOpenCents), money(consolidated.projectedCents)]);
-        rows.push([]);
-        rows.push(["PAGAMENTOS"]);
-        rows.push(["Empresa", "Vencimento", "Valor (R$)", "Situação", "Fornecedor", "Histórico", "Método", "Data Remessa"]);
-        state.draft.companies.forEach((company) => {
-          (company.payments || []).forEach((payment) => {
+        /* Um bloco por semana útil, igual ao salvamento: resumo,
+           pagamentos e recebimentos só daquela semana. */
+        Core.splitReportByWorkWeek(state.draft).forEach((segment) => {
+          rows.push([`SEMANA ${dateBR(segment.startDate)} A ${dateBR(segment.endDate)}`]);
+          rows.push(["RESUMO POR EMPRESA"]);
+          rows.push(["Empresa", "Banco", "Período inicial", "Período final", "Horário de corte", "Saldo bancário atual (R$)", "Total Geral (R$)", "Total Pago (R$)", "Total em Aberto (R$)", "Recebimentos Previstos (R$)", "Saldo após pagamentos em aberto (R$)", "Saldo projetado com recebimentos (R$)"]);
+          const summaries = segment.companies.map((company) => companyFinance(company));
+          segment.companies.forEach((company, index) => {
+            const summary = summaries[index];
+            const period = getCompanyPeriod(company);
             rows.push([
-              company.name,
-              dateBR(payment.dueDate),
-              money(Core.amountCentsOf(payment)),
-              getStatusConfig(payment.status).label || payment.status || "",
-              ensureDetailParts(payment).supplier || "",
-              payment.history || "",
-              paymentShowsRemittance(payment) ? remittanceLabel(payment) : "",
-              paymentShowsRemittance(payment) && !isPendingMethod(paymentRemittanceType(payment)) ? dateBR(paymentRemittanceDate(payment)) : ""
+              company.name, getCompanyBankName(company), dateBR(period.startDate), dateBR(period.endDate), period.referenceTime || "",
+              money(summary.balanceCents), money(summary.payableCents), money(summary.paidCents),
+              money(summary.openForBalanceCents), money(summary.receiptsCents),
+              money(summary.afterOpenCents), money(summary.projectedCents)
             ]);
           });
-        });
-        rows.push([]);
-        rows.push(["RECEBIMENTOS PREVISTOS"]);
-        rows.push(["Empresa", "Data", "Valor (R$)", "Cliente / Origem", "Histórico", "Confirmado"]);
-        state.draft.companies.forEach((company) => {
-          getCompanyReceipts(company).forEach((receipt) => {
-            rows.push([
-              company.name,
-              dateBR(receipt.date),
-              money(Core.amountCentsOf(receipt)),
-              ensureDetailParts(receipt).supplier || "",
-              receipt.history || "",
-              receipt.confirmed === false ? "Não" : "Sim"
-            ]);
+          const consolidated = Core.sumSummaries(summaries);
+          rows.push(["CONSOLIDADO", "", "", "", "", money(consolidated.balanceCents), money(consolidated.payableCents),
+            money(consolidated.paidCents), money(consolidated.openForBalanceCents), money(consolidated.receiptsCents),
+            money(consolidated.afterOpenCents), money(consolidated.projectedCents)]);
+          rows.push([]);
+          rows.push(["PAGAMENTOS"]);
+          rows.push(["Empresa", "Vencimento", "Valor (R$)", "Situação", "Fornecedor", "Histórico", "Método", "Data Remessa"]);
+          segment.companies.forEach((company) => {
+            (company.payments || []).forEach((payment) => {
+              rows.push([
+                company.name,
+                dateBR(payment.dueDate),
+                money(Core.amountCentsOf(payment)),
+                getStatusConfig(payment.status).label || payment.status || "",
+                ensureDetailParts(payment).supplier || "",
+                payment.history || "",
+                paymentShowsRemittance(payment) ? remittanceLabel(payment) : "",
+                paymentShowsRemittance(payment) && !isPendingMethod(paymentRemittanceType(payment)) ? dateBR(paymentRemittanceDate(payment)) : ""
+              ]);
+            });
           });
+          rows.push([]);
+          rows.push(["RECEBIMENTOS PREVISTOS"]);
+          rows.push(["Empresa", "Data", "Valor (R$)", "Cliente / Origem", "Histórico", "Confirmado"]);
+          segment.companies.forEach((company) => {
+            getCompanyReceipts(company).forEach((receipt) => {
+              rows.push([
+                company.name,
+                dateBR(receipt.date),
+                money(Core.amountCentsOf(receipt)),
+                ensureDetailParts(receipt).supplier || "",
+                receipt.history || "",
+                receipt.confirmed === false ? "Não" : "Sim"
+              ]);
+            });
+          });
+          rows.push([]);
         });
         const csvContent = "\uFEFF" + rows.map((row) =>
           row.map((cell) => `"${csvSafeCell(cell).replace(/"/g, '""')}"`).join(";")
