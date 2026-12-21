@@ -488,6 +488,31 @@
       min-height: var(--control-height);
     }
     .barcode-count { color: var(--muted); font-size: 13px; white-space: nowrap; margin-right: auto; }
+    /* Leitura por imagem: área de enviar/arrastar/colar no mesmo
+       padrão das caixas do site, legível nos temas claro e escuro
+       (cores só das variáveis do tema). */
+    .barcode-dropzone {
+      display: grid;
+      gap: 4px;
+      padding: 14px;
+      border: 1.5px dashed var(--line);
+      border-radius: 14px;
+      background: var(--canvas-subtle);
+      color: var(--ink);
+      cursor: pointer;
+      text-align: center;
+    }
+    .barcode-dropzone span { color: var(--muted); font-size: 13px; line-height: 1.45; }
+    .barcode-dropzone:hover, .barcode-dropzone:focus-visible {
+      border-color: var(--blue);
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+    .barcode-dropzone.dragging { border-color: var(--blue); background: var(--blue-pale); }
+    .barcode-status { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+    .barcode-status:empty { display: none; }
+    .barcode-status.ok { color: var(--green-badge-text, var(--green)); font-weight: 700; }
+    .barcode-status.error { color: var(--red-badge-text, var(--red)); font-weight: 700; }
     /* Remessa | Retorno: frase curta com o principal e o restante no
        pop-up do "?" (mouse, toque e teclado); abaixo, os quatro
        botões em linha — Banco, Visualização, Vencimento e Filtro —
