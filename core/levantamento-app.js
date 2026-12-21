@@ -683,6 +683,7 @@
         const splitFromId = sanitizeImportedId(report.splitFromId);
         if (splitFromId) normalized.splitFromId = splitFromId;
         if (report.supersededBySplit === true) normalized.supersededBySplit = true;
+        if (report.supersededByConsolidation === true) normalized.supersededByConsolidation = true;
         if (report.preservedBeforeTopDeletion === true) normalized.preservedBeforeTopDeletion = true;
         if (typeof report.closedAt === "string" && !Number.isNaN(Date.parse(report.closedAt))) {
           normalized.closedAt = new Date(report.closedAt).toISOString();
@@ -2586,6 +2587,7 @@
       function latestReportsByRoot(reports) {
         const byRoot = new Map();
         reports.forEach((report) => {
+          if (report.supersededBySplit === true || report.supersededByConsolidation === true) return;
           const rootId = report.rootId || report.id;
           const current = byRoot.get(rootId);
           if (!current || (report.version || 1) > (current.version || 1) ||
@@ -2633,7 +2635,7 @@
       function historyToggleButton(kind, key, expanded, label) {
         return `<button class="history-toggle" type="button" data-history-${kind}-toggle="${escapeHTML(key)}" aria-expanded="${expanded ? "true" : "false"}" aria-label="${expanded ? "Fechar" : "Abrir"} ${escapeHTML(label)}" title="${expanded ? "Fechar detalhes" : "Mais detalhes"}">${expanded ? "−" : "+"}</button>`;
       }
-      function historyDetailHtml(report) {
+      function historyDetailHtml(report, preservedVersions = []) {
         const frozen = report.frozenTotals || Core.frozenTotalsFor(report, reportStatusKind, (company) => companyPeriodOf(company));
         const detailCompanies = report.companies.map((company, index) => {
           const fc = frozen && frozen.companies[index];
@@ -2651,7 +2653,12 @@
             </table></div>` : '<div class="history-detail-line">Sem lançamentos.</div>'}
           </div>`;
         }).join("");
-        return detailCompanies || '<div class="history-detail-line">Sem lançamentos.</div>';
+        const preservedHtml = preservedVersions.map((preserved) => `
+          <div class="history-detail-company">
+            <strong class="history-detail-company-name">🗄️ Cópia preservada ao apagar em cima — versão ${preserved.version || 1} (continua salva embaixo)</strong>
+            ${historyDetailHtml(preserved)}
+          </div>`).join("");
+        return (detailCompanies || '<div class="history-detail-line">Sem lançamentos.</div>') + preservedHtml;
       }
       async function renderHistory() {
         if (!isSystemAuthenticated()) {
@@ -2664,16 +2671,27 @@
           $("unlockHistoryButton").addEventListener("click", () => applySystemLockUI(true));
           return;
         }
-        const allReports = ensureClosedFrozen(splitLegacyMultiWeekReports(readHistoryReports()));
-        const latestByRoot = latestReportsByRoot(allReports)
-          .filter((report) => report.supersededBySplit !== true);
+        /* Duplicados da mesma semana já gravados (preservado com dados
+           + salvamento novo vazio, por exemplo) se consolidam ao abrir
+           o histórico: um card só por semana útil, sem perder
+           lançamento de nenhum dos dois. */
+        const consolidated = Core.consolidateDuplicateWeekReports(
+          splitLegacyMultiWeekReports(readHistoryReports()));
+        if (consolidated.changed) writeHistoryReports(consolidated.reports);
+        const allReports = ensureClosedFrozen(consolidated.reports);
+        const latestByRoot = latestReportsByRoot(allReports);
         const latestIds = new Set(latestByRoot.map((report) => String(report.id)));
-        /* Cópia preservada ao apagar em cima continua visível embaixo
-           mesmo depois de salvar uma versão nova sem o lançamento:
-           em cima apaga para não ficar massante, embaixo não apaga. */
+        /* Cópia preservada ao apagar em cima continua salva embaixo e
+           acessível no detalhe do card da semana — sem virar um
+           segundo card do mesmo período: em cima apaga para não ficar
+           massante, embaixo não apaga. */
         const preservedOlder = allReports.filter((report) =>
-          report.preservedBeforeTopDeletion === true && !latestIds.has(String(report.id)));
-        const latest = [...latestByRoot, ...preservedOlder]
+          report.preservedBeforeTopDeletion === true && !latestIds.has(String(report.id)) &&
+          report.supersededBySplit !== true && report.supersededByConsolidation !== true);
+        const preservedVersionsOf = (report) => preservedOlder.filter((preserved) =>
+          String(preserved.rootId || preserved.id) === String(report.rootId || report.id) ||
+          Core.reportWeekKeyOf(preserved) === Core.reportWeekKeyOf(report));
+        const latest = [...latestByRoot]
           .sort((a, b) => String(b.endDate).localeCompare(String(a.endDate)) || String(b.savedAt).localeCompare(String(a.savedAt)));
         const today = todayISO();
         const term = normalizeText(state.historySearch || "");
@@ -2693,9 +2711,12 @@
         const currentActiveAll = activeAll.filter((report) => !pastPending.includes(report));
         const limit = state.historyLimit || 20;
         const active = currentActiveAll.slice(0, limit);
-        const versionCount = (report) => allReports.filter((r) => (r.rootId || r.id) === (report.rootId || report.id)).length;
+        const versionCount = (report) => allReports.filter((r) =>
+          (r.rootId || r.id) === (report.rootId || report.id) &&
+          r.supersededBySplit !== true && r.supersededByConsolidation !== true).length;
         const versionLabel = (report) => `versão ${report.version || 1}${versionCount(report) > 1 ? ` de ${versionCount(report)}` : ""}`;
-        const preservedLabel = (report) => report.preservedBeforeTopDeletion ? " · 🗄️ preservado ao apagar em cima — continua salvo embaixo" : "";
+        const preservedLabel = (report) => (report.preservedBeforeTopDeletion || preservedVersionsOf(report).length)
+          ? " · 🗄️ preservado ao apagar em cima — continua salvo embaixo" : "";
 
         const closedDayHtml = (report) => {
           const expanded = state.expandedHistoryDays.has(String(report.id));
@@ -2708,7 +2729,7 @@
                 ${reportSyntheticHtml(report)}
               </div>
             </div>
-            <div class="history-detail"${expanded ? "" : " hidden"}>${historyDetailHtml(report)}
+            <div class="history-detail"${expanded ? "" : " hidden"}>${historyDetailHtml(report, preservedVersionsOf(report))}
               <div class="history-actions">
                 ${isMasterAuthenticated() ? `<button class="button small" type="button" data-reopen="${escapeHTML(report.id)}">Reabrir para corrigir (${escapeHTML(auth.adminLabel || "Master")})</button>` : ""}
                 <button class="button small danger" type="button" data-delete="${escapeHTML(report.id)}">Excluir</button>
@@ -2755,7 +2776,7 @@
                   <button class="button small danger" type="button" data-delete="${escapeHTML(report.id)}">Excluir</button>
                 </div>
               </div>
-              <div class="history-detail"${expanded ? "" : " hidden"}>${historyDetailHtml(report)}</div>
+              <div class="history-detail"${expanded ? "" : " hidden"}>${historyDetailHtml(report, preservedVersionsOf(report))}</div>
             </div>`;
           }).join("")}` : "";
 
@@ -2781,7 +2802,7 @@
                   <button class="button small danger" type="button" data-delete="${escapeHTML(report.id)}">Excluir</button>
                 </div>
               </div>
-              <div class="history-detail"${expanded ? "" : " hidden"}>${historyDetailHtml(report)}</div>
+              <div class="history-detail"${expanded ? "" : " hidden"}>${historyDetailHtml(report, preservedVersionsOf(report))}</div>
             </div>`;
           }).join("")}
           ${currentActiveAll.length > active.length ? `<button class="button small" type="button" id="historyMoreButton">Mostrar mais (${currentActiveAll.length - active.length} restante(s))</button>` : ""}` : "";
@@ -2913,31 +2934,49 @@
         delete base._reopenedFrom;
         delete base._workDateISO;
         const segments = Core.splitReportByWorkWeek(base);
-        const history = readHistoryReports();
+        /* Duplicados antigos da mesma semana consolidam antes de
+           salvar, para o salvamento cair no card certo. */
+        const consolidated = Core.consolidateDuplicateWeekReports(readHistoryReports());
+        const history = consolidated.reports;
         const splitGroupId = segments.length > 1
           ? (base.splitGroupId || base.rootId || base.id || (Date.now() + Math.floor(Math.random() * 1000)))
           : (base.splitGroupId || null);
-        let changed = false;
+        let changed = consolidated.changed;
         const savedRecords = [];
 
         segments.forEach((segment, segmentIndex) => {
           segment.savedAt = base.savedAt;
           segment.schemaVersion = 2;
           if (splitGroupId) segment.splitGroupId = splitGroupId;
-          const existing = segments.length > 1
+          /* Identidade primeiro (splitGroupId/id); sem ela — rascunho
+             novo do mesmo período — o relatório da semana útil é
+             reaproveitado como nova versão, nunca um segundo card. */
+          const existing = (segments.length > 1
             ? history
                 .filter((r) => String(r.splitGroupId || "") === String(splitGroupId) &&
-                  r.weekKey === segment.weekKey && r.supersededBySplit !== true)
+                  r.weekKey === segment.weekKey && r.supersededBySplit !== true &&
+                  r.supersededByConsolidation !== true)
                 .sort((a, b) => (b.version || 1) - (a.version || 1) ||
                   String(b.savedAt).localeCompare(String(a.savedAt)))[0] || null
             : (draft.id !== null && draft.id !== undefined
-                ? history.find((r) => String(r.id) === String(draft.id) && r.supersededBySplit !== true) || null
-                : null);
+                ? history.find((r) => String(r.id) === String(draft.id) && r.supersededBySplit !== true &&
+                    r.supersededByConsolidation !== true) || null
+                : null)) || Core.findWeekReportToReuse(history, segment);
           const closed = Boolean(options.closeIfEligible &&
             Core.isClosedReport(segment, todayISO(), reportStatusKind));
           let savedRecord = segment;
 
-          if (existing && comparableReport(existing) === comparableReport(segment)) {
+          /* Salvamento vazio (0 lançamentos/recebimentos) não cria
+             card nem versão por cima do que já está salvo embaixo:
+             apagar em cima e salvar não apaga o preservado. Só nasce
+             card vazio de itens quando é só saldo e ainda não há
+             relatório da semana. */
+          if (Core.reportItemCount(segment) === 0 &&
+              ((existing && Core.reportItemCount(existing) > 0) ||
+                (!existing && !Core.reportHasContent(segment)))) {
+            savedRecord = existing || segment;
+            if (!existing) { segment.id = null; segment.rootId = null; segment.version = 1; }
+          } else if (existing && comparableReport(existing) === comparableReport(segment)) {
             savedRecord = existing;
             if (options.preservedBeforeTopDeletion && !existing.preservedBeforeTopDeletion) {
               existing.preservedBeforeTopDeletion = true;
@@ -5228,9 +5267,6 @@
         const barcodeCopyButton = $("barcodeCopyButton");
         const barcodeClearButton = $("barcodeClearButton");
         const barcodePasteButton = $("barcodePasteButton");
-        const barcodeDropZone = $("barcodeDropZone");
-        const barcodeFileInput = $("barcodeFileInput");
-        const barcodeStatus = $("barcodeStatus");
         bindQuickDialogClose(barcodeDialog, $("closeBarcodeButton"));
         if ($("openBarcodeButton")) $("openBarcodeButton").addEventListener("click", () => {
           openQuickDialog(barcodeDialog);
@@ -5268,141 +5304,6 @@
             }
             updateBarcode();
           };
-          /* Leitura por imagem (21/12/2026): imagem do código
-             isolado ou do boleto inteiro, selecionando, arrastando
-             ou colando. Tudo neste aparelho: primeiro o
-             BarcodeDetector nativo do navegador, quando existe;
-             senão o leitor ITF do núcleo varre a imagem (linhas e
-             colunas, foto virada inclusive). Só preenche a caixa
-             com dígito verificador conferido; falhando, avisa sem
-             inventar código e o colar manual continua igual.
-             Nada fica gravado em histórico/backup. */
-          const setBarcodeStatus = (message, kind) => {
-            if (!barcodeStatus) return;
-            barcodeStatus.textContent = message || "";
-            barcodeStatus.className = `barcode-status${kind ? ` ${kind}` : ""}`;
-          };
-          const applyBarcodeImageResult = (digits) => {
-            const checked = Core.validateBarcode(digits || "");
-            if (!checked.ok) return false;
-            insertBarcodeText(checked.digits, true);
-            setBarcodeStatus(`✓ Código lido da imagem e dígito verificador conferido (${checked.digits.length} dígitos). Confira e toque em Copiar.`, "ok");
-            if (barcodeCopyButton) barcodeCopyButton.focus();
-            return true;
-          };
-          const readBarcodeWithNativeDetector = async (bitmap) => {
-            if (typeof window.BarcodeDetector !== "function") return "";
-            try {
-              const supported = typeof window.BarcodeDetector.getSupportedFormats === "function"
-                ? await window.BarcodeDetector.getSupportedFormats() : [];
-              const formats = ["itf", "code_128", "ean_13", "code_39"].filter((f) => !supported.length || supported.includes(f));
-              if (!formats.length) return "";
-              const detector = new window.BarcodeDetector({ formats });
-              const results = await detector.detect(bitmap);
-              for (const result of results || []) {
-                const digits = Core.cleanBarcode(result && result.rawValue);
-                if (Core.validateBarcode(digits).ok) return digits;
-              }
-            } catch (error) { /* cai para o leitor do núcleo */ }
-            return "";
-          };
-          const readBarcodeWithCoreScanner = (bitmap) => {
-            const scales = [1, 0.5, 2];
-            for (const scale of scales) {
-              const width = Math.round(bitmap.width * scale);
-              const height = Math.round(bitmap.height * scale);
-              if (width < 80 || height < 20 || width * height > 16000000) continue;
-              const canvas = document.createElement("canvas");
-              canvas.width = width;
-              canvas.height = height;
-              const context = canvas.getContext("2d", { willReadFrequently: true });
-              if (!context) return "";
-              context.drawImage(bitmap, 0, 0, width, height);
-              const data = context.getImageData(0, 0, width, height).data;
-              const gray = new Uint8ClampedArray(width * height);
-              for (let i = 0; i < width * height; i += 1) {
-                gray[i] = Math.round(data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114);
-              }
-              const found = Core.scanBarcodeImage(gray, width, height);
-              if (found) return found;
-            }
-            return "";
-          };
-          const readBarcodeImageFile = async (file) => {
-            if (!file) return;
-            if (/\.pdf$/i.test(file.name || "") || file.type === "application/pdf") {
-              setBarcodeStatus("PDF ainda não é lido aqui: tire uma foto ou print do boleto (ou só do código de barras) e envie a imagem. O colar manual continua funcionando.", "error");
-              return;
-            }
-            if (file.type && !file.type.startsWith("image/")) {
-              setBarcodeStatus("Esse arquivo não é uma imagem. Envie a foto/print do código de barras ou do boleto.", "error");
-              return;
-            }
-            setBarcodeStatus("Lendo a imagem…");
-            let bitmap = null;
-            try {
-              bitmap = await createImageBitmap(file);
-              const native = await readBarcodeWithNativeDetector(bitmap);
-              if (applyBarcodeImageResult(native)) return;
-              const scanned = readBarcodeWithCoreScanner(bitmap);
-              if (applyBarcodeImageResult(scanned)) return;
-              setBarcodeStatus("Não consegui ler o código nessa imagem. Tente uma foto mais perto, reta e com boa luz — ou cole o código manualmente na caixa abaixo.", "error");
-            } catch (error) {
-              setBarcodeStatus("Não consegui abrir essa imagem. Tente outra foto/print do boleto ou cole o código manualmente.", "error");
-            } finally {
-              if (bitmap && bitmap.close) bitmap.close();
-            }
-          };
-          const barcodeImageFromTransfer = (transfer) => {
-            if (!transfer) return null;
-            const files = transfer.files ? Array.from(transfer.files) : [];
-            const file = files.find((f) => (f.type && f.type.startsWith("image/")) || /\.pdf$/i.test(f.name || ""));
-            if (file) return file;
-            const items = transfer.items ? Array.from(transfer.items) : [];
-            const item = items.find((i) => i.type && i.type.startsWith("image/"));
-            return item && item.getAsFile ? item.getAsFile() : null;
-          };
-          if (barcodeDropZone && barcodeFileInput) {
-            barcodeDropZone.addEventListener("click", () => barcodeFileInput.click());
-            barcodeDropZone.addEventListener("keydown", (event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                barcodeFileInput.click();
-              }
-            });
-            barcodeFileInput.addEventListener("change", () => {
-              const file = barcodeFileInput.files && barcodeFileInput.files[0];
-              barcodeFileInput.value = "";
-              readBarcodeImageFile(file);
-            });
-            ["dragenter", "dragover"].forEach((name) => barcodeDropZone.addEventListener(name, (event) => {
-              event.preventDefault();
-              barcodeDropZone.classList.add("dragging");
-            }));
-            ["dragleave", "drop"].forEach((name) => barcodeDropZone.addEventListener(name, (event) => {
-              event.preventDefault();
-              barcodeDropZone.classList.remove("dragging");
-            }));
-            barcodeDropZone.addEventListener("drop", (event) => {
-              const file = barcodeImageFromTransfer(event.dataTransfer);
-              if (file) readBarcodeImageFile(file);
-            });
-          }
-          if (barcodeDialog) {
-            barcodeDialog.addEventListener("paste", (event) => {
-              const file = barcodeImageFromTransfer(event.clipboardData);
-              if (!file) return;
-              event.preventDefault();
-              readBarcodeImageFile(file);
-            });
-            barcodeDialog.addEventListener("dragover", (event) => event.preventDefault());
-            barcodeDialog.addEventListener("drop", (event) => {
-              const file = barcodeImageFromTransfer(event.dataTransfer);
-              if (!file) return;
-              event.preventDefault();
-              readBarcodeImageFile(file);
-            });
-          }
           barcodeInput.addEventListener("paste", (event) => {
             const clipboardData = event.clipboardData || window.clipboardData;
             const text = clipboardData ? (clipboardData.getData("text/plain") || clipboardData.getData("text")) : "";
@@ -5445,7 +5346,6 @@
           });
           if (barcodeClearButton) barcodeClearButton.addEventListener("click", () => {
             barcodeInput.value = "";
-            setBarcodeStatus("");
             updateBarcode();
             barcodeInput.focus();
           });

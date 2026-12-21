@@ -570,6 +570,193 @@
       balanceCentsOf(company || {}) !== 0);
   }
 
+  /* Um relatório por semana útil (21/12/2026): a identidade do
+     relatório salvo é a semana, não só o rootId. Rascunho novo
+     (Novo/Limpar) perde o rootId e, salvando o mesmo período, nascia
+     um segundo card da mesma semana ao lado do preservado — foi a
+     duplicação que o Thiago mostrou. As funções abaixo acham o
+     relatório da semana para reaproveitar no salvamento e consolidam
+     duplicados já gravados no navegador, sem perder lançamento de
+     nenhum dos dois: o card com dados prevalece, item idêntico não
+     duplica, e o registro substituído continua no histórico/backup,
+     só sai da lista. */
+  function reportWeekKeyOf(report) {
+    if (!report) return null;
+    if (isValidISODate(report.weekKey)) return report.weekKey;
+    const base = isValidISODate(report.startDate) ? report.startDate
+      : (isValidISODate(report.endDate) ? report.endDate : null);
+    return base ? weekRangeForISODate(base).startDate : null;
+  }
+
+  function reportItemCount(report) {
+    return ((report && report.companies) || []).reduce((sum, company) =>
+      sum + ((company && company.payments) || []).length +
+      ((company && company.receipts) || []).length, 0);
+  }
+
+  function isSupersededReport(report) {
+    return Boolean(report) &&
+      (report.supersededBySplit === true || report.supersededByConsolidation === true);
+  }
+
+  /* Relatório vigente da semana do segmento, para salvar como nova
+     versão dele em vez de criar outro card. Entre duplicados ainda
+     não consolidados, o com mais lançamentos vence. */
+  function findWeekReportToReuse(reports, segment) {
+    const weekKey = reportWeekKeyOf(segment);
+    if (!weekKey) return null;
+    const candidates = (reports || []).filter((report) =>
+      !isSupersededReport(report) && reportWeekKeyOf(report) === weekKey);
+    if (!candidates.length) return null;
+    const latestByRoot = new Map();
+    candidates.forEach((report) => {
+      const root = String(report.rootId || report.id);
+      const current = latestByRoot.get(root);
+      if (!current || (report.version || 1) > (current.version || 1) ||
+          ((report.version || 1) === (current.version || 1) &&
+            String(report.savedAt || "") > String(current.savedAt || ""))) {
+        latestByRoot.set(root, report);
+      }
+    });
+    return [...latestByRoot.values()].sort((a, b) =>
+      reportItemCount(b) - reportItemCount(a) ||
+      String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0] || null;
+  }
+
+  function stableItemKey(item) {
+    if (!item || typeof item !== "object") return JSON.stringify(item);
+    return JSON.stringify(Object.keys(item).sort().map((key) => [key, item[key]]));
+  }
+
+  function consolidateDuplicateWeekReports(input) {
+    const reports = JSON.parse(JSON.stringify(Array.isArray(input) ? input : []));
+    let changed = false;
+    const additions = [];
+    let nextId = reports.reduce((max, report) =>
+      Math.max(max, Number.isSafeInteger(report.id) ? report.id : 0), 0) + 1;
+
+    const byWeek = new Map();
+    reports.forEach((report) => {
+      if (isSupersededReport(report)) return;
+      const weekKey = reportWeekKeyOf(report);
+      if (!weekKey) return;
+      if (!byWeek.has(weekKey)) byWeek.set(weekKey, []);
+      byWeek.get(weekKey).push(report);
+    });
+
+    byWeek.forEach((weekReports, weekKey) => {
+      const roots = new Map();
+      weekReports.forEach((report) => {
+        const root = String(report.rootId || report.id);
+        if (!roots.has(root)) roots.set(root, []);
+        roots.get(root).push(report);
+      });
+      const latestOf = (versions) => [...versions].sort((a, b) =>
+        (b.version || 1) - (a.version || 1) ||
+        String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0];
+
+      /* Mesma cadeia: versão mais nova vazia não esconde a cópia
+         preservada com dados — a vazia sai da lista, continua no
+         backup, e o card que fica é o que tem os lançamentos. */
+      roots.forEach((versions) => {
+        const latest = latestOf(versions);
+        if (reportItemCount(latest) > 0) return;
+        const withData = versions.filter((report) => report !== latest && reportItemCount(report) > 0);
+        if (!withData.length) return;
+        latest.supersededByConsolidation = true;
+        const survivor = latestOf(withData);
+        if (versions.some((report) => report.preservedBeforeTopDeletion === true)) {
+          survivor.preservedBeforeTopDeletion = true;
+        }
+        changed = true;
+      });
+
+      const activeRoots = [...roots.entries()]
+        .map(([root, versions]) => ({
+          root,
+          versions: versions.filter((report) => !isSupersededReport(report))
+        }))
+        .filter((entry) => entry.versions.length);
+      if (activeRoots.length < 2) return;
+
+      const ranked = activeRoots
+        .map((entry) => ({ ...entry, latest: latestOf(entry.versions) }))
+        .sort((a, b) =>
+          reportItemCount(b.latest) - reportItemCount(a.latest) ||
+          Number(b.latest.preservedBeforeTopDeletion === true) -
+            Number(a.latest.preservedBeforeTopDeletion === true) ||
+          String(b.latest.savedAt || "").localeCompare(String(a.latest.savedAt || "")));
+      const primary = ranked[0];
+      const others = ranked.slice(1);
+
+      /* União dos itens vigentes de cada card: idêntico entra uma vez
+         só, distinto de qualquer um dos dois fica. */
+      const merged = JSON.parse(JSON.stringify(primary.latest));
+      let contributed = false;
+      others.forEach(({ latest }) => {
+        (latest.companies || []).forEach((company, index) => {
+          const name = normalizeDescription(company && company.name);
+          let target = name
+            ? merged.companies.find((candidate) =>
+                normalizeDescription(candidate && candidate.name) === name)
+            : merged.companies[index];
+          if (!target) {
+            target = JSON.parse(JSON.stringify(company));
+            merged.companies.push(target);
+            if (reportItemCount({ companies: [company] }) > 0) contributed = true;
+            return;
+          }
+          ["payments", "receipts"].forEach((field) => {
+            const counts = new Map();
+            (target[field] || []).forEach((item) => {
+              const key = stableItemKey(item);
+              counts.set(key, (counts.get(key) || 0) + 1);
+            });
+            (company[field] || []).forEach((item) => {
+              const key = stableItemKey(item);
+              if (counts.get(key)) counts.set(key, counts.get(key) - 1);
+              else {
+                target[field] = target[field] || [];
+                target[field].push(JSON.parse(JSON.stringify(item)));
+                contributed = true;
+              }
+            });
+          });
+        });
+        if (latest.startDate && latest.startDate < merged.startDate) merged.startDate = latest.startDate;
+        if (latest.endDate && latest.endDate > merged.endDate) merged.endDate = latest.endDate;
+      });
+
+      const anyPreserved = weekReports.some((report) => report.preservedBeforeTopDeletion === true);
+      others.forEach(({ versions, latest }) => {
+        versions.forEach((report) => { report.rootId = primary.latest.rootId || primary.latest.id; });
+        latest.supersededByConsolidation = true;
+      });
+      changed = true;
+
+      if (contributed) {
+        merged.id = nextId;
+        nextId += 1;
+        merged.rootId = primary.latest.rootId || primary.latest.id;
+        merged.parentId = primary.latest.id;
+        merged.version = Math.max(...weekReports.map((report) => report.version || 1)) + 1;
+        merged.weekKey = weekKey;
+        merged.savedAt = ranked
+          .map((entry) => String(entry.latest.savedAt || ""))
+          .sort()
+          .pop() || merged.savedAt;
+        if (anyPreserved) merged.preservedBeforeTopDeletion = true;
+        delete merged.frozenTotals;
+        delete merged.closedAt;
+        additions.push(merged);
+      } else if (anyPreserved && !primary.latest.preservedBeforeTopDeletion) {
+        primary.latest.preservedBeforeTopDeletion = true;
+      }
+    });
+
+    return { reports: [...additions, ...reports], changed };
+  }
+
   /* Virada do dia: rascunho de dia anterior é salvo no histórico/backup e a
      área de trabalho abre no dia atual. Sem pendência, o dia anterior fica
      fechado/sintético. Com pendência, ele também sai da área de trabalho,
@@ -1032,177 +1219,6 @@
      como colado, para nada sumir em silêncio. */
   function cleanBarcode(value) {
     return String(value == null ? "" : value).replace(/[\s.\-]/g, "");
-  }
-
-  /* Leitura de código de barras por imagem (pedido do Thiago,
-     21/12/2026): imagem do código isolado ou do boleto inteiro.
-     O código do boleto é Interleaved 2 de 5 (ITF), 44 dígitos.
-     A leitura é 100% no navegador, sem servidor e sem biblioteca
-     nova: o app tenta o BarcodeDetector nativo quando existe e,
-     como reserva, este leitor próprio varre a imagem linha a
-     linha (e coluna a coluna, para foto virada) decodificando o
-     ITF. Só entra código com dígito verificador conferido —
-     leitura que não confere é descartada, nunca "corrigida". */
-  function barcodeMod10(digits) {
-    let sum = 0;
-    let weight = 2;
-    for (let i = digits.length - 1; i >= 0; i -= 1) {
-      let product = Number(digits[i]) * weight;
-      if (product > 9) product = Math.floor(product / 10) + (product % 10);
-      sum += product;
-      weight = weight === 2 ? 1 : 2;
-    }
-    return (10 - (sum % 10)) % 10;
-  }
-  function barcodeMod11(digits, arrecadacao) {
-    let sum = 0;
-    let weight = 2;
-    for (let i = digits.length - 1; i >= 0; i -= 1) {
-      sum += Number(digits[i]) * weight;
-      weight = weight === 9 ? 2 : weight + 1;
-    }
-    const resto = sum % 11;
-    if (arrecadacao) return resto === 0 || resto === 1 ? 0 : 11 - resto;
-    return resto === 0 || resto === 1 ? 1 : 11 - resto;
-  }
-  /* Confere 44 (código de barras), 47 (linha digitável de boleto)
-     ou 48 (linha digitável de arrecadação/concessionária). */
-  function validateBarcode(value) {
-    const digits = cleanBarcode(value);
-    if (!/^\d+$/.test(digits)) return { ok: false, digits, kind: "" };
-    if (digits.length === 44) {
-      const semDv = digits.slice(0, 4) + digits.slice(5);
-      const ok = barcodeMod11(semDv) === Number(digits[4]);
-      return { ok, digits, kind: ok ? "codigo-barras" : "" };
-    }
-    if (digits.length === 47) {
-      const camposOk =
-        barcodeMod10(digits.slice(0, 9)) === Number(digits[9]) &&
-        barcodeMod10(digits.slice(10, 20)) === Number(digits[20]) &&
-        barcodeMod10(digits.slice(21, 31)) === Number(digits[31]);
-      const barras = digits.slice(0, 4) + digits[32] + digits.slice(33) +
-        digits.slice(4, 9) + digits.slice(10, 20) + digits.slice(21, 31);
-      const ok = camposOk && validateBarcode(barras).ok;
-      return { ok, digits, kind: ok ? "linha-digitavel" : "" };
-    }
-    if (digits.length === 48) {
-      const mod11 = digits[2] === "8" || digits[2] === "9";
-      let ok = true;
-      for (let bloco = 0; bloco < 4 && ok; bloco += 1) {
-        const trecho = digits.slice(bloco * 12, bloco * 12 + 11);
-        const dv = mod11 ? barcodeMod11(trecho, true) : barcodeMod10(trecho);
-        ok = dv === Number(digits[bloco * 12 + 11]);
-      }
-      return { ok, digits, kind: ok ? "arrecadacao" : "" };
-    }
-    return { ok: false, digits, kind: "" };
-  }
-
-  /* Padrões ITF: cada dígito tem 5 elementos, 2 largos e 3
-     estreitos (W = largo, N = estreito). Nos pares, as barras
-     carregam o primeiro dígito e os espaços, o segundo. */
-  const ITF_PATTERNS = {
-    NNWWN: "0", WNNNW: "1", NWNNW: "2", WWNNN: "3", NNWNW: "4",
-    WNWNN: "5", NWWNN: "6", NNNWW: "7", WNNWN: "8", NWNWN: "9"
-  };
-  function itfDigitFromRuns(runs) {
-    if (!runs || runs.length !== 5) return "";
-    const order = runs.map((width, index) => [width, index]).sort((a, b) => b[0] - a[0]);
-    /* Os 2 elementos mais largos são os W; exige folga mínima
-       entre o 2º e o 3º para não aceitar ruído como dígito. */
-    if (order[1][0] < order[2][0] * 1.35) return "";
-    const wide = new Set([order[0][1], order[1][1]]);
-    const pattern = runs.map((unused, index) => (wide.has(index) ? "W" : "N")).join("");
-    return ITF_PATTERNS[pattern] || "";
-  }
-  /* Decodifica ITF a partir das larguras alternadas barra/espaço
-     de uma linha da imagem (começando numa barra). Devolve os
-     dígitos ou "" — quem chama confere o dígito verificador. */
-  function decodeItfRuns(runs) {
-    if (!Array.isArray(runs) || runs.length < 17) return "";
-    for (let start = 0; start + 16 < runs.length; start += 2) {
-      /* Início ITF: 4 elementos estreitos (barra/espaço/barra/espaço). */
-      const head = runs.slice(start, start + 4);
-      const narrow = Math.min(...head);
-      if (Math.max(...head) > narrow * 1.8) continue;
-      let digits = "";
-      let pos = start + 4;
-      let valid = true;
-      while (pos + 9 < runs.length) {
-        const pair = runs.slice(pos, pos + 10);
-        const first = itfDigitFromRuns([pair[0], pair[2], pair[4], pair[6], pair[8]]);
-        const second = itfDigitFromRuns([pair[1], pair[3], pair[5], pair[7], pair[9]]);
-        if (!first || !second) { valid = false; break; }
-        digits += first + second;
-        pos += 10;
-        /* Fim ITF: barra larga, espaço estreito, barra estreita. */
-        const tail = runs.slice(pos, pos + 3);
-        if (tail.length === 3 && tail[0] > tail[1] * 1.5 && tail[0] > tail[2] * 1.5 &&
-            digits.length >= 20 && digits.length % 2 === 0 &&
-            (digits.length === 44 || runs.length - (pos + 3) <= 1)) {
-          return digits;
-        }
-      }
-      if (valid && digits.length >= 44) return digits.slice(0, 44);
-    }
-    return "";
-  }
-  function barcodeRunsFromLine(line, threshold) {
-    const runs = [];
-    let current = line[0] < threshold;
-    let width = 0;
-    let started = false;
-    for (let i = 0; i < line.length; i += 1) {
-      const dark = line[i] < threshold;
-      if (dark === current) { width += 1; continue; }
-      if (started || current) { runs.push(width); started = true; }
-      current = dark;
-      width = 1;
-    }
-    if (started || current) runs.push(width);
-    return runs;
-  }
-  /* Varre a imagem em tons de cinza (Uint8ClampedArray ou array)
-     procurando um ITF válido: linhas e colunas (foto virada de
-     lado), nos dois sentidos (de cabeça para baixo) e com três
-     limiares de contraste. Devolve só código com dígito
-     verificador conferido; sem leitura válida, "". */
-  function scanBarcodeImage(gray, width, height) {
-    if (!gray || !width || !height || gray.length < width * height) return "";
-    let min = 255;
-    let max = 0;
-    const sampleStep = Math.max(1, Math.floor((width * height) / 20000));
-    for (let i = 0; i < width * height; i += sampleStep) {
-      if (gray[i] < min) min = gray[i];
-      if (gray[i] > max) max = gray[i];
-    }
-    if (max - min < 40) return "";
-    const thresholds = [0.5, 0.35, 0.65].map((f) => min + (max - min) * f);
-    const tryLine = (line) => {
-      for (const threshold of thresholds) {
-        const runs = barcodeRunsFromLine(line, threshold);
-        const found = decodeItfRuns(runs);
-        if (found && validateBarcode(found).ok) return found;
-        const reversed = decodeItfRuns([...runs].reverse());
-        if (reversed && validateBarcode(reversed).ok) return reversed;
-      }
-      return "";
-    };
-    const rowStep = Math.max(1, Math.floor(height / 500));
-    for (let y = 0; y < height; y += rowStep) {
-      const line = new Array(width);
-      for (let x = 0; x < width; x += 1) line[x] = gray[y * width + x];
-      const found = tryLine(line);
-      if (found) return found;
-    }
-    const colStep = Math.max(1, Math.floor(width / 500));
-    for (let x = 0; x < width; x += colStep) {
-      const line = new Array(height);
-      for (let y = 0; y < height; y += 1) line[y] = gray[y * width + x];
-      const found = tryLine(line);
-      if (found) return found;
-    }
-    return "";
   }
 
 
@@ -1799,6 +1815,10 @@
     reportWeekState,
     groupClosedReportsByWeek,
     reportHasContent,
+    reportWeekKeyOf,
+    reportItemCount,
+    findWeekReportToReuse,
+    consolidateDuplicateWeekReports,
     previousDayRolloverPlan,
     normalizeDescription,
     normalizeDetailSeparators,
@@ -1813,9 +1833,6 @@
     whatsappBalanceObservationLines,
     whatsappCompanyReportLines,
     cleanBarcode,
-    validateBarcode,
-    decodeItfRuns,
-    scanBarcodeImage,
     parseBradescoReturnFile,
     listRemessaRetornoBanks,
     detectRemessaRetornoBank,
