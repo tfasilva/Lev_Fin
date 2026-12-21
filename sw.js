@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v47-20261217-codigo-barras-caixa";
+const CACHE_NAME = "levfin-v48-20261221-periodo-segunda-sexta";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261217-codigo-barras-caixa",
-  "./core/ocr-print.js?v=20261217-codigo-barras-caixa",
-  "./core/levantamento-app.js?v=20261217-codigo-barras-caixa",
-  "./core/levantamento.css?v=20261217-codigo-barras-caixa",
-  "./core/levantamento.html?v=20261217-codigo-barras-caixa",
+  "./core/finance-core.js?v=20261221-periodo-segunda-sexta",
+  "./core/ocr-print.js?v=20261221-periodo-segunda-sexta",
+  "./core/levantamento-app.js?v=20261221-periodo-segunda-sexta",
+  "./core/levantamento.css?v=20261221-periodo-segunda-sexta",
+  "./core/levantamento.html?v=20261221-periodo-segunda-sexta",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261217-codigo-barras-caixa",
+  "./host/pages/pages-bootstrap.js?v=20261221-periodo-segunda-sexta",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

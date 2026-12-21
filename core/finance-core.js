@@ -320,19 +320,23 @@
     return week ? addDaysISO(week.startDate, 4) : null;
   }
 
-  /* Período automático do levantamento (regra do Thiago, 13/12/2026):
-     a data inicial segue a primeira data lançada e a data final segue
-     a última data lançada ou até o fim da semana (sexta-feira), o que
-     for maior. Lançamento no sábado/domingo ou na semana seguinte
-     estende o fim até ele. Sem lançamento, não há período automático
-     (null) e quem chama mantém o período atual. */
-  function autoPeriodForDates(dates) {
-    const valid = [...new Set((dates || []).filter(isValidISODate))].sort();
-    if (!valid.length) return null;
-    const startDate = valid[0];
-    const lastDate = valid[valid.length - 1];
-    const friday = fridayOfWeekISO(lastDate);
-    return { startDate, endDate: friday && friday > lastDate ? friday : lastDate };
+  /* Período automático do levantamento (regra do Thiago, 21/12/2026):
+     semana útil de segunda a sexta, com a data inicial no dia atual
+     (segunda começa segunda; terça começa terça, porque a segunda já
+     passou) e a data final na sexta-feira da mesma semana — com ou
+     sem lançamento. No sábado/domingo, o período aponta para a
+     semana útil seguinte (segunda a sexta). O período é só a janela
+     exibida/relatada: o salvamento continua considerando a semana
+     toda, sem apagar lançamento de dia já passado. */
+  function autoPeriodForWeek(todayISODate) {
+    if (!isValidISODate(todayISODate)) return null;
+    const week = weekRangeForISODate(todayISODate);
+    if (!week) return null;
+    if (isWeekendISO(todayISODate)) {
+      const startDate = addDaysISO(week.startDate, 7);
+      return { startDate, endDate: addDaysISO(startDate, 4) };
+    }
+    return { startDate: todayISODate, endDate: addDaysISO(week.startDate, 4) };
   }
 
   function detailDates(period, movementDates) {
@@ -1511,7 +1515,7 @@
     isWeekendISO,
     detailDates,
     fridayOfWeekISO,
-    autoPeriodForDates,
+    autoPeriodForWeek,
     reportPendencies,
     isClosedReport,
     frozenTotalsFor,

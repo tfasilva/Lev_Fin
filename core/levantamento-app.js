@@ -1128,17 +1128,19 @@
         ].filter((date) => Core.isValidISODate(date));
       }
 
-      /* Período automático (regra do Thiago, 13/12/2026): data inicial
-         na primeira data lançada e data final na última data lançada ou
-         até a sexta-feira da semana, o que for maior. Só sincroniza a
-         empresa do rascunho atual — histórico/backup não é reescrito.
+      /* Período automático (regra do Thiago, 21/12/2026): semana útil
+         de segunda a sexta, data inicial no dia atual (terça começa
+         terça) e data final na sexta-feira — com ou sem lançamento.
+         Só sincroniza a empresa do rascunho atual — histórico/backup
+         não é reescrito e lançamento de dia já passado da semana
+         continua salvo (o salvamento grava o rascunho inteiro).
          Ajuste manual nas datas marca periodManual e a regra para de
-         mexer até ele tocar em "Período automático". Sem lançamento,
-         mantém o período atual. */
+         mexer até ele tocar em "Período automático"; as caixas ficam
+         sempre abertas para alterar. */
       function autoAdjustCompanyPeriod(company) {
         if (!company || company.periodManual === true) return false;
         if (!state.draft || !state.draft.companies.includes(company)) return false;
-        const auto = Core.autoPeriodForDates(companyMovementDates(company));
+        const auto = Core.autoPeriodForWeek(todayISO());
         if (!auto) return false;
         const changed = company.startDate !== auto.startDate || company.endDate !== auto.endDate;
         company.startDate = auto.startDate;
@@ -3519,7 +3521,7 @@
       function getCompanyPeriod(company) {
         autoAdjustCompanyPeriod(company);
         const paymentDates = companyMovementDates(company).sort();
-        // Automático segue os lançamentos; manual preserva o ajuste dele.
+        // Automático segue a semana (dia atual até sexta); manual preserva o ajuste dele.
         return {
           startDate: company.startDate || paymentDates[0] || state.draft.startDate,
           endDate: company.endDate || paymentDates[paymentDates.length - 1] || state.draft.endDate,
@@ -4848,9 +4850,7 @@
           active.periodManual = false;
           const changed = autoAdjustCompanyPeriod(active);
           renderPayments(); renderReceipts(); renderOverview(); updateWhatsAppPreview(); scheduleAutoSave();
-          notify(changed || companyMovementDates(active).length
-            ? "Período automático: primeira data lançada até a última ou a sexta-feira."
-            : "Sem lançamento ainda: o período segue os lançamentos quando eles entrarem.");
+          notify("Período automático: do dia atual até a sexta-feira da semana.");
         });
 
         $("searchPaymentsInput").addEventListener("input", (e) => {
