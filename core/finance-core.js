@@ -391,9 +391,15 @@
     return { payments, receipts, total: payments + receipts };
   }
 
+  /* Fechamento: a semana útil só fecha depois da sexta-feira dela.
+     Relatório recortado (ex.: só a segunda, tudo pago) continua ativo
+     durante a semana — fechar antes da sexta escondia o card da
+     semana em curso. Sem pendência e sexta já passada, fecha. */
   function isClosedReport(report, todayISODate, statusKind) {
-    if (!report || !isValidISODate(report.endDate) || !isValidISODate(todayISODate)) return false;
-    if (report.endDate >= todayISODate) return false;
+    if (!report || !isValidISODate(todayISODate)) return false;
+    const monday = reportWeekKeyOf(report);
+    if (!monday) return false;
+    if (addDaysISO(monday, 4) >= todayISODate) return false;
     return reportPendencies(report, statusKind).total === 0;
   }
 
@@ -463,8 +469,12 @@
       }
       const group = groups.get(week.key);
       group.reports.push(report);
-      const frozen = report.frozenTotals || frozenTotalsFor(
+      const fresh = frozenTotalsFor(
         report, statusKind, typeof periodOf === "function" ? (company) => periodOf(company, report) : null);
+      const frozen = report.frozenTotals &&
+        ["balanceCents", "payableCents", "paidCents", "openForBalanceCents", "receiptsCents"]
+          .every((field) => Number(report.frozenTotals[field]) === Number(fresh[field]))
+        ? report.frozenTotals : fresh;
       Object.keys(group.totals).forEach((field) => {
         group.totals[field] += Number(frozen && frozen[field]) || 0;
       });
@@ -528,11 +538,27 @@
     const multiWeek = mondays.length > 1;
     return mondays.map((monday, segmentIndex) => {
       const sunday = addDaysISO(monday, 6);
+      const friday = addDaysISO(monday, 4);
       const segment = clone(report);
-      segment.startDate = spanStart > monday ? spanStart : monday;
-      /* Semana seguinte existindo, esta fecha na sexta; sábado/domingo
-         só entra no fim quando o próprio período termina neles. */
-      segment.endDate = spanEnd <= sunday ? spanEnd : addDaysISO(monday, 4);
+      /* Movimento desta semana (sábado/domingo pertencem a ela):
+         o segmento cobre do primeiro ao último movimento da semana,
+         sem nunca inverter (start <= end). Período começando no
+         sábado/domingo não cria segmento invertido da semana que
+         fechou: sem movimento nela, o segmento é a semana útil
+         (segunda a sexta) e quem salva decide não criar card vazio. */
+      const weekMovements = movementDates.filter((date) =>
+        weekRangeForISODate(date).startDate === monday).sort();
+      let segStart = spanStart > monday ? spanStart : monday;
+      let segEnd = spanEnd <= sunday ? spanEnd : friday;
+      if (weekMovements.length) {
+        if (weekMovements[0] < segStart) segStart = weekMovements[0];
+        if (weekMovements[weekMovements.length - 1] > segEnd) {
+          segEnd = weekMovements[weekMovements.length - 1];
+        }
+      }
+      if (segStart > segEnd) { segStart = monday; segEnd = friday; }
+      segment.startDate = segStart;
+      segment.endDate = segEnd;
       segment.weekKey = monday;
       delete segment.frozenTotals;
       delete segment.closedAt;
@@ -548,15 +574,14 @@
           .filter((item) => inWeek(item && item.date) ||
             (segmentIndex === 0 && !isValidISODate(item && item.date)))
           .map(clone);
-        if (isValidISODate(next.startDate) && isValidISODate(next.endDate)) {
-          const start = next.startDate > segment.startDate ? next.startDate : segment.startDate;
-          const end = next.endDate < segment.endDate ? next.endDate : segment.endDate;
-          if (start <= end) { next.startDate = start; next.endDate = end; }
-          else { next.startDate = segment.startDate; next.endDate = segment.endDate; }
-        } else {
-          next.startDate = segment.startDate;
-          next.endDate = segment.endDate;
-        }
+        /* Período da empresa no segmento = período do segmento
+           (expandido, nunca recortado para dentro dele): o sintético
+           do card de baixo representa o mesmo conjunto do detalhe,
+           incluindo segunda e sábado da semana. A janela de cima
+           (dia atual até sexta) continua sendo regra da abertura,
+           não do card salvo. */
+        next.startDate = segment.startDate;
+        next.endDate = segment.endDate;
         if (multiWeek) next.periodManual = true;
         return next;
       });
@@ -572,9 +597,7 @@
   function reportWeekState(report, todayISODate, statusKind) {
     if (!report || !isValidISODate(todayISODate)) return "active";
     if (isClosedReport(report, todayISODate, statusKind)) return "closed";
-    const monday = isValidISODate(report.weekKey)
-      ? report.weekKey
-      : (isValidISODate(report.endDate) ? weekRangeForISODate(report.endDate).startDate : null);
+    const monday = reportWeekKeyOf(report);
     if (monday && addDaysISO(monday, 4) < todayISODate &&
         reportPendencies(report, statusKind).total > 0) {
       return "past-pending";
@@ -599,12 +622,44 @@
      nenhum dos dois: o card com dados prevalece, item idêntico não
      duplica, e o registro substituído continua no histórico/backup,
      só sai da lista. */
+  /* weekKey é sempre a segunda-feira da semana: chave gravada fora
+     da segunda (legado) normaliza, senão o mesmo relatório da semana
+     não casa consigo mesmo na consolidação/reaproveitamento. */
   function reportWeekKeyOf(report) {
     if (!report) return null;
-    if (isValidISODate(report.weekKey)) return report.weekKey;
+    if (isValidISODate(report.weekKey)) return weekRangeForISODate(report.weekKey).startDate;
     const base = isValidISODate(report.startDate) ? report.startDate
       : (isValidISODate(report.endDate) ? report.endDate : null);
     return base ? weekRangeForISODate(base).startDate : null;
+  }
+
+  /* Período da empresa para o sintético do card de baixo: cobre os
+     movimentos da semana do relatório (segunda e sábado entram),
+     mesmo se o período gravado da empresa era a janela recortada de
+     cima (terça a sexta). Item de outra semana não entra aqui — ele
+     mora no card da semana dele. Sem movimento, vale o período
+     gravado/empresa ou a semana útil do relatório. */
+  function historyCompanyPeriod(company, report) {
+    const monday = reportWeekKeyOf(report);
+    const sunday = monday ? addDaysISO(monday, 6) : null;
+    const itemDates = [
+      ...((company && company.payments) || []).map((item) => item && item.dueDate),
+      ...((company && company.receipts) || []).map((item) => item && item.date)
+    ].filter((date) => isValidISODate(date) &&
+      (!monday || (date >= monday && date <= sunday))).sort();
+    const starts = [company && company.startDate, report && report.startDate, itemDates[0]]
+      .filter(isValidISODate);
+    const ends = [company && company.endDate, report && report.endDate,
+      itemDates[itemDates.length - 1]].filter(isValidISODate);
+    let startDate = starts.length ? starts.sort()[0] : monday;
+    let endDate = ends.length ? ends.sort()[ends.length - 1] : (monday ? addDaysISO(monday, 4) : null);
+    if (monday && startDate < monday) startDate = monday;
+    if (sunday && endDate > sunday) endDate = sunday;
+    if (!startDate || !endDate || startDate > endDate) {
+      if (!monday) return null;
+      return { startDate: monday, endDate: addDaysISO(monday, 4) };
+    }
+    return { startDate, endDate };
   }
 
   function reportItemCount(report) {
@@ -637,14 +692,174 @@
         latestByRoot.set(root, report);
       }
     });
+    /* Primário/saldo pela versão mais nova, não pela quantidade de
+       itens: card antigo com mais itens não pode esconder o saldo
+       novo do card recente (a união traz os itens que faltam). */
     return [...latestByRoot.values()].sort((a, b) =>
-      reportItemCount(b) - reportItemCount(a) ||
-      String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0] || null;
+      String(b.savedAt || "").localeCompare(String(a.savedAt || "")) ||
+      (b.version || 1) - (a.version || 1) ||
+      reportItemCount(b) - reportItemCount(a))[0] || null;
   }
 
-  function stableItemKey(item) {
+  /* Identidade estável do lançamento para união de relatórios da
+     mesma semana: mesmo item evoluído (aberto -> autorizado -> pago,
+     método/remessa definidos, recebimento confirmado) é UM item só —
+     situação, método, data da remessa e paidAt não fazem parte da
+     identidade, senão a cópia preservada aberta duplicava o item já
+     pago no card consolidado. Vínculo de origem do gestão, quando
+     existe, é a identidade mais forte. Multiplicidade é respeitada
+     por contagem: dois itens idênticos legítimos continuam dois. */
+  function itemIdentityKey(item, field) {
     if (!item || typeof item !== "object") return JSON.stringify(item);
-    return JSON.stringify(Object.keys(item).sort().map((key) => [key, item[key]]));
+    const origin = externalOriginKey(item);
+    if (origin) return "origem:" + origin;
+    const date = field === "receipts" ? (item.date || "") : (item.dueDate || item.date || "");
+    const description = normalizeDescription(
+      item.description || composeDetail(item.supplier || "", item.history || ""));
+    return JSON.stringify([field || "", date, amountCentsOf(item), description]);
+  }
+
+  /* Empresa correspondente na união: casa pelo nome; sem nome, só
+     casa com identidade segura (banco igual e único, ou relatório de
+     empresa única dos dois lados). Sem nome e sem segurança, NÃO
+     casa por índice com outra empresa — fica separada, sem misturar
+     lançamento de uma empresa na outra. */
+  function matchCompanyForMerge(mergedCompanies, company, sourceCompanyCount, baseCompanyCount) {
+    const name = normalizeDescription(company && company.name);
+    if (name) {
+      return mergedCompanies.find((candidate) =>
+        normalizeDescription(candidate && candidate.name) === name) || null;
+    }
+    const bank = normalizeDescription(company && (company.bankName ?? company.bank));
+    if (bank) {
+      const candidates = mergedCompanies.filter((candidate) =>
+        !normalizeDescription(candidate && candidate.name) &&
+        normalizeDescription(candidate && (candidate.bankName ?? candidate.bank)) === bank);
+      if (candidates.length === 1) return candidates[0];
+      return null;
+    }
+    if (sourceCompanyCount === 1 && baseCompanyCount === 1 && mergedCompanies.length >= 1) {
+      return mergedCompanies[0];
+    }
+    return null;
+  }
+
+  function expandCompanyPeriodToItems(company) {
+    const dates = [
+      ...((company && company.payments) || []).map((item) => item && item.dueDate),
+      ...((company && company.receipts) || []).map((item) => item && item.date)
+    ].filter(isValidISODate).sort();
+    const starts = [company.startDate, dates[0]].filter(isValidISODate).sort();
+    const ends = [company.endDate, dates[dates.length - 1]].filter(isValidISODate).sort();
+    if (starts.length) company.startDate = starts[0];
+    if (ends.length) company.endDate = ends[ends.length - 1];
+    if (isValidISODate(company.startDate) && isValidISODate(company.endDate) &&
+        company.startDate > company.endDate) {
+      const swap = company.startDate;
+      company.startDate = company.endDate;
+      company.endDate = swap;
+    }
+  }
+
+  /* Une os itens de `source` em `base` sem perder nem duplicar:
+     saldo, identidade e campos da empresa são os de `base` (versão
+     mais nova); item que só existe em `source` entra; item evoluído
+     não duplica. Períodos do relatório e de cada empresa expandem
+     para cobrir o conjunto unido (sintético = detalhe). */
+  function mergeReportItems(base, source) {
+    const merged = JSON.parse(JSON.stringify(base || {}));
+    if (!Array.isArray(merged.companies)) merged.companies = [];
+    const baseCompanyCount = merged.companies.length;
+    const sourceCompanies = (source && source.companies) || [];
+    let contributed = false;
+    sourceCompanies.forEach((company) => {
+      const target = matchCompanyForMerge(
+        merged.companies, company, sourceCompanies.length, baseCompanyCount);
+      if (!target) {
+        const appended = JSON.parse(JSON.stringify(company));
+        expandCompanyPeriodToItems(appended);
+        merged.companies.push(appended);
+        if (reportItemCount({ companies: [company] }) > 0 ||
+            balanceCentsOf(company || {}) !== 0) contributed = true;
+        return;
+      }
+      if (!target.name && company.name) target.name = company.name;
+      ["payments", "receipts"].forEach((field) => {
+        if (!Array.isArray(target[field])) target[field] = [];
+        const counts = new Map();
+        target[field].forEach((item) => {
+          const key = itemIdentityKey(item, field);
+          counts.set(key, (counts.get(key) || 0) + 1);
+        });
+        ((company && company[field]) || []).forEach((item) => {
+          const key = itemIdentityKey(item, field);
+          if (counts.get(key)) counts.set(key, counts.get(key) - 1);
+          else {
+            target[field].push(JSON.parse(JSON.stringify(item)));
+            contributed = true;
+          }
+        });
+      });
+      const beforeStart = target.startDate;
+      const beforeEnd = target.endDate;
+      const starts = [target.startDate, company.startDate].filter(isValidISODate).sort();
+      const ends = [target.endDate, company.endDate].filter(isValidISODate).sort();
+      if (starts.length) target.startDate = starts[0];
+      if (ends.length) target.endDate = ends[ends.length - 1];
+      expandCompanyPeriodToItems(target);
+      if (target.startDate !== beforeStart || target.endDate !== beforeEnd) {
+        contributed = true;
+      }
+    });
+    merged.companies.forEach(expandCompanyPeriodToItems);
+    const starts = [merged.startDate, source && source.startDate,
+      ...merged.companies.map((company) => company.startDate)].filter(isValidISODate).sort();
+    const ends = [merged.endDate, source && source.endDate,
+      ...merged.companies.map((company) => company.endDate)].filter(isValidISODate).sort();
+    if (starts.length && starts[0] < merged.startDate) {
+      merged.startDate = starts[0];
+      contributed = true;
+    }
+    if (ends.length && ends[ends.length - 1] > merged.endDate) {
+      merged.endDate = ends[ends.length - 1];
+      contributed = true;
+    }
+    if (isValidISODate(merged.startDate) && isValidISODate(merged.endDate) &&
+        merged.startDate > merged.endDate) {
+      const swap = merged.startDate;
+      merged.startDate = merged.endDate;
+      merged.endDate = swap;
+    }
+    const weekKey = reportWeekKeyOf(merged) || reportWeekKeyOf(source);
+    if (weekKey) merged.weekKey = weekKey;
+    return { report: merged, contributed };
+  }
+
+  /* O relatório contém todos os itens de `source` (por identidade
+     estável, respeitando multiplicidade e empresa)? Usado para não
+     substituir original por segmento que não traz os itens dele. */
+  function reportContainsReportItems(report, source) {
+    if (!report || !source) return false;
+    const baseCompanyCount = (report.companies || []).length;
+    return ((source.companies) || []).every((company) => {
+      const target = matchCompanyForMerge(
+        report.companies || [], company,
+        (source.companies || []).length, baseCompanyCount);
+      if (!target) return reportItemCount({ companies: [company] }) === 0;
+      return ["payments", "receipts"].every((field) => {
+        const counts = new Map();
+        ((target && target[field]) || []).forEach((item) => {
+          const key = itemIdentityKey(item, field);
+          counts.set(key, (counts.get(key) || 0) + 1);
+        });
+        return ((company && company[field]) || []).every((item) => {
+          const key = itemIdentityKey(item, field);
+          if (!counts.get(key)) return false;
+          counts.set(key, counts.get(key) - 1);
+          return true;
+        });
+      });
+    });
   }
 
   function consolidateDuplicateWeekReports(input) {
@@ -674,19 +889,18 @@
         (b.version || 1) - (a.version || 1) ||
         String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0];
 
-      /* Mesma cadeia: versão mais nova vazia não esconde a cópia
-         preservada com dados — a vazia sai da lista, continua no
-         backup, e o card que fica é o que tem os lançamentos. */
+      /* Mesma cadeia: versão mais nova vazia só não esconde a cópia
+         PRESERVADA com dados (em cima apaga, embaixo não). Vazia
+         legítima, sem preservado por trás, prevalece — ressuscitar
+         versão antiga apagada de propósito seria desfazer o apagar. */
       roots.forEach((versions) => {
         const latest = latestOf(versions);
         if (reportItemCount(latest) > 0) return;
-        const withData = versions.filter((report) => report !== latest && reportItemCount(report) > 0);
-        if (!withData.length) return;
+        const preservedWithData = versions.filter((report) =>
+          report !== latest && reportItemCount(report) > 0 &&
+          report.preservedBeforeTopDeletion === true);
+        if (!preservedWithData.length) return;
         latest.supersededByConsolidation = true;
-        const survivor = latestOf(withData);
-        if (versions.some((report) => report.preservedBeforeTopDeletion === true)) {
-          survivor.preservedBeforeTopDeletion = true;
-        }
         changed = true;
       });
 
@@ -698,52 +912,25 @@
         .filter((entry) => entry.versions.length);
       if (activeRoots.length < 2) return;
 
+      /* Primário = versão mais nova (saldo novo manda); quantidade
+         de itens só desempata. Os itens dos demais entram por união. */
       const ranked = activeRoots
         .map((entry) => ({ ...entry, latest: latestOf(entry.versions) }))
         .sort((a, b) =>
+          String(b.latest.savedAt || "").localeCompare(String(a.latest.savedAt || "")) ||
+          (b.latest.version || 1) - (a.latest.version || 1) ||
           reportItemCount(b.latest) - reportItemCount(a.latest) ||
           Number(b.latest.preservedBeforeTopDeletion === true) -
-            Number(a.latest.preservedBeforeTopDeletion === true) ||
-          String(b.latest.savedAt || "").localeCompare(String(a.latest.savedAt || "")));
+            Number(a.latest.preservedBeforeTopDeletion === true));
       const primary = ranked[0];
       const others = ranked.slice(1);
 
-      /* União dos itens vigentes de cada card: idêntico entra uma vez
-         só, distinto de qualquer um dos dois fica. */
-      const merged = JSON.parse(JSON.stringify(primary.latest));
+      let merged = JSON.parse(JSON.stringify(primary.latest));
       let contributed = false;
       others.forEach(({ latest }) => {
-        (latest.companies || []).forEach((company, index) => {
-          const name = normalizeDescription(company && company.name);
-          let target = name
-            ? merged.companies.find((candidate) =>
-                normalizeDescription(candidate && candidate.name) === name)
-            : merged.companies[index];
-          if (!target) {
-            target = JSON.parse(JSON.stringify(company));
-            merged.companies.push(target);
-            if (reportItemCount({ companies: [company] }) > 0) contributed = true;
-            return;
-          }
-          ["payments", "receipts"].forEach((field) => {
-            const counts = new Map();
-            (target[field] || []).forEach((item) => {
-              const key = stableItemKey(item);
-              counts.set(key, (counts.get(key) || 0) + 1);
-            });
-            (company[field] || []).forEach((item) => {
-              const key = stableItemKey(item);
-              if (counts.get(key)) counts.set(key, counts.get(key) - 1);
-              else {
-                target[field] = target[field] || [];
-                target[field].push(JSON.parse(JSON.stringify(item)));
-                contributed = true;
-              }
-            });
-          });
-        });
-        if (latest.startDate && latest.startDate < merged.startDate) merged.startDate = latest.startDate;
-        if (latest.endDate && latest.endDate > merged.endDate) merged.endDate = latest.endDate;
+        const result = mergeReportItems(merged, latest);
+        merged = result.report;
+        if (result.contributed) contributed = true;
       });
 
       const anyPreserved = weekReports.some((report) => report.preservedBeforeTopDeletion === true);
@@ -771,6 +958,40 @@
       } else if (anyPreserved && !primary.latest.preservedBeforeTopDeletion) {
         primary.latest.preservedBeforeTopDeletion = true;
       }
+    });
+
+    /* Card vazio de semana intermediária criado por divisão antiga
+       (saldo copiado, nenhum movimento, mesmo grupo de divisão de
+       semanas com movimento): sai da lista, continua no backup.
+       Card vazio mais novo que os de movimento pode ser saldo
+       atualizado de propósito — esse fica. */
+    const all = [...additions, ...reports];
+    const latestIds = new Set();
+    const byRootAll = new Map();
+    all.forEach((report) => {
+      if (isSupersededReport(report)) return;
+      const root = String(report.rootId || report.id);
+      const current = byRootAll.get(root);
+      if (!current || (report.version || 1) > (current.version || 1) ||
+          ((report.version || 1) === (current.version || 1) &&
+            String(report.savedAt || "") > String(current.savedAt || ""))) {
+        byRootAll.set(root, report);
+      }
+    });
+    byRootAll.forEach((report) => latestIds.add(String(report.id)));
+    all.forEach((report) => {
+      if (isSupersededReport(report) || !latestIds.has(String(report.id))) return;
+      if (reportItemCount(report) > 0 || !report.splitGroupId) return;
+      const siblingsWithItems = all.filter((other) =>
+        other !== report && !isSupersededReport(other) &&
+        String(other.splitGroupId || "") === String(report.splitGroupId) &&
+        reportItemCount(other) > 0);
+      if (!siblingsWithItems.length) return;
+      const newestSiblingSavedAt = siblingsWithItems
+        .map((other) => String(other.savedAt || "")).sort().pop() || "";
+      if (String(report.savedAt || "") > newestSiblingSavedAt) return;
+      report.supersededByConsolidation = true;
+      changed = true;
     });
 
     return { reports: [...additions, ...reports], changed };
@@ -1839,6 +2060,10 @@
     reportItemCount,
     findWeekReportToReuse,
     consolidateDuplicateWeekReports,
+    itemIdentityKey,
+    mergeReportItems,
+    reportContainsReportItems,
+    historyCompanyPeriod,
     previousDayRolloverPlan,
     normalizeDescription,
     normalizeDetailSeparators,

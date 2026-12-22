@@ -67,13 +67,16 @@ test("reprodução: preservado com dados + vazio novo do mesmo período viram um
   // Um card por semana útil: semana de 21/12 e semana de 28/12.
   assert.equal(visible.length, 2);
   const week = visible.find((r) => r.weekKey === "2026-12-21");
-  // O card com dados prevalece: nenhum lançamento/pendência se perde.
+  // União: itens do preservado entram e o saldo é o da versão
+  // mais nova (o vazio novo), nenhum lançamento/pendência se perde.
   assert.equal(week.companies[0].payments.length, 2);
   assert.equal(week.companies[0].receipts.length, 1);
+  assert.equal(week.companies[0].balanceCents, 90000);
   assert.equal(week.preservedBeforeTopDeletion, true);
-  // O vazio continua no backup, só sai da lista (substituído).
+  // O vazio continua no backup como versão anterior do card unido.
   const empty = reports.find((r) => r.id === 20);
-  assert.equal(empty.supersededByConsolidation, true);
+  assert.equal(empty.rootId, week.rootId);
+  assert.ok(empty.version < week.version);
   // Idempotente: abrir o histórico de novo não muda mais nada.
   assert.equal(Core.consolidateDuplicateWeekReports(reports).changed, false);
 });
