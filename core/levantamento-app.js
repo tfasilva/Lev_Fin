@@ -2570,7 +2570,7 @@
           warnings.push(`${Core.PRE_APPLIED_BALANCE_LABEL}: este saldo inicial não é saldo atualizado no banco.`);
         }
         if (Core.isJoinedWeeksReport(state.draft)) {
-          warnings.push(`Semanas juntas: um levantamento só de ${dateBR(state.draft.startDate)} a ${dateBR(state.draft.endDate)}, compartilhando o saldo de cima.`);
+          warnings.push(`Semanas juntas em cima: um levantamento só de ${dateBR(state.draft.startDate)} a ${dateBR(state.draft.endDate)}, compartilhando o saldo de cima. Ao salvar, embaixo fica separado por semana e o saldo inicial da segunda semana pré-seleciona a sobra da primeira.`);
         }
         return `
           <div class="totals-grid" aria-label="Resumo financeiro da empresa">
@@ -3094,13 +3094,18 @@
          histórico/backup, só sai da lista para não duplicar. Nada é
          apagado; abrir qualquer semana traz só os itens dela. */
       function splitLegacyMultiWeekReports(reports) {
+        /* Card junto já salvo (PR #40) se separa por semana embaixo
+           ao carregar, sem perder lançamento: em cima pode trabalhar
+           junto, embaixo nunca fica card junto. */
+        const separatedJoined = Core.separateJoinedReportsBelow(reports, reportStatusKind);
+        reports = separatedJoined.reports;
         const latestIds = new Set(latestReportsByRoot(reports).map((r) => String(r.id)));
-        let changed = false;
+        let changed = separatedJoined.changed;
         const additions = [];
         reports.forEach((report) => {
           const visible = latestIds.has(String(report.id)) || report.preservedBeforeTopDeletion === true;
           if (!visible || report.supersededBySplit === true) return;
-          const segments = Core.splitReportByWorkWeek(report);
+          const segments = Core.splitReportByWorkWeek(report, reportStatusKind);
           /* Só semana com movimento vira card: segmento vazio de
              semana intermediária (saldo copiado) não nasce. Sem
              movimento nenhum, o original fica como está. */
@@ -3176,20 +3181,25 @@
         delete base._reopenedFrom;
         delete base._workDateISO;
         delete base._reportWeekKey;
-        /* Semanas juntas salvam como um levantamento só (a divisão
-           por semana não se aplica ao conjunto escolhido por ele). */
+        /* Em cima Juntos compartilha o saldo; ao salvar, embaixo
+           fica separado por semana (retorno do Thiago, 22/12/2026):
+           um relatório por semana útil, sem card junto no
+           histórico, e o saldo inicial da segunda semana
+           pré-seleciona a sobra que ficou para ela. */
         const joinedDraft = Core.isJoinedWeeksReport(base);
         const joinedFromIds = joinedDraft
           ? [...new Set([...(base._joinedFromReportIds || []), ...(base.joinedFromReportIds || [])]
               .filter((id) => id !== null && id !== undefined && id !== "").map(String))]
           : [];
         delete base._joinedFromReportIds;
-        const segments = Core.splitReportByWorkWeek(base);
-        /* Duplicados antigos da mesma semana consolidam antes de
-           salvar, para o salvamento cair no card certo. */
-        const consolidated = Core.consolidateDuplicateWeekReports(readHistoryReports());
+        const segments = Core.splitReportByWorkWeek(base, reportStatusKind);
+        /* Card junto antigo se separa embaixo e duplicados da mesma
+           semana consolidam antes de salvar, para o salvamento cair
+           no card separado certo de cada semana. */
+        const consolidated = Core.consolidateDuplicateWeekReports(
+          splitLegacyMultiWeekReports(readHistoryReports()));
         const history = consolidated.reports;
-        const splitGroupId = joinedDraft ? null : segments.length > 1
+        const splitGroupId = segments.length > 1
           ? (base.splitGroupId || base.rootId || base.id || (Date.now() + Math.floor(Math.random() * 1000)))
           : (base.splitGroupId || null);
         let changed = consolidated.changed;
@@ -3200,13 +3210,11 @@
           segment.savedAt = base.savedAt;
           segment.schemaVersion = 2;
           if (splitGroupId) segment.splitGroupId = splitGroupId;
-          if (joinedDraft) {
-            delete segment.splitGroupId;
-            if (joinedFromIds.length) {
-              segment.joinedFromReportIds = joinedFromIds.map((id) =>
-                /^\d+$/.test(id) ? Number(id) : id);
-            }
-          }
+          /* Segmento de baixo nunca é card junto, mesmo vindo do
+             conjunto junto de cima. */
+          delete segment.weeksMode;
+          delete segment.joinedWeekKeys;
+          delete segment.joinedFromReportIds;
           /* Identidade primeiro (splitGroupId/id da mesma semana);
              sem ela — rascunho novo do mesmo período — o relatório
              da semana útil é reaproveitado, nunca um segundo card. */
@@ -3260,6 +3268,17 @@
             toSave.schemaVersion = 2;
             if (splitGroupId) toSave.splitGroupId = splitGroupId;
             else if (existing.splitGroupId) toSave.splitGroupId = existing.splitGroupId;
+            delete toSave.weeksMode;
+            delete toSave.joinedWeekKeys;
+            delete toSave.joinedFromReportIds;
+          }
+          /* Saldo atualizado próprio daquela semana (card que não
+             foi o juntado neste conjunto) manda sobre a sobra
+             pré-aplicada: a pré-seleção não volta por cima dele. */
+          if (joinedDraft && existing &&
+              !joinedFromIds.includes(String(existing.id)) &&
+              !joinedFromIds.includes(String(existing.rootId || existing.id))) {
+            Core.preserveUpdatedOwnBalances(toSave, existing);
           }
           const closed = Boolean(options.closeIfEligible &&
             Core.isClosedReport(toSave, todayISO(), reportStatusKind));
@@ -3316,23 +3335,9 @@
           savedRecords.push(savedRecord);
         });
 
-        /* Salvar o conjunto junto: os cards separados das semanas
-           saem da lista (continuam no histórico/backup, sem perder
-           lançamento) para não duplicar o levantamento junto.
-           Excluir o junto depois traz os separados de volta. */
-        if (joinedDraft && savedRecords.length) {
-          const joinedRecord = savedRecords[0];
-          const joinedRootId = joinedRecord.rootId || joinedRecord.id;
-          history.forEach((record) => {
-            if (savedRecords.includes(record)) return;
-            if (!joinedFromIds.includes(String(record.id))) return;
-            if (record.supersededByJoin === true &&
-                String(record.joinedIntoRootId) === String(joinedRootId)) return;
-            record.supersededByJoin = true;
-            record.joinedIntoRootId = joinedRootId;
-            changed = true;
-          });
-        }
+        /* Salvar o conjunto junto NÃO esconde card separado nem
+           grava card junto: cada semana já foi gravada separada
+           acima, reaproveitando o card da semana dela. */
 
         /* Rascunho aberto de um relatório antigo inteiro: o original
            sai da lista (continua no backup) e as semanas assumem —
@@ -3340,7 +3345,7 @@
         if (segments.length > 1 && draft.id !== null && draft.id !== undefined) {
           const original = history.find((r) => String(r.id) === String(draft.id) &&
             !savedRecords.includes(r) && r.supersededBySplit !== true);
-          if (original && Core.splitReportByWorkWeek(original).length > 1 &&
+          if (original && Core.splitReportByWorkWeek(original, reportStatusKind).length > 1 &&
               segments.filter((segment) => Core.reportItemCount(segment) > 0)
                 .every((segment) => savedRecords.some((record) =>
                   Core.reportWeekKeyOf(record) === segment.weekKey &&
@@ -3417,7 +3422,7 @@
       }
       function draftItemsPreservedBelow() {
         const reports = readHistoryReports();
-        return Core.splitReportByWorkWeek(state.draft)
+        return Core.splitReportByWorkWeek(state.draft, reportStatusKind)
           .filter((segment) => Core.reportItemCount(meaningfulSegment(segment)) > 0)
           .every((segment) => segmentPreservedBelow(segment, reports));
       }
@@ -3442,7 +3447,7 @@
           (!rootId ||
             String(report.rootId || report.id) === String(rootId) ||
             String(report.splitGroupId || "") === String(splitGroupId));
-        const itemSegments = Core.splitReportByWorkWeek(state.draft)
+        const itemSegments = Core.splitReportByWorkWeek(state.draft, reportStatusKind)
           .filter((segment) => Core.reportItemCount(meaningfulSegment(segment)) > 0);
         const fail = () => {
           notify("Não apaguei em cima: não foi possível preservar embaixo no histórico. Exporte um backup agora.", true);
@@ -3470,6 +3475,7 @@
               String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0] || null;
           if (target) {
             const merged = Core.mergeReportItems(meaningfulSegment(segment), target).report;
+            Core.preserveUpdatedOwnBalances(merged, target);
             merged.id = target.id;
             merged.rootId = target.rootId || target.id;
             merged.version = target.version || 1;
@@ -3532,7 +3538,7 @@
         state.draft._workDateISO = todayISO();
         $("saveReportButton").textContent = "💾 Atualizar Levantamento";
         if (!silent) notify(Core.isJoinedWeeksReport(state.draft)
-          ? `Levantamento de semanas juntas salvo no histórico como um só, de ${dateBR(state.draft.startDate)} a ${dateBR(state.draft.endDate)} (versão ${result.record.version}).`
+          ? `Semanas juntas em cima salvas embaixo separadas por semana: ${result.records.length} relatório(s) no histórico, um por semana, com o saldo inicial da segunda semana pré-aplicado da sobra da anterior — confira/atualize.`
           : result.records && result.records.length > 1
             ? `Levantamento salvo em ${result.records.length} relatórios, um por semana, no histórico.`
             : `Levantamento salvo no histórico (versão ${result.record.version}).`);
@@ -4025,6 +4031,13 @@
             ? Core.reportWeekKeysOf(currentSnapshot)
             : [draftAnchorWeekKey(currentSnapshot)].filter(Boolean);
           if (currentKeys[currentKeys.length - 1] === previousKey) return currentSnapshot;
+          /* Semana anterior só dentro do conjunto junto de cima
+             (ainda sem card separado embaixo): a sobra é a do
+             conjunto até o fim dela. */
+          if (Core.isJoinedWeeksReport(currentSnapshot) &&
+              currentKeys.includes(previousKey)) {
+            return Core.reportThroughWeek(currentSnapshot, previousKey);
+          }
         }
         const latest = visibleLatestReports();
         const bySavedAt = (a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || ""));
@@ -4079,8 +4092,10 @@
         const togetherText = $("weekJoinTogetherText");
         if (togetherText) {
           togetherText.textContent =
-            "Um levantamento só com os lançamentos das duas semanas, " +
-            "compartilhando o saldo de cima, sem duplicar lançamento nem saldo.";
+            "Em cima, um levantamento só com os lançamentos das duas semanas, " +
+            "compartilhando o saldo de cima, sem duplicar lançamento nem saldo. " +
+            "Ao salvar, embaixo fica separado por semana e o saldo inicial da " +
+            "segunda semana pré-seleciona a sobra da primeira.";
         }
         const separateText = $("weekJoinSeparateText");
         if (separateText) {
@@ -4193,7 +4208,7 @@
         const base = card && !Core.isJoinedWeeksReport(card)
           ? card
           : card
-            ? Core.extractWeekReport(card, weekKey)
+            ? Core.extractWeekReport(card, weekKey, reportStatusKind)
             : emptyWeekReport(weekKey, currentSnapshot);
         const previous = previousWeekReportFor(weekKey, currentSnapshot);
         const separated = Core.applySeparateWeekBalance(base, previous, reportStatusKind);
@@ -4231,7 +4246,7 @@
           joined = Core.joinWeekReports(joined, target, { targetWeekKey: weekKey });
         });
         applyLoadedDraft(joined);
-        notify(`Semanas juntas: um levantamento só de ${dateBR(joined.startDate)} a ${dateBR(joined.endDate)}, compartilhando o saldo de cima, sem duplicar lançamento nem saldo.`);
+        notify(`Semanas juntas em cima: um levantamento só de ${dateBR(joined.startDate)} a ${dateBR(joined.endDate)}, compartilhando o saldo de cima. Ao salvar, embaixo fica separado por semana.`);
         scheduleAutoSave();
         return true;
       }
@@ -4239,8 +4254,24 @@
       async function loadReport(id, storage = "local", reopenClosed = false) {
         requireHistoryAccess();
         if (reopenClosed) requireMasterAccess("reabrir um dia fechado");
-        const report = readHistoryReports().find((r) => String(r.id) === String(id));
-        if (!report) throw new Error("Levantamento não encontrado.");
+        /* Card junto já salvo se separa por semana embaixo ao
+           carregar: reabrir pelo histórico é abrir a semana dela,
+           oferecendo Juntos/Separados como sempre. */
+        const rawHistory = readHistoryReports();
+        const migrated = Core.consolidateDuplicateWeekReports(
+          splitLegacyMultiWeekReports(rawHistory));
+        if (migrated.changed) writeHistoryReports(migrated.reports);
+        const report = migrated.reports.find((r) => String(r.id) === String(id) &&
+          r.supersededBySplit !== true && r.supersededByConsolidation !== true &&
+          r.supersededByJoin !== true);
+        if (!report) {
+          if (rawHistory.some((r) => String(r.id) === String(id))) {
+            notify("Esse levantamento já ficou separado/consolidado por semana embaixo no histórico — abra a semana que você quer.");
+            renderHistory().catch(showError);
+            return;
+          }
+          throw new Error("Levantamento não encontrado.");
+        }
         if (state.appRendered) readMetadata();
         const currentSnapshot = JSON.parse(JSON.stringify(state.draft));
         const currentWeekKeys = currentDraftWeekKeys();
@@ -4275,7 +4306,7 @@
             targetWeekKey: targetWeekKeys[0]
           });
           applyLoadedDraft(joined, { reopenClosed });
-          notify(`Semanas juntas: um levantamento só de ${dateBR(joined.startDate)} a ${dateBR(joined.endDate)}, compartilhando o saldo de cima, sem duplicar lançamento nem saldo. Salvar grava o conjunto.`);
+          notify(`Semanas juntas em cima: um levantamento só de ${dateBR(joined.startDate)} a ${dateBR(joined.endDate)}, compartilhando o saldo de cima. Ao salvar, embaixo fica separado por semana, com o saldo inicial da segunda pré-aplicado da sobra da primeira.`);
           scheduleAutoSave();
           return;
         }

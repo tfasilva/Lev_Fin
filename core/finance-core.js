@@ -548,61 +548,79 @@
     };
   }
 
+  /* Conjunto junto EM CIMA (área de trabalho e saídas no modo
+     Juntos): um levantamento só, período cobrindo as semanas
+     juntas e um saldo compartilhado. Isto NÃO é o formato de
+     baixo: ao salvar, o histórico grava separado por semana
+     (splitReportByWorkWeek abaixo). */
+  function joinedWeeksSegment(report) {
+    const clone = (value) => JSON.parse(JSON.stringify(value || {}));
+    const keys = reportWeekKeysOf(report);
+    const segment = clone(report);
+    const itemDates = [];
+    segment.companies.forEach((company) => {
+      ((company && company.payments) || []).forEach((item) => {
+        if (isValidISODate(item && item.dueDate)) itemDates.push(item.dueDate);
+      });
+      ((company && company.receipts) || []).forEach((item) => {
+        if (isValidISODate(item && item.date)) itemDates.push(item.date);
+      });
+    });
+    const starts = [keys[0], segment.startDate, ...itemDates].filter(isValidISODate).sort();
+    const ends = [addDaysISO(keys[keys.length - 1], 4), segment.endDate, ...itemDates]
+      .filter(isValidISODate).sort();
+    segment.startDate = starts[0] < keys[0] ? starts[0] : keys[0];
+    segment.endDate = ends[ends.length - 1];
+    if (segment.startDate > segment.endDate) segment.endDate = addDaysISO(keys[keys.length - 1], 4);
+    segment.weekKey = keys[0];
+    segment.weeksMode = "juntas";
+    /* Lançamento novo de outra semana dentro do conjunto junta
+       aquela semana também. Semana do meio sem lançamento e sem
+       escolha não vira semana do conjunto só pelo período. */
+    segment.joinedWeekKeys = normalizeWeekKeys([
+      ...keys,
+      ...itemDates.map((date) => weekRangeForISODate(date).startDate)
+    ]);
+    delete segment.frozenTotals;
+    delete segment.closedAt;
+    segment.companies = segment.companies.map((company) => {
+      const next = clone(company);
+      next.startDate = segment.startDate;
+      next.endDate = segment.endDate;
+      next.periodManual = true;
+      return next;
+    });
+    return segment;
+  }
+
   /* Divide um levantamento que atravessa mais de uma semana útil em um
      relatório por semana (21/12 a 01/01 vira semana de 21/12 e semana
      de 28/12), cada um só com os lançamentos/recebimentos da sua
      semana — sem duplicar nem perder item: item sem data válida fica
      na primeira semana, item de fim de semana fica na semana dele.
-     O saldo informado acompanha cada semana (é o saldo daquela
-     semana); período de cada empresa é recortado para a semana e
+     É o formato de BAIXO (salvar/histórico): mesmo trabalhando
+     Juntos em cima compartilhando o saldo, ao salvar fica separado
+     por semana, sem card junto lá embaixo (retorno do Thiago,
+     22/12/2026). Na divisão do conjunto junto, a primeira semana
+     fica com o saldo compartilhado e cada semana seguinte nasce
+     com o saldo inicial pré-selecionado: a sobra que ficou para
+     ela (saldo compartilhado menos os abertos das semanas
+     anteriores do conjunto; pago já debitado não subtrai de novo,
+     recebimento previsto não entra), rotulado pré-aplicado e
+     editável — atualizar o saldo daquela semana depois vence a
+     pré-seleção. Semanas separadas atravessando o período mantêm
+     o comportamento de sempre (saldo informado acompanha cada
+     semana). Período de cada empresa é recortado para a semana e
      marcado manual quando há divisão, para abrir sem o automático
      puxar para a semana atual. Relatório de uma semana só volta
      inteiro, só ganhando a chave da semana. */
-  function splitReportByWorkWeek(report) {
+  function splitReportByWorkWeek(report, statusKind) {
     const clone = (value) => JSON.parse(JSON.stringify(value || {}));
     if (!report || !Array.isArray(report.companies)) return [clone(report)];
-    /* Semanas juntas por escolha dele NÃO se dividem: um
-       levantamento só, período cobrindo as semanas juntas e um
-       saldo compartilhado — no salvar, na tela e nas saídas. */
-    if (isJoinedWeeksReport(report)) {
-      const keys = reportWeekKeysOf(report);
-      const segment = clone(report);
-      const itemDates = [];
-      segment.companies.forEach((company) => {
-        ((company && company.payments) || []).forEach((item) => {
-          if (isValidISODate(item && item.dueDate)) itemDates.push(item.dueDate);
-        });
-        ((company && company.receipts) || []).forEach((item) => {
-          if (isValidISODate(item && item.date)) itemDates.push(item.date);
-        });
-      });
-      const starts = [keys[0], segment.startDate, ...itemDates].filter(isValidISODate).sort();
-      const ends = [addDaysISO(keys[keys.length - 1], 4), segment.endDate, ...itemDates]
-        .filter(isValidISODate).sort();
-      segment.startDate = starts[0] < keys[0] ? starts[0] : keys[0];
-      segment.endDate = ends[ends.length - 1];
-      if (segment.startDate > segment.endDate) segment.endDate = addDaysISO(keys[keys.length - 1], 4);
-      segment.weekKey = keys[0];
-      segment.weeksMode = "juntas";
-      /* Lançamento novo de outra semana dentro do conjunto junta
-         aquela semana também, sem período cobrindo semana fora
-         das chaves. */
-      segment.joinedWeekKeys = normalizeWeekKeys([
-        ...keys,
-        ...weekKeysForPeriod(segment.startDate, segment.endDate),
-        ...itemDates.map((date) => weekRangeForISODate(date).startDate)
-      ]);
-      delete segment.frozenTotals;
-      delete segment.closedAt;
-      segment.companies = segment.companies.map((company) => {
-        const next = clone(company);
-        next.startDate = segment.startDate;
-        next.endDate = segment.endDate;
-        next.periodManual = true;
-        return next;
-      });
-      return [segment];
-    }
+    const joined = isJoinedWeeksReport(report);
+    const kindOf = typeof statusKind === "function" ? statusKind
+      : (payment) => payment && payment.status === "paid" ? "paid"
+        : payment && payment.status === "authorized" ? "authorized" : "open";
     const movementDates = [];
     report.companies.forEach((company) => {
       ((company && company.payments) || []).forEach((item) => {
@@ -616,17 +634,32 @@
     if (!bounds.length) return [clone(report)];
     const spanStart = bounds[0];
     const spanEnd = bounds[bounds.length - 1];
-    const firstMonday = weekRangeForISODate(spanStart).startDate;
-    const lastMonday = weekRangeForISODate(spanEnd).startDate;
-    const mondays = [];
-    for (let monday = firstMonday; monday <= lastMonday; monday = addDaysISO(monday, 7)) {
-      mondays.push(monday);
+    let mondays;
+    if (joined) {
+      /* Só as semanas do conjunto (e semana de lançamento novo
+         dentro dele): semana do meio sem escolha nem lançamento
+         não nasce card embaixo. */
+      mondays = normalizeWeekKeys([
+        ...reportWeekKeysOf(report),
+        ...movementDates.map((date) => weekRangeForISODate(date).startDate)
+      ]);
+    } else {
+      const firstMonday = weekRangeForISODate(spanStart).startDate;
+      const lastMonday = weekRangeForISODate(spanEnd).startDate;
+      mondays = [];
+      for (let monday = firstMonday; monday <= lastMonday; monday = addDaysISO(monday, 7)) {
+        mondays.push(monday);
+      }
     }
     const multiWeek = mondays.length > 1;
     return mondays.map((monday, segmentIndex) => {
       const sunday = addDaysISO(monday, 6);
       const friday = addDaysISO(monday, 4);
       const segment = clone(report);
+      /* Segmento de baixo nunca é card junto. */
+      delete segment.weeksMode;
+      delete segment.joinedWeekKeys;
+      delete segment.joinedFromReportIds;
       /* Movimento desta semana (sábado/domingo pertencem a ela):
          o segmento cobre do primeiro ao último movimento da semana,
          sem nunca inverter (start <= end). Período começando no
@@ -670,6 +703,25 @@
         next.startDate = segment.startDate;
         next.endDate = segment.endDate;
         if (multiWeek) next.periodManual = true;
+        if (joined && segmentIndex > 0) {
+          /* Saldo inicial da semana seguinte pré-selecionado: a
+             sobra que ficou para ela depois das semanas anteriores
+             do conjunto. Sem carimbo de atualização e rotulado —
+             nunca parece saldo atualizado no banco. */
+          const previousCompany = clone(company);
+          previousCompany.payments = ((company && company.payments) || [])
+            .filter((item) => !isValidISODate(item && item.dueDate) ||
+              weekRangeForISODate(item.dueDate).startDate < monday)
+            .map(clone);
+          previousCompany.receipts = [];
+          const leftover = companySummary(previousCompany, kindOf, null).afterOpenCents;
+          next.balanceCents = leftover;
+          next.balance = leftover / 100;
+          delete next.balanceUpdatedAt;
+          delete next.balanceUpdatedAtISO;
+          next.balancePreAppliedFromWeekKey = mondays[segmentIndex - 1];
+          next.balancePreAppliedCents = leftover;
+        }
         return next;
       });
       return segment;
@@ -870,8 +922,9 @@
     ].filter((id) => id !== null && id !== undefined && id !== "");
     merged._joinedFromReportIds = [...new Set(joinedFrom.map(String))]
       .map((id) => (/^\d+$/.test(id) ? Number(id) : id));
-    /* Normaliza período/empresas pelo mesmo caminho das saídas. */
-    return splitReportByWorkWeek(merged)[0];
+    /* Normaliza período/empresas como conjunto de cima (um só,
+       saldo compartilhado); separar por semana é só ao salvar. */
+    return joinedWeeksSegment(merged);
   }
 
   /* Sobra da semana anterior por empresa: saldo final dela após os
@@ -940,9 +993,12 @@
 
   /* Uma semana sozinha a partir de um conjunto junto (abrir aquela
      semana separada pelo período): só os itens dela, sem o saldo
-     compartilhado — quem chama pré-aplica a sobra anterior. Na
-     primeira semana, o saldo do conjunto é o saldo dela. */
-  function extractWeekReport(report, weekKey) {
+     compartilhado. Na primeira semana, o saldo do conjunto é o
+     saldo dela; da segunda em diante, com statusKind, o saldo
+     inicial já nasce pré-selecionado com a sobra que ficou para
+     ela (rotulado pré-aplicado, editável). Sem statusKind, quem
+     chama pré-aplica com applySeparateWeekBalance. */
+  function extractWeekReport(report, weekKey, statusKind) {
     if (!report || !isValidISODate(weekKey)) return null;
     const monday = weekRangeForISODate(weekKey).startDate;
     const friday = addDaysISO(monday, 4);
@@ -974,6 +1030,12 @@
       }
       return next;
     });
+    if (typeof statusKind === "function" && keys[0] !== monday) {
+      const throughPrevious = reportThroughWeek(report, addDaysISO(monday, -7));
+      if (throughPrevious) {
+        return applySeparateWeekBalance(segment, throughPrevious, statusKind).report;
+      }
+    }
     return segment;
   }
 
@@ -1013,12 +1075,14 @@
     return segment;
   }
 
-  /* Saídas (WhatsApp/PDF/Excel) leem o mesmo conjunto da tela:
-     juntas = um bloco só cobrindo as semanas; separadas = um bloco
-     por semana com movimento, como antes. */
+  /* Saídas (WhatsApp/PDF/Excel) leem o modo escolhido EM CIMA:
+     juntas = um bloco só cobrindo as semanas, saldo compartilhado;
+     separadas = um bloco por semana com movimento, como antes.
+     Separar por semana é o salvamento/histórico de baixo, não a
+     saída de cima. */
   function reportOutputSegments(report) {
+    if (isJoinedWeeksReport(report)) return [joinedWeeksSegment(report)];
     const segments = splitReportByWorkWeek(report);
-    if (isJoinedWeeksReport(report)) return segments.slice(0, 1);
     const withItems = segments.filter((segment) => reportItemCount(segment) > 0);
     return withItems.length ? withItems : segments.slice(0, 1);
   }
@@ -1338,6 +1402,17 @@
         const result = mergeReportItems(merged, latest);
         merged = result.report;
         if (result.contributed) contributed = true;
+        /* Saldo atualizado próprio da semana manda sobre sobra
+           pré-aplicada, mesmo se o card pré-aplicado é mais novo. */
+        const balancesBefore = JSON.stringify((merged.companies || [])
+          .map((company) => [company.balanceCents, company.balanceUpdatedAtISO,
+            company.balancePreAppliedFromWeekKey]));
+        preserveUpdatedOwnBalances(merged, latest);
+        if (JSON.stringify((merged.companies || [])
+            .map((company) => [company.balanceCents, company.balanceUpdatedAtISO,
+              company.balancePreAppliedFromWeekKey])) !== balancesBefore) {
+          contributed = true;
+        }
       });
 
       const anyPreserved = weekReports.some((report) => report.preservedBeforeTopDeletion === true);
@@ -1403,6 +1478,201 @@
       if (String(report.savedAt || "") > newestSiblingSavedAt) return;
       report.supersededByConsolidation = true;
       changed = true;
+    });
+
+    return { reports: [...additions, ...reports], changed };
+  }
+
+  /* Campos de saldo de uma empresa (valor, carimbo e pré-aplicação
+     andam juntos: nunca misturar valor de um com carimbo de outro). */
+  function copyCompanyBalanceFields(target, source) {
+    target.balanceCents = balanceCentsOf(source || {});
+    target.balance = target.balanceCents / 100;
+    if (source && source.balanceUpdatedAt) target.balanceUpdatedAt = source.balanceUpdatedAt;
+    else delete target.balanceUpdatedAt;
+    if (source && source.balanceUpdatedAtISO) target.balanceUpdatedAtISO = source.balanceUpdatedAtISO;
+    else delete target.balanceUpdatedAtISO;
+    if (isPreAppliedBalance(source)) {
+      target.balancePreAppliedFromWeekKey = source.balancePreAppliedFromWeekKey;
+      target.balancePreAppliedCents = Number.isSafeInteger(source.balancePreAppliedCents)
+        ? source.balancePreAppliedCents : target.balanceCents;
+    } else {
+      clearPreAppliedBalance(target);
+    }
+    return target;
+  }
+
+  /* Saldo atualizado próprio da semana manda sobre a pré-seleção:
+     ao gravar embaixo o segmento separado de um conjunto junto,
+     empresa cujo card daquela semana já tem saldo atualizado (ele
+     atualizou aquela semana) mantém o atualizado — a sobra
+     pré-aplicada não volta por cima ao reabrir. */
+  function preserveUpdatedOwnBalances(mergedReport, existingReport) {
+    if (!mergedReport || !existingReport) return mergedReport;
+    const existingCompanies = existingReport.companies || [];
+    (mergedReport.companies || []).forEach((company) => {
+      if (!isPreAppliedBalance(company)) return;
+      const existing = matchCompanyForMerge(
+        existingCompanies, company,
+        (mergedReport.companies || []).length, existingCompanies.length);
+      if (existing && balanceUpdatedAtMs(existing) !== null) {
+        copyCompanyBalanceFields(company, existing);
+      }
+    });
+    return mergedReport;
+  }
+
+  /* Card junto já salvo (PR #40) se separa por semana embaixo ao
+     carregar/salvar, sem perder lançamento: cada semana vira (ou
+     reaproveita) seu card separado — inclusive o card separado
+     original que a junção tinha tirado da lista, que volta para a
+     lista com os itens unidos — e o card junto sai da lista
+     (continua no histórico/backup como substituído). Da segunda
+     semana em diante o saldo inicial pré-seleciona a sobra que
+     ficou para ela, rotulado pré-aplicado, salvo saldo atualizado
+     próprio mais novo daquela semana, que manda. Cópia preservada
+     ao apagar em cima continua preservada embaixo, por semana.
+     Idempotente: sem card junto visível, nada muda. */
+  function separateJoinedReportsBelow(input, statusKind) {
+    const reports = JSON.parse(JSON.stringify(Array.isArray(input) ? input : []));
+    let changed = false;
+    const additions = [];
+    let nextId = reports.reduce((max, report) =>
+      Math.max(max, Number.isSafeInteger(report.id) ? report.id : 0), 0) + 1;
+    const latestOf = (versions) => [...versions].sort((a, b) =>
+      (b.version || 1) - (a.version || 1) ||
+      String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0];
+
+    const joinedRoots = new Map();
+    reports.forEach((report) => {
+      if (!isJoinedWeeksReport(report) || isSupersededReport(report)) return;
+      const root = String(report.rootId || report.id);
+      if (!joinedRoots.has(root)) joinedRoots.set(root, []);
+      joinedRoots.get(root).push(report);
+    });
+
+    joinedRoots.forEach((versions, root) => {
+      const latest = latestOf(versions);
+      /* Versão preservada ao apagar em cima: os itens dela entram
+         por união nos cards separados (em cima apaga, embaixo não). */
+      let effective = JSON.parse(JSON.stringify(latest));
+      let anyPreserved = latest.preservedBeforeTopDeletion === true;
+      versions.filter((report) => report !== latest &&
+        report.preservedBeforeTopDeletion === true).forEach((preserved) => {
+        effective = mergeReportItems(effective, preserved).report;
+        effective.weeksMode = "juntas";
+        effective.joinedWeekKeys = reportWeekKeysOf(latest);
+        anyPreserved = true;
+      });
+      const segments = splitReportByWorkWeek(effective, statusKind);
+      const anyItems = segments.some((segment) => reportItemCount(segment) > 0);
+
+      segments.forEach((segment, segmentIndex) => {
+        const segmentEmpty = reportItemCount(segment) === 0;
+        /* Card separado da semana para reaproveitar: o vigente da
+           semana ou o original que esta junção tirou da lista. */
+        const candidates = [...reports, ...additions].filter((report) =>
+          !isJoinedWeeksReport(report) &&
+          reportWeekKeyOf(report) === segment.weekKey &&
+          report.supersededBySplit !== true &&
+          report.supersededByConsolidation !== true &&
+          (report.supersededByJoin !== true ||
+            String(report.joinedIntoRootId || "") === root));
+        const byRoot = new Map();
+        candidates.forEach((report) => {
+          const candidateRoot = String(report.rootId || report.id);
+          if (!byRoot.has(candidateRoot)) byRoot.set(candidateRoot, []);
+          byRoot.get(candidateRoot).push(report);
+        });
+        const existing = [...byRoot.values()].map(latestOf)
+          .sort((a, b) =>
+            Number(b.supersededByJoin !== true) - Number(a.supersededByJoin !== true) ||
+            String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0] || null;
+
+        if (segmentEmpty && !existing &&
+            (anyItems || segmentIndex > 0 || !reportHasContent(segment))) {
+          return;
+        }
+        if (!existing) {
+          segment.id = nextId;
+          nextId += 1;
+          segment.rootId = segment.id;
+          segment.version = 1;
+          segment.splitGroupId = latest.splitGroupId || latest.rootId || latest.id;
+          segment.splitFromId = latest.id;
+          segment.savedAt = latest.savedAt;
+          segment.schemaVersion = 2;
+          if (anyPreserved) segment.preservedBeforeTopDeletion = true;
+          additions.push(segment);
+          changed = true;
+          return;
+        }
+        const wasJoinedFrom = existing.supersededByJoin === true &&
+          String(existing.joinedIntoRootId || "") === root;
+        const merged = mergeReportItems(existing, segment).report;
+        merged.id = existing.id;
+        merged.rootId = existing.rootId || existing.id;
+        merged.version = existing.version || 1;
+        merged.weekKey = segment.weekKey;
+        if (!merged.splitGroupId) {
+          merged.splitGroupId = latest.splitGroupId || latest.rootId || latest.id;
+        }
+        merged.savedAt = String(existing.savedAt || "") > String(latest.savedAt || "")
+          ? existing.savedAt : latest.savedAt;
+        delete merged.weeksMode;
+        delete merged.joinedWeekKeys;
+        delete merged.joinedFromReportIds;
+        delete merged.supersededByJoin;
+        delete merged.joinedIntoRootId;
+        delete merged.frozenTotals;
+        delete merged.closedAt;
+        if (anyPreserved || existing.preservedBeforeTopDeletion === true) {
+          merged.preservedBeforeTopDeletion = true;
+        }
+        /* Saldo por empresa: o do segmento separado (primeira
+           semana = compartilhado; seguintes = sobra pré-aplicada)
+           manda, salvo saldo atualizado próprio da semana que não
+           foi o card juntado, ou saldo informado mais novo que o
+           card junto — atualizado manda e a pré-seleção não volta
+           por cima dele. */
+        const existingCompanies = existing.companies || [];
+        (merged.companies || []).forEach((company) => {
+          const segmentCompany = matchCompanyForMerge(
+            segment.companies || [], company,
+            (merged.companies || []).length, (segment.companies || []).length);
+          if (!segmentCompany) return;
+          const existingCompany = matchCompanyForMerge(
+            existingCompanies, company,
+            (merged.companies || []).length, existingCompanies.length);
+          const existingUpdated = existingCompany &&
+            balanceUpdatedAtMs(existingCompany) !== null;
+          const existingNewerInformed = existingCompany &&
+            String(existing.savedAt || "") > String(latest.savedAt || "") &&
+            (existingUpdated ||
+              (balanceCentsOf(existingCompany) !== 0 &&
+                !isPreAppliedBalance(existingCompany)));
+          if (existingCompany && ((existingUpdated && !wasJoinedFrom) ||
+              existingNewerInformed)) {
+            copyCompanyBalanceFields(company, existingCompany);
+          } else {
+            copyCompanyBalanceFields(company, segmentCompany);
+          }
+        });
+        Object.keys(existing).forEach((key) => { delete existing[key]; });
+        Object.assign(existing, merged);
+        changed = true;
+      });
+
+      /* O card junto (todas as versões da cadeia) sai da lista e
+         continua no histórico/backup como substituído pela
+         separação por semana. */
+      reports.forEach((report) => {
+        if (String(report.rootId || report.id) === root &&
+            isJoinedWeeksReport(report) && report.supersededBySplit !== true) {
+          report.supersededBySplit = true;
+          changed = true;
+        }
+      });
     });
 
     return { reports: [...additions, ...reports], changed };
@@ -2471,6 +2741,9 @@
     weekRangeForISODate,
     workWeekForISODate,
     splitReportByWorkWeek,
+    joinedWeeksSegment,
+    separateJoinedReportsBelow,
+    preserveUpdatedOwnBalances,
     reportWeekState,
     groupClosedReportsByWeek,
     reportHasContent,
