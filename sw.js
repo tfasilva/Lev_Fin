@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v53-20261222-residuo-relatorio-data";
+const CACHE_NAME = "levfin-v54-20261222-semanas-juntas-separadas";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261222-residuo-relatorio-data",
-  "./core/ocr-print.js?v=20261222-residuo-relatorio-data",
-  "./core/levantamento-app.js?v=20261222-residuo-relatorio-data",
-  "./core/levantamento.css?v=20261222-residuo-relatorio-data",
-  "./core/levantamento.html?v=20261222-residuo-relatorio-data",
+  "./core/finance-core.js?v=20261222-semanas-juntas-separadas",
+  "./core/ocr-print.js?v=20261222-semanas-juntas-separadas",
+  "./core/levantamento-app.js?v=20261222-semanas-juntas-separadas",
+  "./core/levantamento.css?v=20261222-semanas-juntas-separadas",
+  "./core/levantamento.html?v=20261222-semanas-juntas-separadas",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261222-residuo-relatorio-data",
+  "./host/pages/pages-bootstrap.js?v=20261222-semanas-juntas-separadas",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

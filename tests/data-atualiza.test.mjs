@@ -35,8 +35,8 @@ test("data do recebimento grava no change e reorganiza no blur", () => {
 });
 
 test("período atualiza no change e no blur, sem repetir o já gravado", () => {
-  assert.match(app, /\$\(id\)\.addEventListener\("change", commitPeriodField\);/);
-  assert.match(app, /\$\(id\)\.addEventListener\("blur", commitPeriodField\);/);
+  assert.match(app, /\$\(id\)\.addEventListener\("change", \(event\) => commitPeriodField\(event\)\.catch\(showError\)\);/);
+  assert.match(app, /\$\(id\)\.addEventListener\("blur", \(event\) => commitPeriodField\(event\)\.catch\(showError\)\);/);
   assert.match(app, /if \(applied\) return;/);
 });
 
@@ -47,5 +47,5 @@ test("data da prévia de leitura reorganiza ao sair da caixa, não digitando", (
 });
 
 test("cache/service worker versionados para a correção chegar no Pages", () => {
-  assert.match(sw, /levfin-v53-20261222-residuo-relatorio-data/);
+  assert.match(sw, /levfin-v54-20261222-semanas-juntas-separadas/);
 });

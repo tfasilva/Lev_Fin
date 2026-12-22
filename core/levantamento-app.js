@@ -651,6 +651,15 @@
         if (typeof company.balanceUpdatedAtISO === "string" && !Number.isNaN(Date.parse(company.balanceUpdatedAtISO))) {
           normalized.balanceUpdatedAtISO = new Date(company.balanceUpdatedAtISO).toISOString();
         }
+        /* Saldo inicial pré-aplicado da semana anterior (separados):
+           sobrevive ao histórico/backup, mas nunca junto de um saldo
+           atualizado — atualizado manda e apaga a pré-aplicação. */
+        if (!normalized.balanceUpdatedAtISO && isValidISODate(company.balancePreAppliedFromWeekKey)) {
+          normalized.balancePreAppliedFromWeekKey =
+            Core.weekRangeForISODate(company.balancePreAppliedFromWeekKey).startDate;
+          normalized.balancePreAppliedCents = Number.isSafeInteger(company.balancePreAppliedCents)
+            ? company.balancePreAppliedCents : balanceCents;
+        }
         if (Number.isSafeInteger(company.externalBalanceCents)) normalized.externalBalanceCents = company.externalBalanceCents;
         if (Number.isSafeInteger(company.externalForecastCents)) normalized.externalForecastCents = company.externalForecastCents;
         if (typeof company.externalBalanceSourceLabel === "string") normalized.externalBalanceSourceLabel = company.externalBalanceSourceLabel.slice(0, 200);
@@ -738,6 +747,26 @@
         if (splitFromId) normalized.splitFromId = splitFromId;
         if (report.supersededBySplit === true) normalized.supersededBySplit = true;
         if (report.supersededByConsolidation === true) normalized.supersededByConsolidation = true;
+        /* Semanas juntas (escolha dele ao abrir outra semana): o
+           modo e as semanas sobrevivem ao histórico/backup, senão o
+           levantamento junto se dividiria ao recarregar. Original
+           substituído pela junção continua no backup, fora da lista. */
+        if (report.weeksMode === "juntas") {
+          const joinedWeekKeys = Core.normalizeWeekKeys(report.joinedWeekKeys);
+          if (joinedWeekKeys.length >= 2) {
+            normalized.weeksMode = "juntas";
+            normalized.joinedWeekKeys = joinedWeekKeys;
+            normalized.weekKey = joinedWeekKeys[0];
+          }
+        }
+        if (Array.isArray(report.joinedFromReportIds)) {
+          const joinedFrom = report.joinedFromReportIds
+            .map((id) => sanitizeImportedId(id)).filter(Boolean).slice(0, 52);
+          if (joinedFrom.length) normalized.joinedFromReportIds = [...new Set(joinedFrom)];
+        }
+        if (report.supersededByJoin === true) normalized.supersededByJoin = true;
+        const joinedIntoRootId = sanitizeImportedId(report.joinedIntoRootId);
+        if (joinedIntoRootId) normalized.joinedIntoRootId = joinedIntoRootId;
         if (report.preservedBeforeTopDeletion === true) normalized.preservedBeforeTopDeletion = true;
         if (typeof report.closedAt === "string" && !Number.isNaN(Date.parse(report.closedAt))) {
           normalized.closedAt = new Date(report.closedAt).toISOString();
@@ -1210,6 +1239,14 @@
       function autoAdjustCompanyPeriod(company) {
         if (!company || company.periodManual === true) return false;
         if (!state.draft || !state.draft.companies.includes(company)) return false;
+        /* Semanas juntas: o período cobre as semanas juntas e o
+           automático de uma semana só não encolhe o conjunto. */
+        if (Core.isJoinedWeeksReport(state.draft)) {
+          company.startDate = state.draft.startDate;
+          company.endDate = state.draft.endDate;
+          company.periodManual = true;
+          return false;
+        }
         const auto = Core.isValidISODate(state.draft._reportWeekKey)
           ? Core.autoPeriodForReportWeek(state.draft._reportWeekKey, todayISO())
           : Core.autoPeriodForWeek(todayISO());
@@ -1822,7 +1859,7 @@
               <strong>Resumo da conferência por data</strong>
               <span>Os valores são atualizados enquanto você corrige os campos.</span>
             </div>
-            <span>Saldo bancário atual: <strong>${formatCentsBR(bankBalanceCents)}</strong></span>
+            <span>${Core.isPreAppliedBalance(company) ? "Saldo inicial pré-aplicado da semana anterior — confira/atualize" : "Saldo bancário atual"}: <strong>${formatCentsBR(bankBalanceCents)}</strong></span>
           </div>
           <div class="ocr-summary-dates">${dateRows || '<div class="ocr-summary-empty">Informe valores válidos para visualizar o resumo.</div>'}</div>
           <div class="ocr-summary-totals">
@@ -2191,7 +2228,21 @@
         $("balanceInput").value = (company.balance !== undefined && company.balance !== null && company.balance !== "") ? formatCurrencyBR(company.balance) : "";
         const balUpdatedEl = $("balanceUpdatedAt");
         if (balUpdatedEl) {
-          balUpdatedEl.textContent = company.balanceUpdatedAt ? `Atualizado em ${company.balanceUpdatedAt}` : "Não atualizado";
+          /* Pré-aplicado nunca parece saldo atualizado no banco. */
+          const preApplied = Core.isPreAppliedBalance(company);
+          balUpdatedEl.textContent = preApplied
+            ? `⚠️ ${Core.PRE_APPLIED_BALANCE_LABEL}`
+            : company.balanceUpdatedAt ? `Atualizado em ${company.balanceUpdatedAt}` : "Não atualizado";
+          balUpdatedEl.classList.toggle("is-preapplied", preApplied);
+          balUpdatedEl.title = preApplied
+            ? `Saldo inicial vindo da sobra da semana de ${dateBR(company.balancePreAppliedFromWeekKey)}: confira e atualize com o saldo do banco.`
+            : "Data e hora da última atualização do saldo";
+          const balanceLabel = $("balanceInputLabel");
+          if (balanceLabel) {
+            balanceLabel.textContent = preApplied
+              ? "💰 Saldo inicial pré-aplicado (R$):"
+              : "💰 Saldo bancário atual (pagos já debitados) (R$):";
+          }
         }
         const companyPeriod = getCompanyPeriod(company);
         $("startDate").value = companyPeriod.startDate || "";
@@ -2514,11 +2565,18 @@
         if (summary.paidAfterBalanceUpdateCents) {
           warnings.push(`Pago após a atualização do saldo: ${formatCentsBR(summary.paidAfterBalanceUpdateCents)} ainda considerado contra este saldo.`);
         }
+        const preAppliedBalance = Core.isPreAppliedBalance(company);
+        if (preAppliedBalance) {
+          warnings.push(`${Core.PRE_APPLIED_BALANCE_LABEL}: este saldo inicial não é saldo atualizado no banco.`);
+        }
+        if (Core.isJoinedWeeksReport(state.draft)) {
+          warnings.push(`Semanas juntas: um levantamento só de ${dateBR(state.draft.startDate)} a ${dateBR(state.draft.endDate)}, compartilhando o saldo de cima.`);
+        }
         return `
           <div class="totals-grid" aria-label="Resumo financeiro da empresa">
             <div class="totals-item tone-final is-highlight ${summary.afterOpenCents < 0 ? "is-negative" : ""}"><span class="totals-label">Saldo após pagamentos em aberto</span><span class="totals-value">${formatCentsBR(summary.afterOpenCents)}</span></div>
             <div class="totals-item tone-final is-highlight ${summary.projectedCents < 0 ? "is-negative" : ""}"><span class="totals-label">Saldo projetado com recebimentos</span><span class="totals-value">${formatCentsBR(summary.projectedCents)}</span></div>
-            <div class="totals-item tone-balance"><span class="totals-label">Saldo bancário atual</span><span class="totals-value">${formatCentsBR(summary.balanceCents)}</span></div>
+            <div class="totals-item tone-balance"><span class="totals-label">${preAppliedBalance ? "Saldo inicial pré-aplicado da semana anterior — confira/atualize" : "Saldo bancário atual"}</span><span class="totals-value">${formatCentsBR(summary.balanceCents)}</span></div>
             <div class="totals-item tone-general"><span class="totals-label">Total Geral</span><span class="totals-value">${formatCentsBR(summary.payableCents)}</span></div>
             <div class="totals-item tone-open"><span class="totals-label">Total em Aberto</span><span class="totals-value">${formatCentsBR(summary.openForBalanceCents)}</span></div>
             <div class="totals-item tone-receipt"><span class="totals-label">Recebimentos Previstos</span><span class="totals-value">${formatCentsBR(summary.receiptsCents)}</span></div>
@@ -2619,9 +2677,15 @@
           const val = $("balanceInput").value;
           company.balanceCents = val === "" ? 0 : (parseAmountCents(val) || 0);
           company.balance = company.balanceCents / 100;
+          if (updateBalanceTimestamp && val.trim() === "" && Core.isPreAppliedBalance(company)) {
+            /* Apagar o pré-aplicado apaga o rótulo junto. */
+            Core.clearPreAppliedBalance(company);
+          }
           if (updateBalanceTimestamp && val.trim() !== "") {
             const now = new Date();
-            company.balanceUpdatedAtISO = now.toISOString();
+            /* Atualizar o saldo manda: apaga a pré-aplicação e ela
+               não volta por cima, nem ao reabrir separado. */
+            Core.markBalanceUpdated(company, company.balanceCents, now.toISOString());
             const day = String(now.getDate()).padStart(2, "0");
             const month = String(now.getMonth() + 1).padStart(2, "0");
             const year = now.getFullYear();
@@ -2629,7 +2693,12 @@
             const minutes = String(now.getMinutes()).padStart(2, "0");
             company.balanceUpdatedAt = `${day}/${month}/${year} às ${hours}:${minutes}`;
             const balUpdatedEl = $("balanceUpdatedAt");
-            if (balUpdatedEl) balUpdatedEl.textContent = `Atualizado em ${company.balanceUpdatedAt}`;
+            if (balUpdatedEl) {
+              balUpdatedEl.textContent = `Atualizado em ${company.balanceUpdatedAt}`;
+              balUpdatedEl.classList.remove("is-preapplied");
+            }
+            const balanceLabel = $("balanceInputLabel");
+            if (balanceLabel) balanceLabel.textContent = "💰 Saldo bancário atual (pagos já debitados) (R$):";
           }
           if (company.periodManual === true) {
             company.startDate = $("startDate").value;
@@ -2703,7 +2772,7 @@
       function latestReportsByRoot(reports) {
         const byRoot = new Map();
         reports.forEach((report) => {
-          if (report.supersededBySplit === true || report.supersededByConsolidation === true) return;
+          if (report.supersededBySplit === true || report.supersededByConsolidation === true || report.supersededByJoin === true) return;
           const rootId = report.rootId || report.id;
           const current = byRoot.get(rootId);
           if (!current || (report.version || 1) > (current.version || 1) ||
@@ -2780,6 +2849,7 @@
           const rows = paymentRows + receiptRows;
           return `<div class="history-detail-company">
             <strong class="history-detail-company-name">${escapeHTML(company.name || `Empresa ${index + 1}`)}</strong>
+            ${Core.isPreAppliedBalance(company) ? `<div class="history-detail-line">⚠️ Saldo inicial ${escapeHTML(formatCentsBR(Core.balanceCentsOf(company)))} — ${escapeHTML(Core.PRE_APPLIED_BALANCE_LABEL.toLowerCase())} (não é saldo atualizado no banco).</div>` : ""}
             ${fc ? syntheticMetricsHtml(fc) : ""}
             ${rows ? `<div class="history-detail-table-wrap"><table class="history-detail-table">
               <thead><tr><th>Data</th><th>Valor</th><th>Descrição</th><th>Situação</th></tr></thead>
@@ -2821,7 +2891,7 @@
            massante, embaixo não apaga. */
         const preservedOlder = allReports.filter((report) =>
           report.preservedBeforeTopDeletion === true && !latestIds.has(String(report.id)) &&
-          report.supersededBySplit !== true && report.supersededByConsolidation !== true);
+          report.supersededBySplit !== true && report.supersededByConsolidation !== true && report.supersededByJoin !== true);
         const preservedVersionsOf = (report) => preservedOlder.filter((preserved) =>
           String(preserved.rootId || preserved.id) === String(report.rootId || report.id) ||
           Core.reportWeekKeyOf(preserved) === Core.reportWeekKeyOf(report));
@@ -2847,10 +2917,15 @@
         const active = currentActiveAll.slice(0, limit);
         const versionCount = (report) => allReports.filter((r) =>
           (r.rootId || r.id) === (report.rootId || report.id) &&
-          r.supersededBySplit !== true && r.supersededByConsolidation !== true).length;
+          r.supersededBySplit !== true && r.supersededByConsolidation !== true && r.supersededByJoin !== true).length;
         const versionLabel = (report) => `versão ${report.version || 1}${versionCount(report) > 1 ? ` de ${versionCount(report)}` : ""}`;
         const preservedLabel = (report) => (report.preservedBeforeTopDeletion || preservedVersionsOf(report).length)
           ? " · 🗄️ preservado ao apagar em cima — continua salvo embaixo" : "";
+        const joinedLabel = (report) => Core.isJoinedWeeksReport(report)
+          ? ` · 🗓️ Semanas juntas (${Core.reportWeekKeysOf(report).length} semanas, um levantamento só, saldo compartilhado)` : "";
+        const preAppliedLabel = (report) => (report.companies || []).some((company) =>
+            Core.isPreAppliedBalance(company))
+          ? ` · ⚠️ Saldo inicial ${Core.PRE_APPLIED_BALANCE_LABEL.toLowerCase()}` : "";
 
         const closedDayHtml = (report) => {
           const expanded = state.expandedHistoryDays.has(String(report.id));
@@ -2859,7 +2934,7 @@
               ${historyToggleButton("day", report.id, expanded, `detalhes de ${dateBR(report.endDate)}`)}
               <div class="history-summary">
                 <span class="history-title">📅 ${escapeHTML(reportTitleLine(report))}</span>
-                <span class="history-meta">Fechado · tudo pago/confirmado · ${versionLabel(report)}${preservedLabel(report)}</span>
+                <span class="history-meta">Fechado · tudo pago/confirmado · ${versionLabel(report)}${joinedLabel(report)}${preAppliedLabel(report)}${preservedLabel(report)}</span>
                 ${reportSyntheticHtml(report)}
               </div>
             </div>
@@ -2902,7 +2977,7 @@
                 ${historyToggleButton("day", report.id, expanded, `detalhes de ${dateBR(report.endDate)}`)}
                 <div class="history-summary">
                   <span class="history-title">📅 ${escapeHTML(reportTitleLine(report))}</span>
-                  <span class="history-meta">⚠️ ${pendencies.total} pendência(s): ${pendencies.payments} lançamento(s) não pago(s) e ${pendencies.receipts} recebimento(s) não confirmado(s) · ${versionLabel(report)}${preservedLabel(report)}</span>
+                  <span class="history-meta">⚠️ ${pendencies.total} pendência(s): ${pendencies.payments} lançamento(s) não pago(s) e ${pendencies.receipts} recebimento(s) não confirmado(s) · ${versionLabel(report)}${joinedLabel(report)}${preAppliedLabel(report)}${preservedLabel(report)}</span>
                   ${reportSyntheticHtml(report)}
                 </div>
                 <div class="history-actions">
@@ -2928,7 +3003,7 @@
                 ${historyToggleButton("day", report.id, expanded, `detalhes de ${label}`)}
                 <div class="history-summary">
                   <div class="history-title">📅 Levantamento: ${escapeHTML(label)}</div>
-                  <div class="history-meta">Salvo em ${escapeHTML(dateSaved)} · ${report.companies.length} empresas · ${totalPayments} lançamento(s) · ${versionLabel(report)}${pendencies ? ` · ${pendencies} pendência(s)` : ""}${preservedLabel(report)}</div>
+                  <div class="history-meta">Salvo em ${escapeHTML(dateSaved)} · ${report.companies.length} empresas · ${totalPayments} lançamento(s) · ${versionLabel(report)}${pendencies ? ` · ${pendencies} pendência(s)` : ""}${joinedLabel(report)}${preAppliedLabel(report)}${preservedLabel(report)}</div>
                   ${reportSyntheticHtml(report)}
                 </div>
                 <div class="history-actions">
@@ -3038,7 +3113,7 @@
               r !== report &&
               String(r.splitGroupId || "") === String(splitGroupId) &&
               Core.reportWeekKeyOf(r) === segment.weekKey &&
-              r.supersededBySplit !== true && r.supersededByConsolidation !== true);
+              r.supersededBySplit !== true && r.supersededByConsolidation !== true && r.supersededByJoin !== true);
             if (existing) {
               /* Segmento já existe mas pode estar desatualizado
                  (item novo ficou no original expandido): une os
@@ -3101,12 +3176,20 @@
         delete base._reopenedFrom;
         delete base._workDateISO;
         delete base._reportWeekKey;
+        /* Semanas juntas salvam como um levantamento só (a divisão
+           por semana não se aplica ao conjunto escolhido por ele). */
+        const joinedDraft = Core.isJoinedWeeksReport(base);
+        const joinedFromIds = joinedDraft
+          ? [...new Set([...(base._joinedFromReportIds || []), ...(base.joinedFromReportIds || [])]
+              .filter((id) => id !== null && id !== undefined && id !== "").map(String))]
+          : [];
+        delete base._joinedFromReportIds;
         const segments = Core.splitReportByWorkWeek(base);
         /* Duplicados antigos da mesma semana consolidam antes de
            salvar, para o salvamento cair no card certo. */
         const consolidated = Core.consolidateDuplicateWeekReports(readHistoryReports());
         const history = consolidated.reports;
-        const splitGroupId = segments.length > 1
+        const splitGroupId = joinedDraft ? null : segments.length > 1
           ? (base.splitGroupId || base.rootId || base.id || (Date.now() + Math.floor(Math.random() * 1000)))
           : (base.splitGroupId || null);
         let changed = consolidated.changed;
@@ -3117,21 +3200,26 @@
           segment.savedAt = base.savedAt;
           segment.schemaVersion = 2;
           if (splitGroupId) segment.splitGroupId = splitGroupId;
+          if (joinedDraft) {
+            delete segment.splitGroupId;
+            if (joinedFromIds.length) {
+              segment.joinedFromReportIds = joinedFromIds.map((id) =>
+                /^\d+$/.test(id) ? Number(id) : id);
+            }
+          }
           /* Identidade primeiro (splitGroupId/id da mesma semana);
              sem ela — rascunho novo do mesmo período — o relatório
              da semana útil é reaproveitado, nunca um segundo card. */
           const byIdentity = segments.length > 1
             ? history
                 .filter((r) => String(r.splitGroupId || "") === String(splitGroupId) &&
-                  Core.reportWeekKeyOf(r) === segment.weekKey && r.supersededBySplit !== true &&
-                  r.supersededByConsolidation !== true)
+                  Core.reportWeekKeyOf(r) === segment.weekKey && r.supersededBySplit !== true && r.supersededByConsolidation !== true && r.supersededByJoin !== true)
                 .sort((a, b) => (b.version || 1) - (a.version || 1) ||
                   String(b.savedAt).localeCompare(String(a.savedAt)))[0] || null
             : (draft.id !== null && draft.id !== undefined
                 ? history.find((r) => String(r.id) === String(draft.id) &&
                     Core.reportWeekKeyOf(r) === segment.weekKey &&
-                    r.supersededBySplit !== true &&
-                    r.supersededByConsolidation !== true) || null
+                    r.supersededBySplit !== true && r.supersededByConsolidation !== true && r.supersededByJoin !== true) || null
                 : null);
           const existing = byIdentity || Core.findWeekReportToReuse(history, segment);
           const foundByWeekReuse = Boolean(existing && !byIdentity);
@@ -3227,6 +3315,24 @@
           }
           savedRecords.push(savedRecord);
         });
+
+        /* Salvar o conjunto junto: os cards separados das semanas
+           saem da lista (continuam no histórico/backup, sem perder
+           lançamento) para não duplicar o levantamento junto.
+           Excluir o junto depois traz os separados de volta. */
+        if (joinedDraft && savedRecords.length) {
+          const joinedRecord = savedRecords[0];
+          const joinedRootId = joinedRecord.rootId || joinedRecord.id;
+          history.forEach((record) => {
+            if (savedRecords.includes(record)) return;
+            if (!joinedFromIds.includes(String(record.id))) return;
+            if (record.supersededByJoin === true &&
+                String(record.joinedIntoRootId) === String(joinedRootId)) return;
+            record.supersededByJoin = true;
+            record.joinedIntoRootId = joinedRootId;
+            changed = true;
+          });
+        }
 
         /* Rascunho aberto de um relatório antigo inteiro: o original
            sai da lista (continua no backup) e as semanas assumem —
@@ -3425,9 +3531,11 @@
         if (result.splitGroupId) state.draft.splitGroupId = result.splitGroupId;
         state.draft._workDateISO = todayISO();
         $("saveReportButton").textContent = "💾 Atualizar Levantamento";
-        if (!silent) notify(result.records && result.records.length > 1
-          ? `Levantamento salvo em ${result.records.length} relatórios, um por semana, no histórico.`
-          : `Levantamento salvo no histórico (versão ${result.record.version}).`);
+        if (!silent) notify(Core.isJoinedWeeksReport(state.draft)
+          ? `Levantamento de semanas juntas salvo no histórico como um só, de ${dateBR(state.draft.startDate)} a ${dateBR(state.draft.endDate)} (versão ${result.record.version}).`
+          : result.records && result.records.length > 1
+            ? `Levantamento salvo em ${result.records.length} relatórios, um por semana, no histórico.`
+            : `Levantamento salvo no histórico (versão ${result.record.version}).`);
         renderHistory();
       }
 
@@ -3521,9 +3629,11 @@
          vazio de semana intermediária com saldo copiado. Sem
          movimento nenhum, um bloco só. */
       function outputSegments(draft) {
-        const segments = Core.splitReportByWorkWeek(draft);
+        /* Juntas: um bloco só cobrindo as semanas, saldo
+           compartilhado. Separadas: um bloco por semana. */
+        const segments = Core.reportOutputSegments(draft);
         const withItems = segments.filter((segment) => Core.reportItemCount(segment) > 0);
-        return withItems.length ? withItems : segments.slice(0, 1);
+        return withItems.length ? segments : segments.slice(0, 1);
       }
 
       function openPdfDialog() {
@@ -3643,8 +3753,15 @@
            houver recebimentos, como no relatório aprovado. A grade
            flexível estica a última linha, sem card órfão nem espaço
            sobrando à direita. */
-        const kpiCards = (summary, hasReceipts) => `
-              <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">Saldo bancário atual</span><strong class="pdf-kpi-value">${formatCentsBR(summary.balanceCents)}</strong></div>
+        const balanceKpiLabel = (company) => company
+          ? (Core.isPreAppliedBalance(company)
+              ? "Saldo inicial pré-aplicado da semana anterior — confira/atualize"
+              : "Saldo bancário atual")
+          : (companies.some((item) => Core.isPreAppliedBalance(item))
+              ? "Saldo bancário atual / inicial pré-aplicado — confira/atualize"
+              : "Saldo bancário atual");
+        const kpiCards = (summary, hasReceipts, company = null) => `
+              <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">${escapeHTML(balanceKpiLabel(company))}</span><strong class="pdf-kpi-value">${formatCentsBR(summary.balanceCents)}</strong></div>
               <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCentsBR(summary.payableCents)}</strong></div>
               <div class="pdf-kpi-card tone-open"><span class="pdf-kpi-label">Total em Aberto</span><strong class="pdf-kpi-value">${formatCentsBR(summary.openForBalanceCents)}</strong></div>
               <div class="pdf-kpi-card tone-paid"><span class="pdf-kpi-label">Total Pago</span><strong class="pdf-kpi-value">${formatCentsBR(summary.paidCents)}</strong></div>
@@ -3707,7 +3824,7 @@
                   <div>
                     <h2>${companyNumber}. ${escapeHTML(company.name || `Empresa ${companyNumber}`)}</h2>
                     ${companyBank ? `<p class="pdf-company-bank">${escapeHTML(companyBank)}</p>` : ""}
-                    <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · Corte ${escapeHTML(companyPeriod.referenceTime)}` : ""}</p>
+                    <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · Corte ${escapeHTML(companyPeriod.referenceTime)}` : ""}${Core.isJoinedWeeksReport(state.draft) ? " · Semanas juntas — um levantamento só, saldo compartilhado" : ""}${Core.isPreAppliedBalance(company) ? ` · ⚠️ ${escapeHTML(Core.PRE_APPLIED_BALANCE_LABEL)} (não é saldo atualizado no banco)` : ""}</p>
                   </div>
                 </div>`;
               /* Empresa sem lançamento continua no relatório, mas
@@ -3719,13 +3836,13 @@
                 return `<article class="pdf-company-section pdf-company-compact">
                 ${header}
                 ${outNote}
-                <p class="pdf-compact-summary">Sem lançamentos no período. · Saldo bancário atual: <strong>${formatCentsBR(summary.balanceCents)}</strong> · Total Geral: <strong>${formatCentsBR(summary.payableCents)}</strong></p>
+                <p class="pdf-compact-summary">Sem lançamentos no período. · ${escapeHTML(balanceKpiLabel(company))}: <strong>${formatCentsBR(summary.balanceCents)}</strong> · Total Geral: <strong>${formatCentsBR(summary.payableCents)}</strong></p>
               </article>`;
               }
               return `<article class="pdf-company-section">
                 <div class="pdf-company-head">
                 ${header}
-                <div class="pdf-kpi-row pdf-kpi-row-company">${kpiCards(summary, companyHasReceipts(company))}
+                <div class="pdf-kpi-row pdf-kpi-row-company">${kpiCards(summary, companyHasReceipts(company), company)}
                 </div>
                 </div>
                 ${outNote}
@@ -3850,46 +3967,333 @@
         }, 400);
       }
 
-      async function loadReport(id, storage = "local", reopenClosed = false) {
-        requireHistoryAccess();
-        if (reopenClosed) requireMasterAccess("reabrir um dia fechado");
-        const report = readHistoryReports().find((r) => String(r.id) === String(id));
-        if (!report) throw new Error("Levantamento não encontrado.");
-        const draft = JSON.parse(JSON.stringify(report));
+      /* Semanas juntas ou separadas (pedido do Thiago, 22/12/2026):
+         estando numa semana e abrindo outra — pelo Abrir/Reabrir do
+         histórico/ativos ou trocando o período para outra semana —
+         abre a caixa perguntando Juntos ou Separados. Cancelar (×
+         ou Cancelar) não muda nada; nenhuma opção perde lançamento:
+         separado preserva a semana de cima embaixo antes de trocar,
+         junto une sem duplicar lançamento nem saldo. */
+      function draftHasContent(draft) {
+        if (!draft || !Array.isArray(draft.companies)) return false;
+        return Core.reportHasContent(draft) || draft.companies.some((company) =>
+          Core.balanceUpdatedAtMs(company) !== null || Core.isPreAppliedBalance(company));
+      }
+      function draftAnchorWeekKey(draft) {
+        if (!draft) return null;
+        if (Core.isValidISODate(draft._reportWeekKey)) {
+          return Core.weekRangeForISODate(draft._reportWeekKey).startDate;
+        }
+        const active = draft.companies && draft.companies[state.activeCompany];
+        const base = (active && active.startDate) || draft.startDate || draft.endDate;
+        return Core.isValidISODate(base) ? Core.weekRangeForISODate(base).startDate : null;
+      }
+      function currentDraftWeekKeys() {
+        if (!state.draft) return [];
+        if (Core.isJoinedWeeksReport(state.draft)) return Core.reportWeekKeysOf(state.draft);
+        const anchor = draftAnchorWeekKey(state.draft);
+        return anchor ? [anchor] : [];
+      }
+      function weekLabelOf(weekKey) {
+        return `semana de ${dateBR(weekKey)} a ${dateBR(Core.addDaysISO(weekKey, 4))}`;
+      }
+      function visibleLatestReports() {
+        const consolidated = Core.consolidateDuplicateWeekReports(
+          splitLegacyMultiWeekReports(readHistoryReports()));
+        if (consolidated.changed) writeHistoryReports(consolidated.reports);
+        return latestReportsByRoot(consolidated.reports);
+      }
+      function latestReportForWeek(weekKey) {
+        const latest = visibleLatestReports();
+        const bySavedAt = (a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || ""));
+        return latest.filter((report) =>
+            !Core.isJoinedWeeksReport(report) && Core.reportWeekKeyOf(report) === weekKey)
+            .sort(bySavedAt)[0] ||
+          latest.filter((report) =>
+            Core.isJoinedWeeksReport(report) && Core.reportWeekKeysOf(report).includes(weekKey))
+            .sort(bySavedAt)[0] || null;
+      }
+      /* Semana anterior para a pré-aplicação: se ele estava nela, a
+         sobra é a do levantamento de cima (com o que ele acabou de
+         lançar); senão, o card mais recente daquela semana — junto
+         terminando nela também vale, a sobra é a do conjunto. */
+      function previousWeekReportFor(targetWeekKey, currentSnapshot) {
+        if (!Core.isValidISODate(targetWeekKey)) return null;
+        const previousKey = Core.addDaysISO(targetWeekKey, -7);
+        if (currentSnapshot && draftHasContent(currentSnapshot)) {
+          const currentKeys = Core.isJoinedWeeksReport(currentSnapshot)
+            ? Core.reportWeekKeysOf(currentSnapshot)
+            : [draftAnchorWeekKey(currentSnapshot)].filter(Boolean);
+          if (currentKeys[currentKeys.length - 1] === previousKey) return currentSnapshot;
+        }
+        const latest = visibleLatestReports();
+        const bySavedAt = (a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || ""));
+        const separate = latest.filter((report) =>
+            !Core.isJoinedWeeksReport(report) && Core.reportWeekKeyOf(report) === previousKey)
+            .sort(bySavedAt)[0];
+        if (separate) return separate;
+        const joinedEnding = latest.filter((report) =>
+            Core.isJoinedWeeksReport(report) &&
+            Core.reportWeekKeysOf(report).slice(-1)[0] === previousKey)
+            .sort(bySavedAt)[0];
+        if (joinedEnding) return joinedEnding;
+        /* Semana anterior só dentro de um conjunto junto: a sobra
+           é a do conjunto até o fim dela. */
+        const joinedContaining = latest.filter((report) =>
+            Core.isJoinedWeeksReport(report) &&
+            Core.reportWeekKeysOf(report).includes(previousKey))
+            .sort(bySavedAt)[0];
+        return joinedContaining
+          ? Core.reportThroughWeek(joinedContaining, previousKey) : null;
+      }
+      async function preserveCurrentDraftBelow() {
+        if (!draftHasContent(state.draft)) return true;
+        if (!await preserveDraftBelowBeforeTopDeletion()) return false;
+        const hasItems = state.draft.companies.some((company) =>
+          (company.payments || []).length || (company.receipts || []).length);
+        if (!hasItems) {
+          /* Só saldo em cima: grava a semana dele embaixo também,
+             para separar não perder o saldo informado. */
+          const result = await archiveDraftToHistory(state.draft);
+          if (!result.ok) {
+            notify("Não troquei de semana: não foi possível preservar a semana atual embaixo. Exporte um backup agora.", true);
+            return false;
+          }
+        }
+        return true;
+      }
+      function askWeekJoinChoice(currentWeekKeys, targetWeekKeys) {
+        const dialog = $("weekJoinDialog");
+        if (!dialog || typeof dialog.showModal !== "function" || dialog.open) {
+          return Promise.resolve(null);
+        }
+        const currentLabel = currentWeekKeys.map(weekLabelOf).join(" + ");
+        const targetLabel = targetWeekKeys.map(weekLabelOf).join(" + ");
+        const text = $("weekJoinText");
+        if (text) {
+          text.textContent =
+            `Você está na ${currentLabel} e está abrindo a ${targetLabel}. ` +
+            "Os lançamentos das duas semanas ficam juntos ou separados? " +
+            "Cancelar não muda nada e nenhuma opção perde lançamento.";
+        }
+        const togetherText = $("weekJoinTogetherText");
+        if (togetherText) {
+          togetherText.textContent =
+            "Um levantamento só com os lançamentos das duas semanas, " +
+            "compartilhando o saldo de cima, sem duplicar lançamento nem saldo.";
+        }
+        const separateText = $("weekJoinSeparateText");
+        if (separateText) {
+          separateText.textContent =
+            "Cada semana com seu relatório: a semana de cima fica salva embaixo " +
+            "e, se a outra não tiver saldo atualizado, a sobra da semana anterior " +
+            "entra pré-aplicada como saldo inicial dela, para conferir/atualizar.";
+        }
+        return new Promise((resolve) => {
+          const togetherButton = $("weekJoinTogetherButton");
+          const separateButton = $("weekJoinSeparateButton");
+          const cancelButton = $("weekJoinCancelButton");
+          const closeButton = $("weekJoinCloseButton");
+          const cleanup = () => {
+            togetherButton.removeEventListener("click", onTogether);
+            separateButton.removeEventListener("click", onSeparate);
+            cancelButton.removeEventListener("click", onCancel);
+            closeButton.removeEventListener("click", onCancel);
+            dialog.removeEventListener("cancel", onDialogCancel);
+          };
+          const finish = (choice) => {
+            cleanup();
+            if (dialog.open) dialog.close();
+            resolve(choice);
+          };
+          const onTogether = () => finish("juntas");
+          const onSeparate = () => finish("separadas");
+          const onCancel = () => finish(null);
+          /* Fecha só pelo ×/Cancelar ou escolhendo: Esc não fecha. */
+          const onDialogCancel = (event) => event.preventDefault();
+          togetherButton.addEventListener("click", onTogether);
+          separateButton.addEventListener("click", onSeparate);
+          cancelButton.addEventListener("click", onCancel);
+          closeButton.addEventListener("click", onCancel);
+          dialog.addEventListener("cancel", onDialogCancel);
+          dialog.showModal();
+          togetherButton.focus();
+        });
+      }
+      function applyLoadedDraft(report, options = {}) {
+        const draft = report;
         draft._storage = "local";
         draft._workDateISO = todayISO();
         /* Abrir recalcula as datas pela semana do relatório (regra
            do Thiago, 21/12/2026): esta semana pega do dia atual até
            sexta; semana que vem, segunda a sexta dela; semana já
            passada, segunda a sexta da semana à qual ele pertencia.
-           O periodManual gravado (inclusive o que a divisão por
-           semana impôs) não segura a data velha na abertura — ajuste
-           manual continua valendo enquanto o relatório está aberto,
-           e "Período automático" volta para a semana dele. Nenhum
-           lançamento muda de semana: só a janela exibida/processada. */
+           Semanas juntas mantêm o período cobrindo as duas. */
         draft._reportWeekKey = Core.reportWeekKeyOf(report);
-        if (reopenClosed) draft._reopenedFrom = report.id;
+        if (options.reopenClosed) draft._reopenedFrom = report.id;
         delete draft.closedAt;
         delete draft.frozenTotals;
+        const joined = Core.isJoinedWeeksReport(draft);
         draft.companies.forEach((company, index) => {
           const entry = state.companies[index];
           if (!company.name || company.name === `Empresa ${index + 1}`) company.name = (entry && typeof entry === "object" ? entry.name : (typeof entry === "string" ? entry : "")) || "";
           if (company.bankName === undefined || company.bankName === null) company.bankName = (entry && typeof entry === "object" ? (entry.bankName || "") : "");
           if (company.startDate === undefined) company.startDate = "";
           if (company.endDate === undefined) company.endDate = "";
-          company.periodManual = false;
+          if (joined) {
+            company.startDate = draft.startDate;
+            company.endDate = draft.endDate;
+            company.periodManual = true;
+          } else {
+            company.periodManual = false;
+          }
           if (company.referenceTime === undefined) company.referenceTime = "";
           if (!Array.isArray(company.receipts)) company.receipts = [];
+          if (!Array.isArray(company.payments)) company.payments = [];
         });
         state.draft = draft; state.activeCompany = 0;
         resetPaymentFilters();
         resetImportState("payments");
-        draft.companies.forEach((company) => autoAdjustCompanyPeriod(company));
+        if (!joined) {
+          draft.companies.forEach((company) => autoAdjustCompanyPeriod(company));
+        }
         $("saveReportButton").textContent = "💾 Atualizar Levantamento";
         render();
-        notify(reopenClosed
-          ? "Dia fechado reaberto para correção. Ao salvar, nasce uma nova versão; o fechamento original continua no histórico."
-          : "Levantamento carregado. Editar aqui não altera o original: salvar cria uma nova versão.");
+      }
+      function emptyWeekReport(weekKey, sourceDraft) {
+        const endDate = Core.addDaysISO(weekKey, 4);
+        return {
+          id: null,
+          rootId: null,
+          version: 1,
+          startDate: weekKey,
+          endDate,
+          weekKey,
+          referenceTime: (sourceDraft && sourceDraft.referenceTime) || "",
+          companies: ((sourceDraft && sourceDraft.companies) || []).map((company) => ({
+            name: company.name || "",
+            bankName: company.bankName || "",
+            balance: 0,
+            balanceCents: 0,
+            payments: [],
+            receipts: [],
+            startDate: weekKey,
+            endDate,
+            referenceTime: company.referenceTime || "",
+            periodManual: false
+          }))
+        };
+      }
+      /* Separado pelo período: preserva a semana de cima embaixo e
+         abre a outra semana sozinha — card dela se existir, senão
+         semana nova com a sobra anterior pré-aplicada. */
+      async function openSeparateWeek(weekKey, typedPeriod, currentSnapshot) {
+        if (!await preserveCurrentDraftBelow()) return false;
+        const card = latestReportForWeek(weekKey);
+        const base = card && !Core.isJoinedWeeksReport(card)
+          ? card
+          : card
+            ? Core.extractWeekReport(card, weekKey)
+            : emptyWeekReport(weekKey, currentSnapshot);
+        const previous = previousWeekReportFor(weekKey, currentSnapshot);
+        const separated = Core.applySeparateWeekBalance(base, previous, reportStatusKind);
+        applyLoadedDraft(separated.report);
+        if (typedPeriod && Core.isValidISODate(typedPeriod.startDate) &&
+            Core.isValidISODate(typedPeriod.endDate) &&
+            typedPeriod.startDate <= typedPeriod.endDate &&
+            Core.weekRangeForISODate(typedPeriod.startDate).startDate === weekKey &&
+            Core.weekRangeForISODate(typedPeriod.endDate).startDate === weekKey) {
+          const active = state.draft.companies[state.activeCompany];
+          if (active) {
+            active.startDate = typedPeriod.startDate;
+            active.endDate = typedPeriod.endDate;
+            active.periodManual = true;
+            state.draft.startDate = typedPeriod.startDate;
+            state.draft.endDate = typedPeriod.endDate;
+            render();
+          }
+        }
+        const preApplied = separated.decisions.filter((decision) => decision.applied);
+        notify(preApplied.length
+          ? `Semana separada aberta (${weekLabelOf(weekKey)}). Saldo inicial ${Core.PRE_APPLIED_BALANCE_LABEL.toLowerCase()} — confira/atualize com o saldo do banco.`
+          : `Semana separada aberta (${weekLabelOf(weekKey)}). A semana anterior ficou salva embaixo, sem perder lançamento.`);
+        scheduleAutoSave();
+        return true;
+      }
+      /* Juntos pelo período: une a semana de cima com o card de
+         cada semana nova do período (semana sem card entra vazia),
+         um levantamento só compartilhando o saldo de cima. */
+      function joinWithWeeks(newWeekKeys, currentSnapshot) {
+        let joined = currentSnapshot;
+        newWeekKeys.forEach((weekKey) => {
+          const card = latestReportForWeek(weekKey);
+          const target = card || emptyWeekReport(weekKey, currentSnapshot);
+          joined = Core.joinWeekReports(joined, target, { targetWeekKey: weekKey });
+        });
+        applyLoadedDraft(joined);
+        notify(`Semanas juntas: um levantamento só de ${dateBR(joined.startDate)} a ${dateBR(joined.endDate)}, compartilhando o saldo de cima, sem duplicar lançamento nem saldo.`);
+        scheduleAutoSave();
+        return true;
+      }
+
+      async function loadReport(id, storage = "local", reopenClosed = false) {
+        requireHistoryAccess();
+        if (reopenClosed) requireMasterAccess("reabrir um dia fechado");
+        const report = readHistoryReports().find((r) => String(r.id) === String(id));
+        if (!report) throw new Error("Levantamento não encontrado.");
+        if (state.appRendered) readMetadata();
+        const currentSnapshot = JSON.parse(JSON.stringify(state.draft));
+        const currentWeekKeys = currentDraftWeekKeys();
+        const targetWeekKeys = Core.reportWeekKeysOf(report);
+        const alreadyContained = Core.reportContainsReportItems(state.draft, report);
+        const decision = Core.openingWeekDecision({
+          currentWeekKeys,
+          targetWeekKeys,
+          currentHasContent: draftHasContent(state.draft),
+          currentJoined: Core.isJoinedWeeksReport(state.draft),
+          targetAlreadyContained: alreadyContained,
+          targetSeparateCard: !Core.isJoinedWeeksReport(report)
+        });
+        if (!decision.needsChoice && Core.isJoinedWeeksReport(state.draft) &&
+            targetWeekKeys.length && targetWeekKeys.every((key) => currentWeekKeys.includes(key)) &&
+            alreadyContained) {
+          notify("Essa semana já está junta no levantamento de cima — nada foi alterado.");
+          return;
+        }
+        let mode = "separadas";
+        if (decision.needsChoice) {
+          const choice = await askWeekJoinChoice(currentWeekKeys, targetWeekKeys);
+          if (!choice) {
+            notify("Abertura cancelada — nada foi alterado.");
+            return;
+          }
+          mode = choice;
+        }
+        if (mode === "juntas") {
+          const joined = Core.joinWeekReports(currentSnapshot, report, {
+            currentWeekKey: currentWeekKeys[0],
+            targetWeekKey: targetWeekKeys[0]
+          });
+          applyLoadedDraft(joined, { reopenClosed });
+          notify(`Semanas juntas: um levantamento só de ${dateBR(joined.startDate)} a ${dateBR(joined.endDate)}, compartilhando o saldo de cima, sem duplicar lançamento nem saldo. Salvar grava o conjunto.`);
+          scheduleAutoSave();
+          return;
+        }
+        /* Separados: a semana de cima fica salva embaixo antes de
+           trocar (nenhum lançamento se perde) e a outra abre
+           sozinha, com a sobra anterior pré-aplicada se ela não
+           tiver saldo atualizado próprio. */
+        if (decision.needsChoice && !await preserveCurrentDraftBelow()) return;
+        const previous = previousWeekReportFor(targetWeekKeys[0], currentSnapshot);
+        const separated = Core.applySeparateWeekBalance(report, previous, reportStatusKind);
+        applyLoadedDraft(separated.report, { reopenClosed });
+        const preApplied = separated.decisions.filter((item) => item.applied);
+        notify(preApplied.length
+          ? `Levantamento carregado separado. Saldo inicial ${Core.PRE_APPLIED_BALANCE_LABEL.toLowerCase()} — confira/atualize com o saldo do banco.`
+          : reopenClosed
+            ? "Dia fechado reaberto para correção. Ao salvar, nasce uma nova versão; o fechamento original continua no histórico."
+            : "Levantamento carregado. Editar aqui não altera o original: salvar cria uma nova versão.");
+        if (decision.needsChoice || preApplied.length) scheduleAutoSave();
       }
 
       async function deleteReport(id, storage = "local") {
@@ -3904,9 +4308,21 @@
           ? "Excluir só esta cópia preservada do histórico? As outras versões continuam salvas embaixo."
           : `Excluir este levantamento (${versions.length} versão(ões)) do histórico?`)) return;
         const snapshot = { history: JSON.parse(JSON.stringify(history)) };
-        writeHistoryReports(onlyPreservedCopy
+        const nextHistory = onlyPreservedCopy
           ? history.filter((r) => String(r.id) !== String(id))
-          : history.filter((r) => (r.rootId || r.id) !== rootId));
+          : history.filter((r) => (r.rootId || r.id) !== rootId);
+        /* Excluir o levantamento junto traz de volta os cards
+           separados das semanas, que estavam só fora da lista. */
+        if (!onlyPreservedCopy && Core.isJoinedWeeksReport(target)) {
+          nextHistory.forEach((record) => {
+            if (record.supersededByJoin === true &&
+                String(record.joinedIntoRootId) === String(rootId)) {
+              delete record.supersededByJoin;
+              delete record.joinedIntoRootId;
+            }
+          });
+        }
+        writeHistoryReports(nextHistory);
         if (String(state.draft.id) === String(id)) { state.draft.id = null; state.draft.rootId = null; state.draft.version = null; $("saveReportButton").textContent = "💾 Salvar Levantamento"; }
         renderHistory();
         showUndo("Levantamento excluído do histórico.", snapshot);
@@ -4096,10 +4512,16 @@
             balanceAfterCents: day.balanceAfterCents
           };
         });
+        const joinedDraft = Core.isJoinedWeeksReport(state.draft);
         return {
           index,
           name: company.name.trim() || `Empresa ${index + 1}`,
           bank: getCompanyBankName(company),
+          weeksJoinedLabel: joinedDraft
+            ? `Semanas juntas: ${dateBR(company.startDate || state.draft.startDate)} a ${dateBR(company.endDate || state.draft.endDate)} — um levantamento só, saldo compartilhado`
+            : "",
+          balancePreApplied: Core.isPreAppliedBalance(company),
+          balanceOriginLabel: Core.balanceOriginLabel(company),
           balanceCents: summary.balanceCents,
           finalCents: summary.afterOpenCents,
           projectedCents: summary.projectedCents,
@@ -4198,7 +4620,9 @@
           balanceBox("Saldo projetado com recebimentos", summary.projectedCents, summary.projectedCents >= 0 ? green : red);
         }
         ctx.fillStyle = muted; ctx.font = "500 32px system-ui, sans-serif";
-        ctx.fillText(`Saldo Atual: ${formatCentsBR(summary.balanceCents)}`, 56, y + 6); y += 58;
+        ctx.fillText(Core.isPreAppliedBalance(company)
+          ? `Saldo Inicial pré-aplicado — confira/atualize: ${formatCentsBR(summary.balanceCents)}`
+          : `Saldo Atual: ${formatCentsBR(summary.balanceCents)}`, 56, y + 6); y += 58;
         if (pendingPayments.length || insufficient.length) {
           ctx.fillStyle = amber; ctx.font = "700 34px system-ui, sans-serif";
           if (pendingPayments.length) { ctx.fillText(`Pendências: ${pendingPayments.length} · ${formatCentsBR(summary.pendingCents)}`, 56, y); y += 50; }
@@ -4320,7 +4744,7 @@
         const lines = [];
         /* Período atravessando semanas gera um relatório por semana,
            na mesma mensagem, cada um com seu cabeçalho de período. */
-        Core.splitReportByWorkWeek(state.draft).forEach((segment) => {
+        outputSegments(state.draft).forEach((segment) => {
           segment.companies.forEach((company, index) => {
             lines.push(...formatWhatsAppPeriodHeader(company));
             lines.push("");
@@ -4354,10 +4778,12 @@
         const company = state.draft && state.draft.companies[state.activeCompany];
         if (!company) return;
         stampCompanyCopyTime(company);
-        const segments = Core.splitReportByWorkWeek({
+        const segments = Core.reportOutputSegments({
           startDate: company.startDate || state.draft.startDate,
           endDate: company.endDate || state.draft.endDate,
           referenceTime: company.referenceTime || state.draft.referenceTime || "",
+          weeksMode: state.draft.weeksMode,
+          joinedWeekKeys: state.draft.joinedWeekKeys,
           companies: [company]
         });
         const text = segments.map((segment) => {
@@ -4447,22 +4873,28 @@
         /* Um bloco por semana útil, igual ao salvamento: resumo,
            pagamentos e recebimentos só daquela semana. */
         outputSegments(state.draft).forEach((segment) => {
-          rows.push([`SEMANA ${dateBR(segment.startDate)} A ${dateBR(segment.endDate)}`]);
+          rows.push([Core.isJoinedWeeksReport(segment)
+            ? `SEMANAS JUNTAS ${dateBR(segment.startDate)} A ${dateBR(segment.endDate)} — UM LEVANTAMENTO SÓ, SALDO COMPARTILHADO`
+            : `SEMANA ${dateBR(segment.startDate)} A ${dateBR(segment.endDate)}`]);
           rows.push(["RESUMO POR EMPRESA"]);
-          rows.push(["Empresa", "Banco", "Período inicial", "Período final", "Horário de corte", "Saldo bancário atual (R$)", "Total Geral (R$)", "Total Pago (R$)", "Total em Aberto (R$)", "Recebimentos Previstos (R$)", "Saldo após pagamentos em aberto (R$)", "Saldo projetado com recebimentos (R$)"]);
+          rows.push(["Empresa", "Banco", "Período inicial", "Período final", "Horário de corte", "Saldo bancário atual (R$)", "Origem do saldo", "Total Geral (R$)", "Total Pago (R$)", "Total em Aberto (R$)", "Recebimentos Previstos (R$)", "Saldo após pagamentos em aberto (R$)", "Saldo projetado com recebimentos (R$)"]);
           const summaries = segment.companies.map((company) => companyFinance(company));
           segment.companies.forEach((company, index) => {
             const summary = summaries[index];
             const period = getCompanyPeriod(company);
             rows.push([
               company.name, getCompanyBankName(company), dateBR(period.startDate), dateBR(period.endDate), period.referenceTime || "",
-              money(summary.balanceCents), money(summary.payableCents), money(summary.paidCents),
+              money(summary.balanceCents),
+              Core.isPreAppliedBalance(company)
+                ? `${Core.PRE_APPLIED_BALANCE_LABEL} (não é saldo atualizado no banco)`
+                : Core.balanceUpdatedAtMs(company) !== null ? "Atualizado no banco" : "Não atualizado",
+              money(summary.payableCents), money(summary.paidCents),
               money(summary.openForBalanceCents), money(summary.receiptsCents),
               money(summary.afterOpenCents), money(summary.projectedCents)
             ]);
           });
           const consolidated = Core.sumSummaries(summaries);
-          rows.push(["CONSOLIDADO", "", "", "", "", money(consolidated.balanceCents), money(consolidated.payableCents),
+          rows.push(["CONSOLIDADO", "", "", "", "", money(consolidated.balanceCents), "", money(consolidated.payableCents),
             money(consolidated.paidCents), money(consolidated.openForBalanceCents), money(consolidated.receiptsCents),
             money(consolidated.afterOpenCents), money(consolidated.projectedCents)]);
           rows.push([]);
@@ -5281,8 +5713,11 @@
         ["startDate", "endDate", "referenceTime"].forEach((id) => {
           /* Período: change e blur atualizam na hora, sem demora;
              o blur só repete se o change ainda não tiver gravado
-             aquele valor (sem render duplicado). */
-          const commitPeriodField = (event) => {
+             aquele valor (sem render duplicado). Trocar o período
+             para outra semana, estando numa semana com conteúdo,
+             abre a caixa Juntos/Separados antes de aplicar:
+             cancelar reverte a caixa e não muda nada. */
+          const commitPeriodField = async (event) => {
             const value = event.target.value;
             if ((id === "startDate" || id === "endDate") && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
             if (id === "referenceTime" && value && !/^\d{2}:\d{2}$/.test(value)) return;
@@ -5292,6 +5727,71 @@
                 ? active.referenceTime === value
                 : active.periodManual === true && active[id] === value;
               if (applied) return;
+              if (event.target.dataset.weekChoiceCancelledFor === value) {
+                delete event.target.dataset.weekChoiceCancelledFor;
+                return;
+              }
+            }
+            if (state.weekChoicePending) return;
+            if ((id === "startDate" || id === "endDate") && active && value) {
+              const newStart = id === "startDate" ? value : $("startDate").value;
+              const newEnd = id === "endDate" ? value : $("endDate").value;
+              const beforeValue = active[id] || "";
+              if (Core.isValidISODate(newStart) && Core.isValidISODate(newEnd) && newStart <= newEnd) {
+                const currentWeekKeys = currentDraftWeekKeys();
+                const targetWeekKeys = Core.weekKeysForPeriod(newStart, newEnd);
+                const decision = Core.openingWeekDecision({
+                  currentWeekKeys,
+                  targetWeekKeys,
+                  currentHasContent: draftHasContent(state.draft),
+                  currentJoined: Core.isJoinedWeeksReport(state.draft),
+                  targetAlreadyContained: targetWeekKeys.every((key) =>
+                    currentWeekKeys.includes(key))
+                });
+                if (decision.needsChoice) {
+                  state.weekChoicePending = true;
+                  try {
+                    const currentSnapshot = JSON.parse(JSON.stringify(state.draft));
+                    const choice = await askWeekJoinChoice(currentWeekKeys, targetWeekKeys);
+                    if (!choice) {
+                      event.target.dataset.weekChoiceCancelledFor = value;
+                      event.target.value = beforeValue;
+                      renderPayments();
+                      renderReceipts();
+                      renderOverview();
+                      updateWhatsAppPreview();
+                      notify("Troca de semana cancelada — nada foi alterado.");
+                      return;
+                    }
+                    if (choice === "juntas") {
+                      joinWithWeeks(decision.newWeekKeys, currentSnapshot);
+                      return;
+                    }
+                    const changedWeekKey = Core.weekRangeForISODate(value).startDate;
+                    const separateWeekKey = currentWeekKeys.includes(changedWeekKey)
+                      ? decision.newWeekKeys[decision.newWeekKeys.length - 1]
+                      : changedWeekKey;
+                    await openSeparateWeek(
+                      separateWeekKey, { startDate: newStart, endDate: newEnd }, currentSnapshot);
+                    return;
+                  } finally {
+                    state.weekChoicePending = false;
+                  }
+                }
+                if (Core.isJoinedWeeksReport(state.draft) && draftHasContent(state.draft) &&
+                    (newStart !== state.draft.startDate || newEnd !== state.draft.endDate)) {
+                  /* Junto, o período cobre as semanas juntas: ajuste
+                     dentro delas não encolhe o conjunto em silêncio. */
+                  event.target.dataset.weekChoiceCancelledFor = value;
+                  event.target.value = beforeValue;
+                  renderPayments();
+                  renderReceipts();
+                  renderOverview();
+                  updateWhatsAppPreview();
+                  notify("Semanas juntas: o período cobre as semanas juntas. Para abrir outra semana, troque o período para ela e escolha Juntos ou Separados.");
+                  return;
+                }
+              }
             }
             // Ajuste manual nas datas: a regra automática para de mexer
             // nesta empresa até ele tocar em "Período automático".
@@ -5305,14 +5805,18 @@
             updateWhatsAppPreview();
             scheduleAutoSave();
           };
-          $(id).addEventListener("change", commitPeriodField);
-          $(id).addEventListener("blur", commitPeriodField);
+          $(id).addEventListener("change", (event) => commitPeriodField(event).catch(showError));
+          $(id).addEventListener("blur", (event) => commitPeriodField(event).catch(showError));
         });
 
         const autoPeriodButton = $("autoPeriodButton");
         if (autoPeriodButton) autoPeriodButton.addEventListener("click", () => {
           const active = state.draft && state.draft.companies[state.activeCompany];
           if (!active) return;
+          if (Core.isJoinedWeeksReport(state.draft)) {
+            notify("Semanas juntas: o período cobre as semanas juntas e o automático de uma semana só não desfaz o conjunto.");
+            return;
+          }
           active.periodManual = false;
           const changed = autoAdjustCompanyPeriod(active);
           renderPayments(); renderReceipts(); renderOverview(); updateWhatsAppPreview(); scheduleAutoSave();

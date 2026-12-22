@@ -121,8 +121,8 @@ test("tela: ativos acima de dias anteriores, divisão no salvar e nas saídas", 
   assert.match(app, /supersededBySplit/);
   assert.match(app, /um relatório por semana/);
   // WhatsApp, PDF e Excel também por semana.
-  assert.match(app, /Core\.splitReportByWorkWeek\(state\.draft\)\.forEach\(\(segment\) => \{\n\s+segment\.companies\.forEach/);
+  assert.match(app, /outputSegments\(state\.draft\)\.forEach\(\(segment\) => \{\n\s+segment\.companies\.forEach/);
   assert.match(app, /pdfSegmentRendering/);
   assert.match(app, /SEMANA \$\{dateBR\(segment\.startDate\)\}/);
-  assert.match(sw, /levfin-v53-20261222-residuo-relatorio-data/);
+  assert.match(sw, /levfin-v54-20261222-semanas-juntas-separadas/);
 });

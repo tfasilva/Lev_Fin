@@ -488,31 +488,6 @@
       min-height: var(--control-height);
     }
     .barcode-count { color: var(--muted); font-size: 13px; white-space: nowrap; margin-right: auto; }
-    /* Leitura por imagem: área de enviar/arrastar/colar no mesmo
-       padrão das caixas do site, legível nos temas claro e escuro
-       (cores só das variáveis do tema). */
-    .barcode-dropzone {
-      display: grid;
-      gap: 4px;
-      padding: 14px;
-      border: 1.5px dashed var(--line);
-      border-radius: 14px;
-      background: var(--canvas-subtle);
-      color: var(--ink);
-      cursor: pointer;
-      text-align: center;
-    }
-    .barcode-dropzone span { color: var(--muted); font-size: 13px; line-height: 1.45; }
-    .barcode-dropzone:hover, .barcode-dropzone:focus-visible {
-      border-color: var(--blue);
-      outline: 2px solid var(--focus-ring);
-      outline-offset: 2px;
-    }
-    .barcode-dropzone.dragging { border-color: var(--blue); background: var(--blue-pale); }
-    .barcode-status { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
-    .barcode-status:empty { display: none; }
-    .barcode-status.ok { color: var(--green-badge-text, var(--green)); font-weight: 700; }
-    .barcode-status.error { color: var(--red-badge-text, var(--red)); font-weight: 700; }
     /* Remessa | Retorno: frase curta com o principal e o restante no
        pop-up do "?" (mouse, toque e teclado); abaixo, os quatro
        botões em linha — Banco, Visualização, Vencimento e Filtro —
@@ -3117,4 +3092,77 @@ select.remittance-type-select.is-pending-method option,
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* ===== Semanas juntas ou separadas (22/12/2026) ===== */
+.balance-updated-at.is-preapplied {
+  color: var(--amber-badge-text);
+  background: var(--amber-pale);
+  border: 1px dashed var(--amber);
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
+  white-space: normal;
+  max-width: 340px;
+}
+.week-join-dialog {
+  width: min(560px, calc(100vw - 24px));
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 24px 60px rgba(10, 31, 25, .28);
+  padding: 0;
+}
+.week-join-dialog .pdf-dialog-content { padding: 22px 22px 18px; }
+.week-join-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line-subtle);
+  margin-bottom: 16px;
+}
+.week-join-heading h3 { font-size: 17px; font-weight: 700; color: var(--ink); }
+.week-join-heading p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.week-join-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 16px;
+}
+.week-join-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  min-height: 96px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper-elevated);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  transition: border-color .15s ease, background .15s ease;
+}
+.week-join-option strong { font-size: 15px; }
+.week-join-option span { font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.week-join-option:hover, .week-join-option:focus-visible {
+  border-color: var(--green);
+  background: var(--green-pale);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent);
+}
+.week-join-dialog .pdf-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-subtle);
+}
+@media (max-width: 520px) {
+  .week-join-options { grid-template-columns: 1fr; }
+  .week-join-option { min-height: 0; }
 }

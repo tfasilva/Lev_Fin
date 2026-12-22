@@ -62,7 +62,7 @@
       <div class="panel-heading">
         <div>
           <h2 class="panel-title">📅 Período do Levantamento</h2>
-          <p class="panel-description">O período <strong>da empresa selecionada</strong> segue a semana útil, de segunda a sexta: na semana atual, a data inicial é o dia atual (se hoje é terça, começa na terça) e a data final é a sexta-feira. Ao abrir um relatório de outra semana, as datas são as da semana dele: semana que vem abre de segunda a sexta dela, e semana já passada abre de segunda a sexta da semana à qual o relatório pertencia. O horário de corte é a hora em que você copiar os dados da empresa para enviar. As caixas ficam abertas: ajustar as datas na mão pausa o automático nesta empresa, e o salvamento continua considerando a semana toda.</p>
+          <p class="panel-description">O período <strong>da empresa selecionada</strong> segue a semana útil, de segunda a sexta: na semana atual, a data inicial é o dia atual (se hoje é terça, começa na terça) e a data final é a sexta-feira. Ao abrir um relatório de outra semana, as datas são as da semana dele: semana que vem abre de segunda a sexta dela, e semana já passada abre de segunda a sexta da semana à qual o relatório pertencia. O horário de corte é a hora em que você copiar os dados da empresa para enviar. As caixas ficam abertas: ajustar as datas na mão pausa o automático nesta empresa, e o salvamento continua considerando a semana toda. Estando numa semana e abrindo outra semana (pelo histórico ou trocando o período), abre uma caixa perguntando se os lançamentos das duas semanas ficam <strong>juntos</strong> (um levantamento só, compartilhando o saldo de cima) ou <strong>separados</strong> (cada semana seu relatório; sem saldo atualizado, a sobra da semana anterior entra pré-aplicada como saldo inicial, para conferir/atualizar).</p>
         </div>
       </div>
       <div class="field-grid period-grid">
@@ -104,7 +104,7 @@
         <div class="balance-box">
           <!-- label + timestamp empilhados em coluna -->
           <div class="balance-label-group">
-            <label for="balanceInput">💰 Saldo bancário atual (pagos já debitados) (R$):</label>
+            <label for="balanceInput" id="balanceInputLabel">💰 Saldo bancário atual (pagos já debitados) (R$):</label>
             <span class="balance-updated-at" id="balanceUpdatedAt" title="Data e hora da última atualização do saldo">--</span>
             <span class="balance-help">Informe o saldo do banco agora: pagamentos já pagos até esta atualização não são subtraídos de novo.</span>
           </div>
@@ -382,6 +382,33 @@
       <div class="pdf-dialog-actions">
         <button class="button small" id="selectAllPdfCompaniesButton" type="button">Selecionar todas</button>
         <button class="button primary" id="confirmPdfButton" type="button">🖨️ Continuar para impressão</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Abrir outra semana estando numa semana: juntos ou separados.
+       Fecha só pelo ×/Cancelar ou escolhendo; cancelar não muda nada. -->
+  <dialog class="pdf-dialog week-join-dialog" id="weekJoinDialog" aria-labelledby="weekJoinTitle" aria-describedby="weekJoinText">
+    <div class="pdf-dialog-content">
+      <div class="print-dialog-heading week-join-heading">
+        <div>
+          <h3 id="weekJoinTitle">🗓️ Abrir outra semana</h3>
+          <p id="weekJoinText">Os lançamentos das duas semanas ficam juntos ou separados?</p>
+        </div>
+        <button class="button small print-dialog-close" id="weekJoinCloseButton" type="button" aria-label="Fechar sem alterar nada">×</button>
+      </div>
+      <div class="week-join-options">
+        <button class="week-join-option" id="weekJoinTogetherButton" type="button">
+          <strong>🗓️ Juntos</strong>
+          <span id="weekJoinTogetherText">Um levantamento só com os lançamentos das duas semanas, compartilhando o saldo de cima.</span>
+        </button>
+        <button class="week-join-option" id="weekJoinSeparateButton" type="button">
+          <strong>📂 Separados</strong>
+          <span id="weekJoinSeparateText">Cada semana com seu relatório, sem perder lançamento.</span>
+        </button>
+      </div>
+      <div class="pdf-dialog-actions">
+        <button class="button small" id="weekJoinCancelButton" type="button">Cancelar</button>
       </div>
     </div>
   </dialog>
