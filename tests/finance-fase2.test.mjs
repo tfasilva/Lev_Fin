@@ -117,9 +117,11 @@ test("histórico fechado: dia passado sem pendência fecha; com pendência fica 
   withUnconfirmedReceipt.companies[0].receipts[0].confirmed = false;
   assert.equal(Core.isClosedReport(withUnconfirmedReceipt, "2026-12-12", kind), false);
 
-  const today = JSON.parse(JSON.stringify(closed));
-  today.endDate = "2026-12-12";
-  assert.equal(Core.isClosedReport(today, "2026-12-12", kind), false);
+  // Semana em curso não fecha antes da sexta: na própria sexta,
+  // mesmo tudo pago, continua ativa; fecha depois dela.
+  const friday = JSON.parse(JSON.stringify(closed));
+  assert.equal(Core.isClosedReport(friday, "2026-12-11", kind), false);
+  assert.equal(Core.isClosedReport(friday, "2026-12-12", kind), true);
 });
 
 test("OCR: reimportar o mesmo print não duplica", () => {

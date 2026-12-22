@@ -42,9 +42,11 @@ function twoWeekReport() {
 test("período de 2 semanas gera 2 relatórios, cada um na sua semana", () => {
   const segments = Core.splitReportByWorkWeek(twoWeekReport());
   assert.equal(segments.length, 2);
+  // Sábado com movimento entra no segmento (e no sintético) da
+  // semana dele: segmento vai até sábado, nunca invertido.
   assert.deepEqual(
     segments.map((s) => [s.startDate, s.endDate, s.weekKey]),
-    [["2026-12-21", "2026-12-25", "2026-12-21"], ["2026-12-28", "2027-01-01", "2026-12-28"]]
+    [["2026-12-21", "2026-12-26", "2026-12-21"], ["2026-12-28", "2027-01-01", "2026-12-28"]]
   );
   // Sábado pertence à semana útil que fechou; nada duplica nem some.
   assert.deepEqual(segments[0].companies[0].payments.map((p) => p.dueDate),
@@ -122,5 +124,5 @@ test("tela: ativos acima de dias anteriores, divisão no salvar e nas saídas", 
   assert.match(app, /Core\.splitReportByWorkWeek\(state\.draft\)\.forEach\(\(segment\) => \{\n\s+segment\.companies\.forEach/);
   assert.match(app, /pdfSegmentRendering/);
   assert.match(app, /SEMANA \$\{dateBR\(segment\.startDate\)\}/);
-  assert.match(sw, /levfin-v52-20261221-datas-relatorio/);
+  assert.match(sw, /levfin-v53-20261222-residuo-relatorio-data/);
 });

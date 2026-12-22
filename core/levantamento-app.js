@@ -289,6 +289,56 @@
         externalSettling: new Set()
       };
 
+      /* Resíduo de outro cadastro/empresa não pode vazar: busca e
+         filtro de situação zeram ao trocar de empresa, iniciar Novo
+         e abrir do histórico (ordenação escolhida fica). Lançamento
+         novo nunca nasce invisível atrás de filtro antigo. */
+      function resetPaymentFilters() {
+        state.filterText = "";
+        state.paymentStatusFilter = "all";
+        const search = $("searchPaymentsInput");
+        if (search) search.value = "";
+        const statusFilter = $("paymentStatusFilter");
+        if (statusFilter) statusFilter.value = "all";
+      }
+
+      /* Importar Print: abrir, fechar (Fechar/Esc), cancelar e colar
+         global começam do zero — linhas, prévia, status, filtro e
+         empresa da leitura anterior não herdam para a próxima, nem
+         trocam de tipo (lançamento x recebimento) nem de empresa. */
+      function resetImportState(mode, statusText = "") {
+        state.importRows = [];
+        state.importDiagnostics = null;
+        state.importWords = [];
+        state.importImageSize = null;
+        state.importMapping = {};
+        state.ocrFilterText = "";
+        state.importCompanyIndex = state.activeCompany;
+        state.importMode = mode === "receipts" ? "receipts" : "payments";
+        const filter = $("ocrFilterInput");
+        if (filter) filter.value = "";
+        const rows = $("ocrRows");
+        if (rows) rows.innerHTML = "";
+        const summary = $("ocrSummary");
+        if (summary) summary.innerHTML = "";
+        const diagnostics = $("ocrDiagnostics");
+        if (diagnostics) diagnostics.innerHTML = "";
+        const review = $("ocrReview");
+        if (review) review.classList.add("hidden");
+        const status = $("ocrStatus");
+        if (status) status.textContent = statusText;
+        const progress = $("ocrProgress");
+        if (progress) { progress.classList.add("hidden"); progress.value = 0; }
+        const screenshot = $("screenshotInput");
+        if (screenshot) screenshot.value = "";
+        const heading = $("importTitle");
+        if (heading) {
+          heading.textContent = state.importMode === "receipts"
+            ? "Importar recebimentos de um print"
+            : "Importar lançamentos de um print";
+        }
+      }
+
       function getCompanyBankName(company) {
         const name = company && (company.bankName ?? company.bank);
         return typeof name === "string" ? name.trim() : "";
@@ -586,7 +636,11 @@
         });
 
         const balanceCents = Number.isSafeInteger(company.balanceCents) ? company.balanceCents : Core.centsFromValue(balance);
-        const normalized = { name, bankName, balance: balanceCents / 100, balanceCents, payments, receipts, startDate, endDate, referenceTime };
+        /* Período invertido legado (segmento de fim de semana) não
+           volta para a tela: repara trocando as pontas. */
+        const periodStart = startDate && endDate && startDate > endDate ? endDate : startDate;
+        const periodEnd = startDate && endDate && startDate > endDate ? startDate : endDate;
+        const normalized = { name, bankName, balance: balanceCents / 100, balanceCents, payments, receipts, startDate: periodStart, endDate: periodEnd, referenceTime };
         if (typeof company.periodManual === "boolean") normalized.periodManual = company.periodManual;
         if (typeof company.copiedAtISO === "string" && !Number.isNaN(Date.parse(company.copiedAtISO))) {
           normalized.copiedAtISO = new Date(company.copiedAtISO).toISOString();
@@ -661,8 +715,8 @@
         }
         const normalized = {
           id,
-          startDate: report.startDate,
-          endDate: report.endDate,
+          startDate: report.startDate > report.endDate ? report.endDate : report.startDate,
+          endDate: report.startDate > report.endDate ? report.startDate : report.endDate,
           referenceTime,
           companies,
           savedAt: new Date(report.savedAt).toISOString(),
@@ -677,7 +731,7 @@
         /* Divisão por semana útil: chave da semana, grupo da divisão e
            original substituído precisam sobreviver ao histórico/backup,
            senão a divisão se desfaz ao recarregar. */
-        if (isValidISODate(report.weekKey)) normalized.weekKey = report.weekKey;
+        if (isValidISODate(report.weekKey)) normalized.weekKey = Core.weekRangeForISODate(report.weekKey).startDate;
         const splitGroupId = sanitizeImportedId(report.splitGroupId);
         if (splitGroupId) normalized.splitGroupId = splitGroupId;
         const splitFromId = sanitizeImportedId(report.splitFromId);
@@ -1459,6 +1513,8 @@
         state.importCompanyIndex = state.activeCompany;
         state.importRows = [];
         state.importMode = state.importMode || "payments";
+        state.ocrFilterText = "";
+        if ($("ocrFilterInput")) $("ocrFilterInput").value = "";
         $("ocrReview").classList.add("hidden");
         $("ocrProgress").classList.remove("hidden");
         $("ocrProgress").value = 0;
@@ -1678,14 +1734,27 @@
           if (["amount", "supplier", "history"].includes(input.dataset.importField)) {
             input.addEventListener("change", () => renderOcrPreview());
           }
-          /* Data da prévia: grava no change e reorganiza uma única
-             vez ao sair da caixa (blur), sem demora nem render
-             duplicado change+blur. */
+          /* Data da prévia: grava no change e reorganiza ao sair da
+             caixa. Picker nativo dispara change sem blur posterior:
+             agenda a reorganização e só executa se a caixa já não
+             estiver focada (nunca destrói a caixa digitando). Enter
+             sai da caixa e reorganiza pelo blur. */
           if (input.dataset.importField === "dueDate") {
-            input.addEventListener("blur", (event) => {
+            const regroupOcrDate = (event = {}) => {
               if ((input.value || "") === (input.dataset.dateInitial || "")) return;
+              if (input.dataset.dateRegroupedFor === (input.value || "")) return;
+              input.dataset.dateRegroupedFor = input.value || "";
               update(event);
               renderOcrPreview();
+            };
+            input.addEventListener("blur", regroupOcrDate);
+            input.addEventListener("change", () => {
+              setTimeout(() => {
+                if (document.activeElement !== input) regroupOcrDate({ type: "change" });
+              }, 0);
+            });
+            input.addEventListener("keydown", (event) => {
+              if (event.key === "Enter") { event.preventDefault(); input.blur(); }
             });
           }
           if (input.dataset.importField === "supplier" || input.dataset.importField === "history") {
@@ -1763,6 +1832,11 @@
       }
 
       function importOcrRows() {
+        if (state.importCompanyIndex !== state.activeCompany) {
+          const readCompany = state.draft.companies[state.importCompanyIndex];
+          const activeCompany = state.draft.companies[state.activeCompany];
+          throw new Error(`Esta leitura foi feita para ${readCompany ? readCompany.name : "outra empresa"} e você está em ${activeCompany ? activeCompany.name : "outra empresa"}. Feche e importe de novo na empresa certa — nada foi gravado.`);
+        }
         if (state.importMode === "receipts") return importReceiptOcrRows();
         const company = state.draft.companies[state.importCompanyIndex];
         const createdAt = new Date().toISOString();
@@ -1794,6 +1868,7 @@
         }));
         state.importRows = [];
         $("ocrReview").classList.add("hidden");
+        resetPaymentFilters();
         $("printDialog").close();
         if (state.activeCompany === state.importCompanyIndex) renderPayments();
         renderTabs();
@@ -1804,6 +1879,9 @@
       }
 
       function importReceiptOcrRows() {
+        if (state.importCompanyIndex !== state.activeCompany) {
+          throw new Error("Esta leitura foi feita para outra empresa. Feche e importe de novo na empresa certa — nada foi gravado.");
+        }
         const company = state.draft.companies[state.importCompanyIndex];
         state.importRows.forEach((row, index) => {
           if (!row.dueDate || row.amount === "" || !Number.isFinite(Number(row.amount)) || Number(row.amount) < 0 || !row.description.trim()) {
@@ -1828,11 +1906,9 @@
       }
 
       function openReceiptPrintDialog() {
-        state.importMode = "receipts";
+        resetImportState("receipts");
         document.documentElement.classList.add("dialog-open");
         document.body.classList.add("dialog-open");
-        const heading = $("importTitle");
-        if (heading) heading.textContent = "Importar recebimentos de um print";
         $("printDialog").showModal();
         $("printPasteBox").focus();
       }
@@ -1902,21 +1978,34 @@
           if (field !== "date") input.addEventListener("input", updateReceiptFromInput);
           if (field === "date") {
             /* Data do recebimento: change grava; ao sair da caixa
-               (blur) reorganiza na hora, uma única vez. Se o
-               change não disparar, o blur grava e reorganiza. */
+               reorganiza na hora, uma única vez. Picker nativo
+               dispara change sem blur posterior: agenda e só
+               reorganiza se a caixa já não estiver focada. Enter
+               sai da caixa. Data incompleta reverte no blur. */
             input.dataset.dateInitial = input.value || "";
-            input.addEventListener("blur", (event) => {
-              if (!/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) {
-                event.target.value = input.dataset.dateInitial || "";
+            const regroupReceiptDate = (event = { target: input }) => {
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(input.value)) {
+                input.value = input.dataset.dateInitial || "";
                 return;
               }
-              if (event.target.value === input.dataset.dateInitial) return;
+              if (input.value === input.dataset.dateInitial) return;
+              if (input.dataset.dateRegroupedFor === input.value) return;
+              input.dataset.dateRegroupedFor = input.value;
               const receipt = getCompanyReceipts(state.draft.companies[state.activeCompany])[Number(input.closest("[data-receipt]").dataset.receipt)];
-              if (!receipt || receipt.date !== event.target.value) updateReceiptFromInput(event);
+              if (!receipt || receipt.date !== input.value) updateReceiptFromInput({ target: input });
               renderReceipts();
               renderOverview();
               updateWhatsAppPreview();
               scheduleAutoSave();
+            };
+            input.addEventListener("blur", regroupReceiptDate);
+            input.addEventListener("change", () => {
+              setTimeout(() => {
+                if (document.activeElement !== input) regroupReceiptDate();
+              }, 0);
+            });
+            input.addEventListener("keydown", (event) => {
+              if (event.key === "Enter") { event.preventDefault(); input.blur(); }
             });
           }
           if (field === "supplier" || field === "history") {
@@ -2025,7 +2114,7 @@
       function addReceipt() {
         const company = state.draft.companies[state.activeCompany];
         const list = getCompanyReceipts(company);
-        list.push({ date: state.draft.endDate || todayISO(), amount: "", amountCents: "", description: "", confirmed: false });
+        list.push({ date: getCompanyPeriod(company).endDate || todayISO(), amount: "", amountCents: "", description: "", confirmed: false });
         renderReceipts();
         renderOverview();
         updateWhatsAppPreview();
@@ -2069,7 +2158,9 @@
         $("companyTabs").querySelectorAll("[data-company]").forEach((button) => {
           button.addEventListener("click", () => {
             readActiveCompany();
-            state.activeCompany = Number(button.dataset.company);
+            const nextCompany = Number(button.dataset.company);
+            if (nextCompany !== state.activeCompany) resetPaymentFilters();
+            state.activeCompany = nextCompany;
             renderTabs();
             renderPayments();
             renderReceipts();
@@ -2272,15 +2363,25 @@
           }
           input.addEventListener("change", (event) => {
             /* Datas: o change grava o valor (totais/prévia na
-               hora); a reorganização das linhas acontece uma
-               única vez ao sair da caixa, no blur abaixo — sem
-               render duplicado change+blur, que era a demora. */
+               hora); a reorganização das linhas acontece ao sair
+               da caixa — sem render duplicado change+blur. Picker
+               nativo dispara change sem blur posterior: agenda a
+               reorganização e só executa se a caixa já não estiver
+               focada (nunca destrói a caixa digitando). */
             if (field === "dueDate") {
               if (!/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) return;
               updatePaymentFromInput(event);
+              setTimeout(() => {
+                if (document.activeElement !== input) regroupPaymentDate();
+              }, 0);
               return;
             }
             updatePaymentFromInput(event);
+            if (field === "remittanceDate") {
+              setTimeout(() => {
+                if (document.activeElement !== input) regroupPaymentDate();
+              }, 0);
+            }
             if (field === "status" || field === "remittanceType" || field === "manualType") {
               renderPayments();
               renderOverview();
@@ -2290,26 +2391,33 @@
               return;
             }
           });
+          const regroupPaymentDate = () => {
+            const value = input.value || "";
+            if (field === "dueDate" && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+              input.value = input.dataset.dateInitial || "";
+              return;
+            }
+            if (value === (input.dataset.dateInitial || "")) return;
+            if (input.dataset.dateRegroupedFor === value) return;
+            input.dataset.dateRegroupedFor = value;
+            const payment = company.payments[Number(input.closest("[data-payment]").dataset.payment)];
+            const committed = field === "dueDate" ? payment.dueDate : payment.remittanceDate;
+            if ((committed || "") !== value) updatePaymentFromInput({ target: input });
+            renderPayments();
+            renderOverview();
+            renderTabs();
+            updateWhatsAppPreview();
+            scheduleAutoSave();
+          };
           if (isDateField) {
             /* Ao clicar fora da caixa de data, atualiza na hora:
                se o change já gravou, só reorganiza; se não
                disparou, grava e reorganiza. Sem mudança, nada
-               refaz — tabular pela tela não trava. */
-            input.addEventListener("blur", (event) => {
-              const value = event.target.value || "";
-              if (field === "dueDate" && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-                event.target.value = input.dataset.dateInitial || "";
-                return;
-              }
-              if (value === (input.dataset.dateInitial || "")) return;
-              const payment = company.payments[Number(input.closest("[data-payment]").dataset.payment)];
-              const committed = field === "dueDate" ? payment.dueDate : payment.remittanceDate;
-              if ((committed || "") !== value) updatePaymentFromInput(event);
-              renderPayments();
-              renderOverview();
-              renderTabs();
-              updateWhatsAppPreview();
-              scheduleAutoSave();
+               refaz — tabular pela tela não trava. Enter sai da
+               caixa e reorganiza pelo blur. */
+            input.addEventListener("blur", regroupPaymentDate);
+            input.addEventListener("keydown", (event) => {
+              if (event.key === "Enter") { event.preventDefault(); input.blur(); }
             });
           }
           if (field === "supplier" || field === "history") {
@@ -2605,12 +2713,31 @@
         });
         return [...byRoot.values()];
       }
+      /* Sintético do card de baixo representa o mesmo conjunto do
+         detalhe da semana (segunda e sábado entram), não a janela
+         recortada de cima nem o período do rascunho atual. Frozen
+         velho que não bate com o detalhe é recalculado. */
+      function historyPeriodOf(company, report) {
+        return Core.historyCompanyPeriod(company, report);
+      }
+      function syntheticTotalsOf(report) {
+        const fresh = Core.frozenTotalsFor(report, reportStatusKind,
+          (company) => historyPeriodOf(company, report));
+        const frozen = report.frozenTotals;
+        if (frozen && ["balanceCents", "payableCents", "paidCents", "openForBalanceCents", "receiptsCents"]
+            .every((field) => Number(frozen[field]) === Number(fresh[field]))) {
+          return frozen;
+        }
+        return fresh;
+      }
       function ensureClosedFrozen(reports) {
         let changed = false;
         const today = todayISO();
         reports.forEach((report) => {
-          if (Core.isClosedReport(report, today, reportStatusKind) && !report.frozenTotals) {
-            report.frozenTotals = Core.frozenTotalsFor(report, reportStatusKind, (company) => companyPeriodOf(company));
+          if (!Core.isClosedReport(report, today, reportStatusKind)) return;
+          const fresh = syntheticTotalsOf(report);
+          if (!report.frozenTotals || fresh !== report.frozenTotals) {
+            report.frozenTotals = fresh;
             report.closedAt = report.closedAt || new Date().toISOString();
             changed = true;
           }
@@ -2637,14 +2764,13 @@
         return `${dateBR(report.startDate)} a ${dateBR(report.endDate)}${companies ? " · " + companies : ""}`;
       }
       function reportSyntheticHtml(report) {
-        const frozen = report.frozenTotals || Core.frozenTotalsFor(report, reportStatusKind, (company) => companyPeriodOf(company));
-        return syntheticMetricsHtml(frozen);
+        return syntheticMetricsHtml(syntheticTotalsOf(report));
       }
       function historyToggleButton(kind, key, expanded, label) {
         return `<button class="history-toggle" type="button" data-history-${kind}-toggle="${escapeHTML(key)}" aria-expanded="${expanded ? "true" : "false"}" aria-label="${expanded ? "Fechar" : "Abrir"} ${escapeHTML(label)}" title="${expanded ? "Fechar detalhes" : "Mais detalhes"}">${expanded ? "−" : "+"}</button>`;
       }
       function historyDetailHtml(report, preservedVersions = []) {
-        const frozen = report.frozenTotals || Core.frozenTotalsFor(report, reportStatusKind, (company) => companyPeriodOf(company));
+        const frozen = syntheticTotalsOf(report);
         const detailCompanies = report.companies.map((company, index) => {
           const fc = frozen && frozen.companies[index];
           const paymentRows = (company.payments || []).map((payment) =>
@@ -2746,7 +2872,7 @@
           </div>`;
         };
 
-        const weekGroups = Core.groupClosedReportsByWeek(closed, reportStatusKind, (company) => companyPeriodOf(company));
+        const weekGroups = Core.groupClosedReportsByWeek(closed, reportStatusKind, (company, report) => historyPeriodOf(company, report));
         const closedHtml = weekGroups.length ? `
           <div class="history-closed-heading">🔒 Histórico fechado por semana — só o sintético; use + para detalhes</div>
           ${weekGroups.map((group) => {
@@ -2900,13 +3026,42 @@
           const visible = latestIds.has(String(report.id)) || report.preservedBeforeTopDeletion === true;
           if (!visible || report.supersededBySplit === true) return;
           const segments = Core.splitReportByWorkWeek(report);
-          if (segments.length < 2) return;
+          /* Só semana com movimento vira card: segmento vazio de
+             semana intermediária (saldo copiado) não nasce. Sem
+             movimento nenhum, o original fica como está. */
+          const itemSegments = segments.filter((segment) => Core.reportItemCount(segment) > 0);
+          if (segments.length < 2 || !itemSegments.length) return;
           const splitGroupId = report.splitGroupId || report.rootId || report.id;
-          segments.forEach((segment, index) => {
-            const exists = [...reports, ...additions].some((r) =>
-              String(r.splitGroupId || "") === String(splitGroupId) && r.weekKey === segment.weekKey &&
-              r.supersededBySplit !== true);
-            if (exists) return;
+          let allRepresented = true;
+          itemSegments.forEach((segment, index) => {
+            const existing = [...reports, ...additions].find((r) =>
+              r !== report &&
+              String(r.splitGroupId || "") === String(splitGroupId) &&
+              Core.reportWeekKeyOf(r) === segment.weekKey &&
+              r.supersededBySplit !== true && r.supersededByConsolidation !== true);
+            if (existing) {
+              /* Segmento já existe mas pode estar desatualizado
+                 (item novo ficou no original expandido): une os
+                 itens que faltam nele em vez de só marcar o
+                 original como substituído e perder o item. */
+              if (!Core.reportContainsReportItems(existing, segment)) {
+                const merged = Core.mergeReportItems(existing, segment).report;
+                merged.id = existing.id;
+                merged.rootId = existing.rootId || existing.id;
+                merged.version = existing.version || 1;
+                merged.splitGroupId = splitGroupId;
+                merged.weekKey = segment.weekKey;
+                merged.savedAt = existing.savedAt;
+                if (report.preservedBeforeTopDeletion === true) merged.preservedBeforeTopDeletion = true;
+                delete merged.frozenTotals;
+                delete merged.closedAt;
+                Object.keys(existing).forEach((key) => { delete existing[key]; });
+                Object.assign(existing, merged);
+                changed = true;
+              }
+              if (!Core.reportContainsReportItems(existing, segment)) allRepresented = false;
+              return;
+            }
             segment.id = Date.now() + Math.floor(Math.random() * 1000) + index;
             segment.rootId = segment.id;
             segment.version = 1;
@@ -2917,8 +3072,12 @@
             if (report.preservedBeforeTopDeletion === true) segment.preservedBeforeTopDeletion = true;
             additions.push(segment);
           });
-          report.supersededBySplit = true;
-          changed = true;
+          /* Original só sai da lista se cada semana com movimento
+             estiver representada por segmento com os itens dela. */
+          if (allRepresented) {
+            report.supersededBySplit = true;
+            changed = true;
+          }
         });
         if (!changed) return reports;
         const next = [...additions, ...reports];
@@ -2952,87 +3111,134 @@
           : (base.splitGroupId || null);
         let changed = consolidated.changed;
         const savedRecords = [];
+        const anySegmentHasItems = segments.some((segment) => Core.reportItemCount(segment) > 0);
 
         segments.forEach((segment, segmentIndex) => {
           segment.savedAt = base.savedAt;
           segment.schemaVersion = 2;
           if (splitGroupId) segment.splitGroupId = splitGroupId;
-          /* Identidade primeiro (splitGroupId/id); sem ela — rascunho
-             novo do mesmo período — o relatório da semana útil é
-             reaproveitado como nova versão, nunca um segundo card. */
-          const existing = (segments.length > 1
+          /* Identidade primeiro (splitGroupId/id da mesma semana);
+             sem ela — rascunho novo do mesmo período — o relatório
+             da semana útil é reaproveitado, nunca um segundo card. */
+          const byIdentity = segments.length > 1
             ? history
                 .filter((r) => String(r.splitGroupId || "") === String(splitGroupId) &&
-                  r.weekKey === segment.weekKey && r.supersededBySplit !== true &&
+                  Core.reportWeekKeyOf(r) === segment.weekKey && r.supersededBySplit !== true &&
                   r.supersededByConsolidation !== true)
                 .sort((a, b) => (b.version || 1) - (a.version || 1) ||
                   String(b.savedAt).localeCompare(String(a.savedAt)))[0] || null
             : (draft.id !== null && draft.id !== undefined
-                ? history.find((r) => String(r.id) === String(draft.id) && r.supersededBySplit !== true &&
+                ? history.find((r) => String(r.id) === String(draft.id) &&
+                    Core.reportWeekKeyOf(r) === segment.weekKey &&
+                    r.supersededBySplit !== true &&
                     r.supersededByConsolidation !== true) || null
-                : null)) || Core.findWeekReportToReuse(history, segment);
-          const closed = Boolean(options.closeIfEligible &&
-            Core.isClosedReport(segment, todayISO(), reportStatusKind));
-          let savedRecord = segment;
+                : null);
+          const existing = byIdentity || Core.findWeekReportToReuse(history, segment);
+          const foundByWeekReuse = Boolean(existing && !byIdentity);
+          const segmentEmpty = Core.reportItemCount(segment) === 0;
 
-          /* Salvamento vazio (0 lançamentos/recebimentos) não cria
-             card nem versão por cima do que já está salvo embaixo:
-             apagar em cima e salvar não apaga o preservado. Só nasce
-             card vazio de itens quando é só saldo e ainda não há
-             relatório da semana. */
-          if (Core.reportItemCount(segment) === 0 &&
-              ((existing && Core.reportItemCount(existing) > 0) ||
-                (!existing && !Core.reportHasContent(segment)))) {
-            savedRecord = existing || segment;
-            if (!existing) { segment.id = null; segment.rootId = null; segment.version = 1; }
-          } else if (existing && comparableReport(existing) === comparableReport(segment)) {
+          /* Semana vazia intermediária (item distante cria semanas
+             no meio só com saldo copiado) não cria card. Sem
+             movimento em semana nenhuma, só o primeiro segmento
+             pode nascer como card de saldo — saldo não se copia
+             para cada semana do período. */
+          if (segmentEmpty && !existing &&
+              ((anySegmentHasItems && segments.length > 1) ||
+               (!anySegmentHasItems && segmentIndex > 0))) {
+            return;
+          }
+          /* Salvamento vazio sem conteúdo e sem relatório da semana
+             não cria card. */
+          if (segmentEmpty && !existing && !Core.reportHasContent(segment)) {
+            segment.id = null;
+            segment.rootId = null;
+            segment.version = 1;
+            savedRecords.push(segment);
+            return;
+          }
+
+          /* Reaproveitar o relatório da semana UNE os itens dele com
+             os novos — salvar terça sem o item de segunda não faz a
+             segunda sumir. Salvar só saldo novo sobre semana com
+             lançamentos atualiza o saldo e mantém os itens. Já
+             salvar nova versão do próprio relatório aberto (mesma
+             identidade, com itens) substitui: apagar em cima e
+             salvar não ressuscita o apagado no card (a cópia
+             preservada continua embaixo, no detalhe). */
+          let toSave = segment;
+          if (existing && (foundByWeekReuse || segmentEmpty)) {
+            toSave = Core.mergeReportItems(segment, existing).report;
+            toSave.savedAt = base.savedAt;
+            toSave.schemaVersion = 2;
+            if (splitGroupId) toSave.splitGroupId = splitGroupId;
+            else if (existing.splitGroupId) toSave.splitGroupId = existing.splitGroupId;
+          }
+          const closed = Boolean(options.closeIfEligible &&
+            Core.isClosedReport(toSave, todayISO(), reportStatusKind));
+          let savedRecord = toSave;
+
+          if (existing && comparableReport(existing) === comparableReport(toSave)) {
             savedRecord = existing;
             if (options.preservedBeforeTopDeletion && !existing.preservedBeforeTopDeletion) {
               existing.preservedBeforeTopDeletion = true;
               changed = true;
             }
-            if (closed && !existing.frozenTotals) {
-              existing.frozenTotals = Core.frozenTotalsFor(existing, reportStatusKind, (company) => companyPeriodOf(company));
+            if (closed && syntheticTotalsOf(existing) !== existing.frozenTotals) {
+              existing.frozenTotals = syntheticTotalsOf(existing);
               existing.closedAt = existing.closedAt || new Date().toISOString();
               changed = true;
             }
           } else if (existing) {
-            segment.rootId = existing.rootId || existing.id;
-            segment.parentId = existing.id;
-            segment.version = (existing.version || 1) + 1;
-            segment.id = Date.now() + Math.floor(Math.random() * 1000) + segmentIndex;
-            if (options.preservedBeforeTopDeletion) segment.preservedBeforeTopDeletion = true;
-            delete segment.closedAt;
-            delete segment.frozenTotals;
-            if (closed) {
-              segment.frozenTotals = Core.frozenTotalsFor(segment, reportStatusKind, (company) => companyPeriodOf(company));
-              segment.closedAt = new Date().toISOString();
+            toSave.rootId = existing.rootId || existing.id;
+            toSave.parentId = existing.id;
+            toSave.version = (existing.version || 1) + 1;
+            toSave.id = Date.now() + Math.floor(Math.random() * 1000) + segmentIndex;
+            if (options.preservedBeforeTopDeletion ||
+                ((foundByWeekReuse || segmentEmpty) &&
+                 existing.preservedBeforeTopDeletion === true)) {
+              toSave.preservedBeforeTopDeletion = true;
+            } else {
+              delete toSave.preservedBeforeTopDeletion;
             }
-            history.unshift(segment);
+            delete toSave.closedAt;
+            delete toSave.frozenTotals;
+            if (closed) {
+              toSave.frozenTotals = Core.frozenTotalsFor(toSave, reportStatusKind,
+                (company) => historyPeriodOf(company, toSave));
+              toSave.closedAt = new Date().toISOString();
+            }
+            history.unshift(toSave);
             changed = true;
           } else {
-            segment.id = Date.now() + Math.floor(Math.random() * 1000) + segmentIndex;
-            segment.rootId = segment.id;
-            segment.version = 1;
-            if (options.preservedBeforeTopDeletion) segment.preservedBeforeTopDeletion = true;
-            delete segment.closedAt;
-            delete segment.frozenTotals;
+            toSave.id = Date.now() + Math.floor(Math.random() * 1000) + segmentIndex;
+            toSave.rootId = toSave.id;
+            toSave.version = 1;
+            if (options.preservedBeforeTopDeletion) toSave.preservedBeforeTopDeletion = true;
+            else delete toSave.preservedBeforeTopDeletion;
+            delete toSave.closedAt;
+            delete toSave.frozenTotals;
             if (closed) {
-              segment.frozenTotals = Core.frozenTotalsFor(segment, reportStatusKind, (company) => companyPeriodOf(company));
-              segment.closedAt = new Date().toISOString();
+              toSave.frozenTotals = Core.frozenTotalsFor(toSave, reportStatusKind,
+                (company) => historyPeriodOf(company, toSave));
+              toSave.closedAt = new Date().toISOString();
             }
-            history.unshift(segment);
+            history.unshift(toSave);
             changed = true;
           }
           savedRecords.push(savedRecord);
         });
 
         /* Rascunho aberto de um relatório antigo inteiro: o original
-           sai da lista (continua no backup) e as semanas assumem. */
+           sai da lista (continua no backup) e as semanas assumem —
+           só se cada semana com movimento foi salva. */
         if (segments.length > 1 && draft.id !== null && draft.id !== undefined) {
           const original = history.find((r) => String(r.id) === String(draft.id) &&
             !savedRecords.includes(r) && r.supersededBySplit !== true);
-          if (original && Core.splitReportByWorkWeek(original).length > 1) {
+          if (original && Core.splitReportByWorkWeek(original).length > 1 &&
+              segments.filter((segment) => Core.reportItemCount(segment) > 0)
+                .every((segment) => savedRecords.some((record) =>
+                  Core.reportWeekKeyOf(record) === segment.weekKey &&
+                  Core.reportContainsReportItems(record, segment)))) {
             original.supersededBySplit = true;
             changed = true;
           }
@@ -3049,7 +3255,7 @@
             total: acc.total + item.total
           };
         }, { payments: 0, receipts: 0, total: 0 });
-        const closed = savedRecords.every((record) =>
+        const closed = savedRecords.length > 0 && savedRecords.every((record) =>
           Core.isClosedReport(record, today, reportStatusKind));
 
         if (changed) {
@@ -3078,44 +3284,36 @@
         const normalized = kind === "receipt" ? normalizeImportedReceipt(item) : normalizeImportedPayment(item);
         return normalized ? JSON.stringify(normalized) : null;
       }
-      function reportContainsDraftItems(reportOrList) {
-        const reports = Array.isArray(reportOrList) ? reportOrList : [reportOrList];
-        return state.draft.companies.every((company, index) => {
-          const savedCompanies = reports.map((r) => r.companies[index]).filter(Boolean);
-          if (!savedCompanies.length) return false;
-          const savedCompany = {
-            payments: savedCompanies.flatMap((c) => c.payments || []),
-            receipts: savedCompanies.flatMap((c) => c.receipts || [])
-          };
-          const containsAll = (items, savedItems, kind) => {
-            const counts = new Map();
-            (savedItems || []).forEach((item) => {
-              const key = topItemKey(item, kind);
-              if (key) counts.set(key, (counts.get(key) || 0) + 1);
-            });
-            return (items || []).filter((item) => meaningfulTopItem(item, kind)).every((item) => {
-              const key = topItemKey(item, kind);
-              if (!key || !counts.get(key)) return false;
-              counts.set(key, counts.get(key) - 1);
-              return true;
-            });
-          };
-          return containsAll(company.payments, savedCompany.payments, "payment") &&
-            containsAll(company.receipts, savedCompany.receipts, "receipt");
-        });
+      /* Preservação por semana: cada segmento do rascunho só casa
+         com relatório preservado da MESMA semana (e, havendo
+         identidade, do mesmo root/grupo). Rascunho novo sem id/root
+         nunca casa qualquer preservado antigo — preservado de outra
+         semana não é contaminado nem expandido. */
+      function meaningfulSegment(segment) {
+        const clone = JSON.parse(JSON.stringify(segment));
+        clone.companies = (clone.companies || []).map((company) => ({
+          ...company,
+          payments: (company.payments || []).filter((item) => meaningfulTopItem(item, "payment")),
+          receipts: (company.receipts || []).filter((item) => meaningfulTopItem(item, "receipt"))
+        }));
+        return clone;
       }
-      /* Preservado embaixo pode estar dividido por semana: a união
-         dos relatórios preservados do grupo precisa conter tudo. */
-      function draftItemsPreservedBelow() {
-        const preserved = readHistoryReports().filter((r) => r.preservedBeforeTopDeletion);
-        if (preserved.some(reportContainsDraftItems)) return true;
-        const groups = new Map();
-        preserved.forEach((report) => {
-          const key = String(report.splitGroupId || report.rootId || report.id);
-          if (!groups.has(key)) groups.set(key, []);
-          groups.get(key).push(report);
+      function segmentPreservedBelow(segment, reports) {
+        const preserved = (reports || []).filter((report) =>
+          report.preservedBeforeTopDeletion === true &&
+          Core.reportWeekKeyOf(report) === segment.weekKey);
+        if (!preserved.length) return false;
+        let combined = preserved[0];
+        preserved.slice(1).forEach((report) => {
+          combined = Core.mergeReportItems(combined, report).report;
         });
-        return [...groups.values()].some((group) => group.length > 1 && reportContainsDraftItems(group));
+        return Core.reportContainsReportItems(combined, meaningfulSegment(segment));
+      }
+      function draftItemsPreservedBelow() {
+        const reports = readHistoryReports();
+        return Core.splitReportByWorkWeek(state.draft)
+          .filter((segment) => Core.reportItemCount(meaningfulSegment(segment)) > 0)
+          .every((segment) => segmentPreservedBelow(segment, reports));
       }
       async function preserveDraftBelowBeforeTopDeletion() {
         readMetadata();
@@ -3131,77 +3329,80 @@
           notify("Não apaguei em cima: confira datas/valores para o lançamento ficar salvo embaixo no histórico/semana.", true);
           return false;
         }
-        const history = readHistoryReports();
         const rootId = state.draft.rootId || state.draft.id;
         const splitGroupId = state.draft.splitGroupId || rootId;
-        const sameRoot = (report) => !rootId ||
-          String(report.rootId || report.id) === String(rootId) ||
-          String(report.splitGroupId || "") === String(splitGroupId);
-        const preserved = history.filter((report) => report.preservedBeforeTopDeletion && sameRoot(report));
-        if (preserved.some(reportContainsDraftItems) ||
-            (preserved.length > 1 && reportContainsDraftItems(preserved))) return true;
-        if (preserved.length) {
-          /* Já há cópia preservada deste levantamento: une os itens
-             atuais nela, sem criar outra cópia e sem perder o que já
-             foi apagado em cima antes. */
-          const target = preserved.sort((a, b) => (b.version || 1) - (a.version || 1))[0];
-          state.draft.companies.forEach((company, index) => {
-            const normalizedCompany = normalizeImportedCompany(company);
-            if (!normalizedCompany) return;
-            if (!target.companies[index]) { target.companies[index] = normalizedCompany; return; }
-            const savedCompany = target.companies[index];
-            const union = (currentItems, savedItems, kind) => {
-              const counts = new Map();
-              (savedItems || []).forEach((item) => {
-                const key = topItemKey(item, kind);
-                if (key) counts.set(key, (counts.get(key) || 0) + 1);
-              });
-              const merged = [...(savedItems || [])];
-              (currentItems || []).filter((item) => meaningfulTopItem(item, kind)).forEach((item) => {
-                const key = topItemKey(item, kind);
-                if (counts.get(key)) counts.set(key, counts.get(key) - 1);
-                else merged.push(JSON.parse(key));
-              });
-              return merged;
-            };
-            const payments = union(company.payments, savedCompany.payments, "payment");
-            const receipts = union(company.receipts, savedCompany.receipts, "receipt");
-            target.companies[index] = { ...normalizedCompany, payments, receipts };
-          });
-          target.startDate = target.startDate < state.draft.startDate ? target.startDate : state.draft.startDate;
-          target.endDate = target.endDate > state.draft.endDate ? target.endDate : state.draft.endDate;
-          target.referenceTime = state.draft.referenceTime || target.referenceTime;
-          target.savedAt = new Date().toISOString();
-          delete target.frozenTotals;
-          delete target.closedAt;
-          const ok = await writeHistoryReports(history);
-          if (ok === false || !draftItemsPreservedBelow()) {
-            notify("Não apaguei em cima: não foi possível preservar embaixo no histórico. Exporte um backup agora.", true);
-            return false;
-          }
-          renderHistory().catch(showError);
-          return true;
-        }
-        const alreadyBelow = history.find((report) => sameRoot(report) && reportContainsDraftItems(report));
-        if (alreadyBelow) {
-          alreadyBelow.preservedBeforeTopDeletion = true;
-          const ok = await writeHistoryReports(history);
-          if (ok === false) {
-            notify("Não apaguei em cima: não foi possível preservar embaixo no histórico. Exporte um backup agora.", true);
-            return false;
-          }
-          renderHistory().catch(showError);
-          return true;
-        }
-        const result = await archiveDraftToHistory(state.draft, { preservedBeforeTopDeletion: true });
-        if (!result.ok || !draftItemsPreservedBelow()) {
+        const matchesIdentity = (report, segment) =>
+          Core.reportWeekKeyOf(report) === segment.weekKey &&
+          (!rootId ||
+            String(report.rootId || report.id) === String(rootId) ||
+            String(report.splitGroupId || "") === String(splitGroupId));
+        const itemSegments = Core.splitReportByWorkWeek(state.draft)
+          .filter((segment) => Core.reportItemCount(meaningfulSegment(segment)) > 0);
+        const fail = () => {
           notify("Não apaguei em cima: não foi possível preservar embaixo no histórico. Exporte um backup agora.", true);
           return false;
+        };
+
+        for (const segment of itemSegments) {
+          let history = readHistoryReports();
+          if (segmentPreservedBelow(segment, history)) continue;
+          const preserved = history.filter((report) =>
+            report.preservedBeforeTopDeletion === true && matchesIdentity(report, segment));
+          /* Target preservado já contaminado com item de outra
+             semana não recebe união nova (não expandir target
+             multi-semana com weekKey velho): o segmento é arquivado
+             no card da semana dele e a divisão legada separa o
+             target depois, sem perder item. */
+          const monday = segment.weekKey;
+          const sunday = Core.addDaysISO(monday, 6);
+          const target = preserved
+            .filter((report) => (report.companies || []).every((company) =>
+              [...(company.payments || []).map((item) => item.dueDate),
+               ...(company.receipts || []).map((item) => item.date)]
+                .every((date) => !Core.isValidISODate(date) || (date >= monday && date <= sunday))))
+            .sort((a, b) => (b.version || 1) - (a.version || 1) ||
+              String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0] || null;
+          if (target) {
+            const merged = Core.mergeReportItems(meaningfulSegment(segment), target).report;
+            merged.id = target.id;
+            merged.rootId = target.rootId || target.id;
+            merged.version = target.version || 1;
+            if (target.splitGroupId) merged.splitGroupId = target.splitGroupId;
+            else delete merged.splitGroupId;
+            merged.weekKey = segment.weekKey;
+            merged.preservedBeforeTopDeletion = true;
+            merged.savedAt = new Date().toISOString();
+            delete merged.frozenTotals;
+            delete merged.closedAt;
+            Object.keys(target).forEach((key) => { delete target[key]; });
+            Object.assign(target, merged);
+            const ok = await writeHistoryReports(history);
+            if (ok === false || !segmentPreservedBelow(segment, readHistoryReports())) return fail();
+            continue;
+          }
+          const alreadyBelow = history.find((report) =>
+            matchesIdentity(report, segment) &&
+            Core.reportContainsReportItems(report, meaningfulSegment(segment)));
+          if (alreadyBelow) {
+            alreadyBelow.preservedBeforeTopDeletion = true;
+            const ok = await writeHistoryReports(history);
+            if (ok === false || !segmentPreservedBelow(segment, readHistoryReports())) return fail();
+            continue;
+          }
+          const result = await archiveDraftToHistory(
+            { ...segment, id: null, rootId: null, splitGroupId: state.draft.splitGroupId || null },
+            { preservedBeforeTopDeletion: true });
+          if (!result.ok || !segmentPreservedBelow(segment, readHistoryReports())) return fail();
+          if (itemSegments.length === 1 && !state.draft.id && result.record && result.record.id) {
+            state.draft.id = result.record.id;
+            state.draft.rootId = result.record.rootId || result.record.id;
+            state.draft.version = result.record.version || 1;
+          }
+          if (result.splitGroupId && !state.draft.splitGroupId) {
+            state.draft.splitGroupId = result.splitGroupId;
+          }
         }
-        state.draft.id = result.record.id;
-        state.draft.rootId = result.record.rootId || result.record.id;
-        state.draft.version = result.record.version || 1;
-        if (result.splitGroupId) state.draft.splitGroupId = result.splitGroupId;
+        if (!draftItemsPreservedBelow()) return fail();
         renderHistory().catch(showError);
         return true;
       }
@@ -3271,11 +3472,15 @@
             }
             notice = result.closed
               ? `Dia ${dateBR(result.record.endDate)} salvo no histórico e fechado sem pendência. Novo dia iniciado.`
-              : `Dia ${dateBR(result.record.endDate)} salvo no histórico com ${result.pendencies.total} pendência(s) e continua ativo no topo. Novo dia iniciado.`;
+              : result.pendencies.total
+                ? `Dia ${dateBR(result.record.endDate)} salvo no histórico com ${result.pendencies.total} pendência(s) e continua ativo no topo. Novo dia iniciado.`
+                : `Dia ${dateBR(result.record.endDate)} salvo no histórico sem pendência e continua ativo até sexta-feira. Novo dia iniciado.`;
           }
 
           state.draft = newDraft();
           state.activeCompany = 0;
+          resetPaymentFilters();
+          resetImportState("payments");
           state.dayRolloverWarnedFor = "";
           if (hasExternalParcels() && !externalReadOnly() && isSystemAuthenticated()) {
             setTimeout(() => refreshExternalDay({ silent: true }), 0);
@@ -3311,6 +3516,16 @@
         window.addEventListener("focus", check);
       }
 
+      /* Saídas (PDF/Excel) leem o mesmo estado corrigido da tela e
+         do WhatsApp: um bloco por semana com movimento, sem bloco
+         vazio de semana intermediária com saldo copiado. Sem
+         movimento nenhum, um bloco só. */
+      function outputSegments(draft) {
+        const segments = Core.splitReportByWorkWeek(draft);
+        const withItems = segments.filter((segment) => Core.reportItemCount(segment) > 0);
+        return withItems.length ? withItems : segments.slice(0, 1);
+      }
+
       function openPdfDialog() {
         const options = $("pdfCompanyOptions");
         options.innerHTML = state.draft.companies.map((company, index) => `
@@ -3327,7 +3542,7 @@
           readMetadata();
           /* Período atravessando semanas: um relatório por semana no
              mesmo PDF, cada um com período e consolidado próprios. */
-          const segments = Core.splitReportByWorkWeek(state.draft);
+          const segments = outputSegments(state.draft);
           if (segments.length > 1) {
             const originalDraft = state.draft;
             const parts = [];
@@ -3667,6 +3882,8 @@
           if (!Array.isArray(company.receipts)) company.receipts = [];
         });
         state.draft = draft; state.activeCompany = 0;
+        resetPaymentFilters();
+        resetImportState("payments");
         draft.companies.forEach((company) => autoAdjustCompanyPeriod(company));
         $("saveReportButton").textContent = "💾 Atualizar Levantamento";
         render();
@@ -4229,7 +4446,7 @@
         const rows = [];
         /* Um bloco por semana útil, igual ao salvamento: resumo,
            pagamentos e recebimentos só daquela semana. */
-        Core.splitReportByWorkWeek(state.draft).forEach((segment) => {
+        outputSegments(state.draft).forEach((segment) => {
           rows.push([`SEMANA ${dateBR(segment.startDate)} A ${dateBR(segment.endDate)}`]);
           rows.push(["RESUMO POR EMPRESA"]);
           rows.push(["Empresa", "Banco", "Período inicial", "Período final", "Horário de corte", "Saldo bancário atual (R$)", "Total Geral (R$)", "Total Pago (R$)", "Total em Aberto (R$)", "Recebimentos Previstos (R$)", "Saldo após pagamentos em aberto (R$)", "Saldo projetado com recebimentos (R$)"]);
@@ -4324,6 +4541,7 @@
         if (remType === "manual" && info.manualType) newPayment.manualType = info.manualType;
         company.payments.push(newPayment);
         const newIndex = company.payments.length - 1;
+        resetPaymentFilters();
         renderPayments();
         renderTabs();
         renderOverview();
@@ -4366,8 +4584,10 @@
         dateInput.value = defaultDate;
         const amountInput = $("newPaymentAmountInput");
         if (amountInput) amountInput.value = "";
-        const descInput = $("newPaymentSupplierInput", "newPaymentHistoryInput");
-        if (descInput) descInput.value = "";
+        const supplierInput = $("newPaymentSupplierInput");
+        if (supplierInput) supplierInput.value = "";
+        const historyInput = $("newPaymentHistoryInput");
+        if (historyInput) historyInput.value = "";
         const statusSel = $("newPaymentStatusInput");
         if (statusSel) statusSel.innerHTML = statusOptionsHTML(firstStatusId());
         const remSel = $("newPaymentRemittanceTypeInput");
@@ -4477,6 +4697,8 @@
           storageRemove(AUTOSAVE_KEY);
           state.draft = newDraft();
           state.activeCompany = 0;
+          resetPaymentFilters();
+          resetImportState("payments");
           $("saveReportButton").textContent = "💾 Salvar Levantamento";
           render();
           notify("Novo levantamento iniciado.");
@@ -4864,6 +5086,10 @@
             // Se o modal do print não estiver aberto, abre para exibir o progresso e a conferência
             const dialog = $("printDialog");
             if (dialog && !dialog.open) {
+              /* Ctrl+V global fora da janela: leitura nova de
+                 lançamentos da empresa ativa, sem herdar tipo,
+                 linhas ou empresa de uma importação anterior. */
+              resetImportState("payments");
               document.documentElement.classList.add("dialog-open");
               document.body.classList.add("dialog-open");
               dialog.showModal();
@@ -5226,9 +5452,7 @@
           try { openReceiptPrintDialog(); } catch (error) { showError(error); }
         });
         $("openPrintDialogButton").addEventListener("click", () => {
-          state.importMode = "payments";
-          const heading = $("importTitle");
-          if (heading) heading.textContent = "Importar lançamentos de um print";
+          resetImportState("payments");
           document.documentElement.classList.add("dialog-open");
           document.body.classList.add("dialog-open");
           $("printDialog").showModal();
@@ -5238,6 +5462,10 @@
         $("printDialog").addEventListener("close", () => {
           document.documentElement.classList.remove("dialog-open");
           document.body.classList.remove("dialog-open");
+          /* Fechar/Esc limpa a leitura: reabrir não herda linhas,
+             prévia, status, filtro nem empresa da vez anterior. */
+          resetImportState("payments", state.importCloseStatus || "");
+          state.importCloseStatus = "";
         });
         $("selectScreenshotButton").addEventListener("click", () => $("screenshotInput").click());
         $("screenshotInput").addEventListener("change", (event) => {
@@ -5252,11 +5480,9 @@
         const cancelImportBtn = $("cancelImportButton");
 
         $("cancelImportButton").addEventListener("click", () => {
-          state.importRows = [];
-          state.importMode = "payments";
-          $("ocrReview").classList.add("hidden");
+          state.importCloseStatus = "Importação cancelada.";
+          resetImportState("payments", state.importCloseStatus);
           $("printDialog").close();
-          $("ocrStatus").textContent = "Importação cancelada.";
         });
 
         /* Ferramentas rápidas fixas: código de barras e arquivo retorno.
@@ -5292,12 +5518,16 @@
         const barcodePasteButton = $("barcodePasteButton");
         bindQuickDialogClose(barcodeDialog, $("closeBarcodeButton"));
         if ($("openBarcodeButton")) $("openBarcodeButton").addEventListener("click", () => {
+          /* Reabre limpo: código anterior não reaparece nem fica
+             copiável por engano. */
+          if (barcodeInput) barcodeInput.value = "";
+          if (barcodeOutput) barcodeOutput.value = "";
+          if (barcodeCount) barcodeCount.textContent = "";
+          if ($("barcodeStatus")) $("barcodeStatus").textContent = "";
+          if ($("barcodeFileInput")) $("barcodeFileInput").value = "";
+          if (barcodeCopyButton) barcodeCopyButton.disabled = true;
           openQuickDialog(barcodeDialog);
-          if (barcodeInput) barcodeInput.dispatchEvent(new Event("input"));
-          if (barcodeInput) {
-            barcodeInput.focus();
-            barcodeInput.select();
-          }
+          if (barcodeInput) barcodeInput.focus();
         });
         if (barcodeInput && barcodeOutput) {
           const updateBarcode = () => {
