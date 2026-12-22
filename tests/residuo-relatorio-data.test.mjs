@@ -282,7 +282,7 @@ test("Erro 1e: vazia mais nova só ressuscita preservada; vazia legítima preval
 });
 
 test("saídas leem o estado corrigido e cache sobe para 20261222", () => {
-  assert.match(sw, /levfin-v54-20261222-semanas-juntas-separadas/);
-  assert.match(index, /core\/levantamento-app\.js\?v=20261222-semanas-juntas-separadas/);
-  assert.match(index, /core\/finance-core\.js\?v=20261222-semanas-juntas-separadas/);
+  assert.match(sw, /levfin-v55-20261222-salvar-separado-semana/);
+  assert.match(index, /core\/levantamento-app\.js\?v=20261222-salvar-separado-semana/);
+  assert.match(index, /core\/finance-core\.js\?v=20261222-salvar-separado-semana/);
 });

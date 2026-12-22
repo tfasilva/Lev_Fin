@@ -47,5 +47,5 @@ test("data da prévia de leitura reorganiza ao sair da caixa, não digitando", (
 });
 
 test("cache/service worker versionados para a correção chegar no Pages", () => {
-  assert.match(sw, /levfin-v54-20261222-semanas-juntas-separadas/);
+  assert.match(sw, /levfin-v55-20261222-salvar-separado-semana/);
 });

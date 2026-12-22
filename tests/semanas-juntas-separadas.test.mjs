@@ -163,8 +163,9 @@ test("Juntos: um levantamento só, período cobre as duas, sem duplicar lançame
   // Projeção com recebimentos separada, das duas semanas.
   assert.equal(summary.receiptsCents, 16000);
   assert.equal(summary.projectedCents, 56000);
-  // Não se divide no salvar nem nas saídas; originais intactos.
-  assert.equal(Core.splitReportByWorkWeek(joined).length, 1);
+  // Em cima e nas saídas é um só; ao salvar, embaixo separa por
+  // semana (retorno do Thiago, 22/12/2026). Originais intactos.
+  assert.equal(Core.splitReportByWorkWeek(joined, kind).length, 2);
   assert.equal(Core.reportOutputSegments(joined).length, 1);
   assert.equal(a.companies[0].payments.length, 3);
   assert.equal(b.companies[0].payments.length, 1);
@@ -332,7 +333,7 @@ test("PDF e Excel coerentes: mesmo conjunto, rótulo do pré-aplicado e das sema
   assert.equal(Core.reportOutputSegments(twoWeeks).length, 2);
 });
 
-test("histórico: junto não se consolida com separado nem é reaproveitado por salvar separado", () => {
+test("histórico: card junto antigo se separa embaixo; salvar separado reaproveita o card da semana", () => {
   const joined = Core.joinWeekReports(weekA(), weekB());
   joined.id = 10; joined.rootId = 10; joined.savedAt = "2026-12-22T14:00:00.000Z";
   const separateA = weekA();
@@ -343,8 +344,14 @@ test("histórico: junto não se consolida com separado nem é reaproveitado por 
   const segmentA = Core.splitReportByWorkWeek(weekA())[0];
   assert.equal(Core.findWeekReportToReuse([joined], segmentA), null);
   assert.equal(Core.findWeekReportToReuse([joined, separateA], segmentA).id, 1);
-  // Salvar junto reaproveita o junto das mesmas semanas.
-  assert.equal(Core.findWeekReportToReuse([joined, separateA], joined).id, 10);
+  // Card junto já salvo se separa por semana embaixo ao carregar,
+  // reaproveitando o card separado da semana sem duplicar item.
+  const separated = Core.separateJoinedReportsBelow([joined, separateA], kind);
+  assert.equal(separated.changed, true);
+  const visible = separated.reports.filter((r) => !Core.isSupersededReport(r));
+  assert.equal(visible.length, 2);
+  assert.equal(visible.some((r) => Core.isJoinedWeeksReport(r)), false);
+  assert.equal(visible.find((r) => r.weekKey === "2026-12-21").id, 1);
   // Estado da semana: junto só fecha depois da sexta da última.
   assert.equal(Core.reportWeekState(joined, "2026-12-28", kind), "active");
   assert.equal(Core.reportWeekState(joined, "2027-01-02", kind), "past-pending");
@@ -354,9 +361,11 @@ test("histórico: junto não se consolida com separado nem é reaproveitado por 
     company.receipts.forEach((receipt) => { receipt.confirmed = true; });
   });
   assert.equal(Core.reportWeekState(settled, "2027-01-02", kind), "closed");
-  // App: salvar junto tira os separados da lista sem apagar; excluir
-  // o junto traz os separados de volta; campos sobrevivem ao backup.
-  assert.match(app, /record\.supersededByJoin = true;/);
+  // App: salvar junto grava separado por semana embaixo, sem
+  // esconder card separado; campos sobrevivem ao backup.
+  assert.match(app, /Core\.separateJoinedReportsBelow\(reports, reportStatusKind\)/);
+  assert.match(app, /Salvar o conjunto junto NÃO esconde card separado/);
+  assert.doesNotMatch(app, /record\.supersededByJoin = true;/);
   assert.match(app, /delete record\.supersededByJoin;/);
   assert.match(app, /normalized\.weeksMode = "juntas";/);
   assert.match(app, /normalized\.balancePreAppliedFromWeekKey =/);
@@ -373,12 +382,12 @@ test("nenhuma opção perde lançamento: separado preserva em cima embaixo antes
   assert.match(app, /o automático de uma semana só não desfaz o conjunto/);
 });
 
-test("cache v54 nas referências", () => {
-  assert.match(sw, /levfin-v54-20261222-semanas-juntas-separadas/);
-  assert.match(sw, /core\/levantamento-app\.js\?v=20261222-semanas-juntas-separadas/);
-  assert.match(index, /core\/finance-core\.js\?v=20261222-semanas-juntas-separadas/);
-  assert.match(index, /core\/levantamento\.css\?v=20261222-semanas-juntas-separadas/);
-  assert.match(bootstrap, /VERSION_QUERY = "20261222-semanas-juntas-separadas"/);
+test("cache v55 nas referências", () => {
+  assert.match(sw, /levfin-v55-20261222-salvar-separado-semana/);
+  assert.match(sw, /core\/levantamento-app\.js\?v=20261222-salvar-separado-semana/);
+  assert.match(index, /core\/finance-core\.js\?v=20261222-salvar-separado-semana/);
+  assert.match(index, /core\/levantamento\.css\?v=20261222-salvar-separado-semana/);
+  assert.match(bootstrap, /VERSION_QUERY = "20261222-salvar-separado-semana"/);
 });
 
 test("semana separada a partir do conjunto junto traz só os itens dela e pré-aplica a sobra", () => {
@@ -394,6 +403,6 @@ test("semana separada a partir do conjunto junto traz só os itens dela e pré-a
   assert.equal(report.companies[0].balanceCents, 70000);
   assert.equal(Core.balanceOriginLabel(report.companies[0]),
     "Pré-aplicado da semana anterior — confira/atualize");
-  assert.match(app, /Core\.extractWeekReport\(card, weekKey\)/);
+  assert.match(app, /Core\.extractWeekReport\(card, weekKey, reportStatusKind\)/);
   assert.match(app, /Core\.reportThroughWeek\(joinedContaining, previousKey\)/);
 });

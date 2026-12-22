@@ -116,7 +116,7 @@ test("tela: ativos acima de dias anteriores, divisão no salvar e nas saídas", 
   const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
   assert.match(app, /activeHtml \+ pastPendingHtml \+ closedHtml/);
-  assert.match(app, /Core\.splitReportByWorkWeek\(base\)/);
+  assert.match(app, /Core\.splitReportByWorkWeek\(base, reportStatusKind\)/);
   assert.match(app, /splitLegacyMultiWeekReports\(readHistoryReports\(\)\)/);
   assert.match(app, /supersededBySplit/);
   assert.match(app, /um relatório por semana/);
@@ -124,5 +124,5 @@ test("tela: ativos acima de dias anteriores, divisão no salvar e nas saídas", 
   assert.match(app, /outputSegments\(state\.draft\)\.forEach\(\(segment\) => \{\n\s+segment\.companies\.forEach/);
   assert.match(app, /pdfSegmentRendering/);
   assert.match(app, /SEMANA \$\{dateBR\(segment\.startDate\)\}/);
-  assert.match(sw, /levfin-v54-20261222-semanas-juntas-separadas/);
+  assert.match(sw, /levfin-v55-20261222-salvar-separado-semana/);
 });
