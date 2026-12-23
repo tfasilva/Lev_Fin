@@ -1685,7 +1685,7 @@
               </div>
               <div class="import-field import-field-amount">
                 <label>Valor (R$)</label>
-                <input type="text" inputmode="decimal" placeholder="R$ 0,00" class="${row.amount === "" ? "ocr-field-missing" : ""}" data-import-field="amount" value="${escapeHTML(formatReviewAmount(row.amount))}">
+                <input type="text" inputmode="numeric" placeholder="R$ 0,00" class="${row.amount === "" ? "ocr-field-missing" : ""}" data-import-field="amount" value="${escapeHTML(formatReviewAmount(row.amount))}">
                 ${row.amountConflict ? `<small class="import-conflict-hint">Tabela: ${escapeHTML(formatReviewAmount(row.ocrAmountOriginal))} | releitura: ${escapeHTML(formatReviewAmount(row.ocrAmountSuggestion))}</small>` : ""}
               </div>
               <div class="import-field import-field-supplier">
@@ -1988,7 +1988,7 @@
                 <input aria-label="Data do recebimento" type="date" data-field="date" value="${escapeHTML(receipt.date || "")}"${isExternalItem(receipt) ? " readonly title=\"Vencimento vindo do gestão\"" : ""}>
               </td>
               <td data-label="Valor (R$)">
-                <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(receipt.amount))}"${isExternalItem(receipt) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
+                <input aria-label="Valor" type="text" inputmode="numeric" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(receipt.amount))}"${isExternalItem(receipt) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
               </td>
               <td class="description-cell" data-label="Cliente / Origem | Histórico">
                 <div class="detail-fields"><input aria-label="Cliente / Origem" type="text" maxlength="300" placeholder="Cliente / Origem" data-field="supplier" title="${escapeHTML(ensureDetailParts(receipt).supplier || "")}" value="${escapeHTML(ensureDetailParts(receipt).supplier || "")}"${isExternalItem(receipt) ? " readonly" : ""}><input aria-label="Histórico do recebimento" type="text" maxlength="300" placeholder="Histórico" data-field="history" title="${escapeHTML(receipt.history || "")}" value="${escapeHTML(receipt.history || "")}"${isExternalItem(receipt) ? " readonly" : ""}></div>
@@ -2351,7 +2351,7 @@
                 <input aria-label="Vencimento" type="date" data-field="dueDate" value="${escapeHTML(payment.dueDate || "")}"${isExternalItem(payment) ? " readonly title=\"Vencimento vindo do gestão\"" : ""}>
               </td>
               <td data-label="Valor (R$)">
-                <input aria-label="Valor" type="text" inputmode="decimal" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(payment.amount))}"${isExternalItem(payment) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
+                <input aria-label="Valor" type="text" inputmode="numeric" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(payment.amount))}"${isExternalItem(payment) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
               </td>
               <td class="description-cell" data-label="Fornecedor | Histórico">
                 <div class="detail-fields">
@@ -5704,21 +5704,40 @@
       }
 
     function bindCoreEvents() {
-        /* Máscara de reais com digitação livre em todos os campos de
-           valor do mesmo modelo: Nova Parcela, saldo bancário, linhas
-           de lançamentos/recebimentos e prévia da leitura de print.
-           Digitar "1000" mostra "R$ 1.000" na hora e, ao sair do
-           campo, fecha "R$ 1.000,00" em todos eles. */
+        /* Máscara de valores centavos primeiro em todos os campos
+           de valor do mesmo modelo: Nova Parcela, saldo bancário,
+           linhas de lançamentos/recebimentos e prévia da leitura
+           de print. Digitar só dígitos, os dois últimos são os
+           centavos (1 = R$ 0,01; 123456 = R$ 1.234,56), com ponto
+           de milhar/milhão/bilhão automático e cursor no fim.
+           Busca, código de barras e data nunca recebem esta
+           máscara. */
         const moneyMaskSelector = '#newPaymentAmountInput, #balanceInput, [data-field="amount"], [data-import-field="amount"]';
+        /* Backspace recua um dígito da sequência de centavos, sem
+           prender no separador nem no zero: R$ 1.234,56 apaga para
+           R$ 123,45 e R$ 0,01 apaga até esvaziar. */
+        document.addEventListener("beforeinput", (e) => {
+          const input = e.target;
+          if (!input.matches || !input.matches(moneyMaskSelector) || input.readOnly) return;
+          if (e.inputType !== "deleteContentBackward") return;
+          const digits = input.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+          if (!digits) return;
+          e.preventDefault();
+          const rest = digits.slice(0, -1);
+          const negative = input.value.includes("-");
+          input.value = rest
+            ? Core.formatMoneyTyping((negative ? "-" : "") + rest, { prefix: true })
+            : "";
+          try { input.setSelectionRange(input.value.length, input.value.length); } catch (_) {}
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
         document.addEventListener("input", (e) => {
           const input = e.target;
           if (!input.matches || !input.matches(moneyMaskSelector) || input.readOnly) return;
           const formatted = Core.formatMoneyTyping(input.value, { prefix: true });
           if (formatted === input.value) return;
-          const fromEnd = input.value.length - (input.selectionStart ?? input.value.length);
           input.value = formatted;
-          const caret = Math.max(0, formatted.length - fromEnd);
-          try { input.setSelectionRange(caret, caret); } catch (_) {}
+          try { input.setSelectionRange(formatted.length, formatted.length); } catch (_) {}
         });
         document.addEventListener("focusout", (e) => {
           const input = e.target;
