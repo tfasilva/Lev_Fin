@@ -2339,11 +2339,8 @@
         if (wrap) {
           wrap.classList.toggle("is-used", used);
           wrap.classList.toggle("is-unavailable", input.disabled);
-          wrap.title = used
-            ? "Saldo anterior pré-selecionado como ponto de partida editável. Editar para o saldo real do banco não destica nem volta sozinho."
-            : candidate
-              ? "Inicialmente não utiliza: digite o saldo real do banco. Ticando, o saldo anterior é pré-selecionado como ponto de partida editável."
-              : "Sem saldo anterior calculado para esta empresa/semana.";
+          /* Explicação completa fica no ⓘ no fim do título;
+             na tela, só o essencial. */
         }
         const valueEl = $("previousBalanceValue");
         if (valueEl) {
@@ -2355,10 +2352,10 @@
         if (stateEl) {
           stateEl.textContent = used
             ? adjusted
-              ? "Utilizado e ajustado para o saldo real"
-              : "Utilizado como saldo inicial — editável"
+              ? "Utilizado e ajustado"
+              : "Utilizado — editável"
             : candidate
-              ? "Não utilizado — digite o saldo real do banco"
+              ? "Não utilizado"
               : "Não utilizado";
         }
       }
@@ -6481,6 +6478,37 @@
           "remessa-retorno": $("returnTabRemessaRetornoCount"),
           dda: $("returnTabDdaCount")
         };
+        /* ⓘ no fim do título/frase, em todo o levantamento:
+           explicação adicional fora da tela, abrindo inteira no
+           fluxo (empurra o conteúdo, sem corte e sem sobrepor
+           filtros). Delegação no documento para alcançar também
+           bloco clonado (senhas). Clique/toque alterna, Esc e
+           clique fora fecham. */
+        document.addEventListener("click", (event) => {
+          const button = event.target.closest("[data-info-help-button]");
+          document.querySelectorAll("[data-info-help-button]").forEach((other) => {
+            const popover = document.getElementById(other.getAttribute("aria-controls") || "");
+            if (!popover) return;
+            if (other === button) {
+              const open = popover.classList.contains("hidden");
+              popover.classList.toggle("hidden", !open);
+              other.setAttribute("aria-expanded", String(open));
+            } else if (!popover.contains(event.target)) {
+              popover.classList.add("hidden");
+              other.setAttribute("aria-expanded", "false");
+            }
+          });
+        });
+        document.addEventListener("keydown", (event) => {
+          if (event.key !== "Escape") return;
+          document.querySelectorAll("[data-info-help-button]").forEach((button) => {
+            const popover = document.getElementById(button.getAttribute("aria-controls") || "");
+            if (popover && !popover.classList.contains("hidden")) {
+              popover.classList.add("hidden");
+              button.setAttribute("aria-expanded", "false");
+            }
+          });
+        });
         /* Ajuda "?": passar o mouse (ou focar pelo teclado) abre o
            pop-up com a informação completa e tirar o mouse (ou o
            foco) fecha; no celular, tocar abre e tocar de novo fecha.

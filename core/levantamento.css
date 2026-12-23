@@ -489,11 +489,6 @@
       align-items: center;
       gap: 8px;
     }
-    .panel-description {
-      margin: 4px 0 0;
-      color: var(--muted);
-      font-size: 13px;
-    }
 
     /* Ferramentas rápidas fixas (código de barras / retorno): botões
        flutuantes no canto inferior direito, fora do fluxo da página;
@@ -552,28 +547,6 @@
        cada um abrindo suas opções ao clicar. */
     .return-file-intro { position: relative; margin: 4px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
     .return-help { display: inline-block; vertical-align: middle; margin-left: 2px; }
-    .return-help-button {
-      display: inline-grid; place-items: center;
-      width: 20px; height: 20px; padding: 0;
-      border: 1.5px solid var(--blue); border-radius: 50%;
-      background: var(--blue-pale); color: var(--blue-badge-text);
-      font-size: 12px; font-weight: 800; line-height: 1; cursor: pointer;
-    }
-    .return-help-button:hover, .return-help-button:focus-visible {
-      background: var(--blue); color: #ffffff;
-      outline: 2px solid var(--focus-ring); outline-offset: 2px;
-    }
-    .return-help-popover {
-      position: absolute; left: 0; top: calc(100% + 8px); z-index: 40;
-      display: grid; gap: 8px;
-      width: min(460px, 100%);
-      padding: 12px 14px;
-      border: 1px solid var(--blue); border-radius: var(--radius);
-      background: var(--paper); color: var(--ink);
-      box-shadow: var(--shadow-lg);
-      font-size: 13px; line-height: 1.5; text-align: left;
-    }
-    .return-help-popover.hidden { display: none; }
     .return-controls {
       display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 10px; margin-bottom: 14px; align-items: stretch;
@@ -964,8 +937,6 @@
       .return-file-dialog .pdf-dialog-content { padding: 16px 14px; }
       .return-summary { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
       .return-menu-option { min-height: var(--touch-height); white-space: normal; }
-      .return-help-button { width: 24px; height: 24px; font-size: 13px; }
-      .return-help-popover { width: 100%; }
       /* Menus da coluna da direita abrem alinhados à direita. */
       .return-menu:nth-child(even) .return-menu-list { left: auto; right: 0; }
     }
@@ -2014,12 +1985,6 @@
       font-size: 14px;
       font-weight: 700;
     }
-    .settings-section-description {
-      margin: 0 0 14px;
-      font-size: 12.5px;
-      color: var(--muted);
-      line-height: 1.5;
-    }
     .settings-actions {
       margin-top: 14px;
       display: flex;
@@ -2812,7 +2777,6 @@ select.remittance-type-select.is-pending-method option,
   [inert] { pointer-events: none !important; user-select: none !important; }
 
 /* Fase 2 — histórico fechado, avisos de totais e ajuda do saldo */
-.balance-help { display: block; font-size: 11px; color: var(--muted); max-width: 340px; }
 .totals-warning { margin-top: 8px; font-size: 12.5px; font-weight: 600; color: var(--warning); }
 .history-closed-heading { font-weight: 700; margin: 14px 0 8px; }
 .history-summary { display: flex; flex-direction: column; gap: 2px; }
@@ -3176,7 +3140,9 @@ select.remittance-type-select.is-pending-method option,
    alinhada para a linha de baixo. */
 .previous-balance-toggle {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
   gap: 8px;
   min-height: var(--touch-height);
   padding: 6px 10px;
@@ -3197,6 +3163,87 @@ select.remittance-type-select.is-pending-method option,
   accent-color: var(--green-dark);
   cursor: pointer;
 }
+.previous-balance-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.previous-balance-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+}
+.previous-balance-toggle.is-unavailable .previous-balance-main {
+  cursor: not-allowed;
+}
+/* ⓘ no fim do título: informação adicional fora da tela, painel
+   no fluxo abrindo inteiro e visível, sem corte e sem sobrepor
+   filtros; legível nos temas claro e escuro pelos tokens. */
+.balance-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.balance-title-row label { flex: 1 1 auto; min-width: 0; }
+/* Título + ⓘ no fim da frase, em todo o levantamento: a
+   explicação adicional sai da tela e abre no painel abaixo. */
+.title-info-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.title-info-row > h1,
+.title-info-row > h2,
+.title-info-row > h3,
+.title-info-row > h4 { margin: 0; }
+.panel-heading .title-info-row,
+.settings-section .title-info-row { margin-bottom: 10px; }
+.panel-heading .info-help-popover,
+.settings-section .info-help-popover { max-width: 720px; }
+.info-help-button {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  flex: none;
+  border: 1.5px solid var(--blue);
+  border-radius: 50%;
+  background: var(--blue-pale);
+  color: var(--blue-badge-text);
+  font-size: 12px;
+  font-style: italic;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+}
+.info-help-button:hover,
+.info-help-button:focus-visible,
+.info-help-button[aria-expanded="true"] {
+  background: var(--blue);
+  color: #ffffff;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.info-help-popover {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--blue);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: left;
+}
+.info-help-popover.hidden { display: none; }
 .previous-balance-toggle-text {
   display: flex;
   flex-direction: column;

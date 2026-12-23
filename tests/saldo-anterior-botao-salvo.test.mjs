@@ -8,6 +8,7 @@ const Core = require("../core/finance-core.js");
 const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
 const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+const indexHtml = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
 const kind = (payment) =>
   payment.status === "paid" ? "paid" : payment.status === "authorized" ? "authorized" : "open";
@@ -67,7 +68,8 @@ test("caixa nasce desticada, valor anterior visível sem entrar nos totais", () 
   assert.match(html, /id="usePreviousBalanceInput" type="checkbox"/);
   assert.match(html, /Utilizar saldo anterior/);
   assert.match(html, /id="previousBalanceValue"/);
-  assert.match(app, /Não utilizado — digite o saldo real do banco/);
+  assert.match(app, /\? "Não utilizado"/);
+  assert.doesNotMatch(html, /Não utilizado — digite o saldo real do banco/);
 });
 
 test("ticar pré-seleciona, desticar sem ajuste remove e recalcula", () => {
@@ -260,4 +262,52 @@ test("layout: caixa do saldo anterior dimensionada, sem espremer nem sobrepor fi
   /* Regra intacta: nasce desticada no HTML. */
   assert.match(html, /<input id="usePreviousBalanceInput" type="checkbox">/);
   assert.doesNotMatch(html, /id="usePreviousBalanceInput"[^>]*checked/);
+});
+
+test("ⓘ: explicação adicional no fim do título, tela só com o essencial", () => {
+  /* Saldo bancário: texto longo sai da linha e vai para o ⓘ. */
+  assert.doesNotMatch(html, /class="balance-help"/);
+  assert.match(html, /id="balanceInputLabel"[^<]*<\/label>\s*<button class="info-help-button"[^>]*aria-controls="balanceInfoPopover"/);
+  assert.match(html, /id="balanceInfoPopover"[\s\S]*?pagamentos já pagos até esta atualização não são subtraídos de novo/);
+  assert.match(html, /id="balanceInfoPopover"[\s\S]*?atualize aqui o saldo real que está no banco/);
+  /* Saldo anterior: título + ⓘ, valor/semana e estado curto. */
+  assert.match(html, /Utilizar saldo anterior[\s\S]*?aria-controls="previousBalanceInfoPopover"/);
+  assert.match(html, /id="previousBalanceInfoPopover"[\s\S]*?nasce desticada porque movimento fora do controle/);
+  assert.match(html, /id="previousBalanceInfoPopover"[\s\S]*?pré-selecionado como ponto de partida editável/);
+  assert.match(html, /<small id="previousBalanceState">Não utilizado<\/small>/);
+  /* ⓘ fora do label da caixa: clicar nele não tica/destica. */
+  const mainLabel = html.slice(html.indexOf('class="previous-balance-main"'), html.indexOf('aria-controls="previousBalanceInfoPopover"'));
+  assert.ok(mainLabel.indexOf("</label>") > -1 && mainLabel.indexOf("</label>") < mainLabel.indexOf("data-info-help-button"));
+  /* Painel no fluxo: abre inteiro, sem posição absoluta sobre filtros. */
+  assert.match(css, /\.info-help-popover \{[^}]*display: grid;/s);
+  assert.doesNotMatch(css, /\.info-help-popover \{[^}]*position: absolute/s);
+  assert.match(css, /\.info-help-button \{[^}]*border: 1\.5px solid var\(--blue\);[^}]*background: var\(--blue-pale\);[^}]*color: var\(--blue-badge-text\);/s);
+  assert.match(app, /closest\("\[data-info-help-button\]"\)/);
+  assert.match(app, /aria-expanded/);
+});
+
+test("ⓘ em todo o levantamento: explicação adicional fora da tela", () => {
+  /* Nenhuma descrição explicativa ocupando a tela. */
+  assert.doesNotMatch(html, /class="panel-description"/);
+  assert.doesNotMatch(html, /class="settings-section-description"/);
+  assert.doesNotMatch(indexHtml, /class="settings-section-description"/);
+  assert.doesNotMatch(html, /class="subtitle"/);
+  /* Cada título com seu ⓘ no fim e painel próprio. */
+  for (const id of ["pageInfoPopover","periodInfoPopover","companiesInfoPopover",
+    "receiptsInfoPopover","historyInfoPopover","settingsCompaniesInfoPopover",
+    "statusConfigInfoPopover","methodsConfigInfoPopover","backupInfoPopover",
+    "pdfInfoPopover","newPaymentInfoPopover","barcodeInfoPopover",
+    "balanceInfoPopover","previousBalanceInfoPopover"]) {
+    assert.match(html, new RegExp(`aria-controls="${id}"`), id);
+    assert.match(html, new RegExp(`id="${id}"`), id);
+  }
+  assert.match(indexHtml, /aria-controls="passwordsInfoPopover"/);
+  assert.match(indexHtml, /id="passwordsInfoPopover"/);
+  /* Remessa/retorno no mesmo padrão ⓘ. */
+  assert.match(html, /class="info-help-button" id="returnHelpButton"[^>]*>i<\/button>/);
+  /* Alerta e instrução de ação continuam visíveis. */
+  assert.match(html, /class="backup-warning"/);
+  assert.match(html, /class="import-warning"/);
+  assert.match(html, /Copie o print, clique na caixa abaixo e use Ctrl\+V/);
+  assert.match(html, /Cole o código ou envie a imagem do boleto\./);
 });
