@@ -144,46 +144,236 @@
     return Number.isNaN(ms) ? null : ms;
   }
 
-  /* Semanas juntas ou separadas (pedido do Thiago, 22/12/2026): ao
-     abrir outra semana estando numa semana, ele escolhe Juntos (um
-     levantamento só, lançamentos das duas semanas compartilhando o
-     saldo de cima) ou Separados (cada semana seu relatório; sem
-     saldo atualizado próprio, a sobra da semana anterior entra
-     pré-aplicada como saldo inicial, editável e rotulada — nunca
-     parecendo saldo atualizado no banco). Saldo atualizado de
-     verdade (com carimbo) sempre manda: a pré-aplicação não volta
-     por cima dele, nem ao reabrir. */
-  const PRE_APPLIED_BALANCE_LABEL = "Pré-aplicado da semana anterior — confira/atualize";
+  /* Saldo anterior só com o tique dele (pedido do Thiago,
+     23/12/2026): a caixa "Utilizar saldo anterior" nasce DESTICADA,
+     porque às vezes entra/sai dinheiro fora do controle e o saldo
+     calculado da semana anterior não bate com o banco — ele digita
+     o saldo real manualmente, sem o anterior sobrescrever ao
+     recalcular, salvar ou recarregar. Só quando ele tica é que a
+     sobra da semana anterior é pré-selecionada como saldo inicial,
+     como ponto de partida editável: editar depois do tique NÃO
+     destica nem volta sozinho ao valor anterior. O valor do saldo
+     anterior disponível fica gravado à parte
+     (previousBalanceCents/previousBalanceFromWeekKey) para aparecer
+     ao lado da caixa para conferência, mesmo desticado.
+     Pré-aplicação antiga automática (PRs #40/#41), sem tique
+     gravado, não entra mais: vira só saldo anterior disponível. */
+  const PRE_APPLIED_BALANCE_LABEL = "Saldo anterior utilizado — confira/atualize";
+  const PRE_APPLIED_ADJUSTED_BALANCE_LABEL =
+    "Saldo anterior utilizado e ajustado — confira/atualize";
+  const PREVIOUS_BALANCE_NOT_USED_LABEL = "Saldo anterior não utilizado";
 
+  function previousBalanceCandidate(company) {
+    if (!company) return null;
+    if (Number.isSafeInteger(company.previousBalanceCents) &&
+        isValidISODate(company.previousBalanceFromWeekKey)) {
+      return {
+        cents: company.previousBalanceCents,
+        fromWeekKey: weekRangeForISODate(company.previousBalanceFromWeekKey).startDate
+      };
+    }
+    if (isValidISODate(company.balancePreAppliedFromWeekKey)) {
+      return {
+        cents: Number.isSafeInteger(company.balancePreAppliedCents)
+          ? company.balancePreAppliedCents : balanceCentsOf(company),
+        fromWeekKey: weekRangeForISODate(company.balancePreAppliedFromWeekKey).startDate
+      };
+    }
+    return null;
+  }
+
+  function setPreviousBalanceCandidate(company, cents, fromWeekKey) {
+    if (!company || !Number.isSafeInteger(cents) || !isValidISODate(fromWeekKey)) {
+      return null;
+    }
+    company.previousBalanceCents = cents;
+    company.previousBalanceFromWeekKey =
+      weekRangeForISODate(fromWeekKey).startDate;
+    return previousBalanceCandidate(company);
+  }
+
+  function usesPreviousBalance(company) {
+    return Boolean(company) && company.usePreviousBalance === true &&
+      isValidISODate(company.balancePreAppliedFromWeekKey);
+  }
+
+  /* Saldo inicial vindo do anterior só existe com o tique dele.
+     Editar depois do tique mantém o tique (e pode gravar carimbo de
+     atualização do valor real ajustado), por isso o carimbo não
+     apaga a origem aqui. */
   function isPreAppliedBalance(company) {
-    return Boolean(company) &&
-      isValidISODate(company.balancePreAppliedFromWeekKey) &&
-      balanceUpdatedAtMs(company) === null;
+    return usesPreviousBalance(company);
+  }
+
+  function previousBalanceWasAdjusted(company) {
+    if (!usesPreviousBalance(company)) return false;
+    const candidate = previousBalanceCandidate(company);
+    return Boolean(candidate) && balanceCentsOf(company) !== candidate.cents;
   }
 
   function balanceOriginLabel(company) {
-    return isPreAppliedBalance(company) ? PRE_APPLIED_BALANCE_LABEL : "";
+    if (!usesPreviousBalance(company)) return "";
+    return previousBalanceWasAdjusted(company)
+      ? PRE_APPLIED_ADJUSTED_BALANCE_LABEL : PRE_APPLIED_BALANCE_LABEL;
+  }
+
+  function previousBalanceChoiceLabel(company) {
+    if (usesPreviousBalance(company)) return balanceOriginLabel(company);
+    return previousBalanceCandidate(company)
+      ? PREVIOUS_BALANCE_NOT_USED_LABEL : "";
   }
 
   function clearPreAppliedBalance(company) {
     if (!company) return company;
     delete company.balancePreAppliedFromWeekKey;
     delete company.balancePreAppliedCents;
+    company.usePreviousBalance = false;
     return company;
   }
 
-  /* Atualizar o saldo (digitar o saldo do banco, ou saldo confirmado
-     vindo do gestão) grava o carimbo e apaga a pré-aplicação: o
-     atualizado manda e ela não volta por cima. */
-  function markBalanceUpdated(company, cents, updatedAtISO) {
+  function clearBalanceBeforePrevious(company) {
     if (!company) return company;
+    delete company.balanceBeforePreviousCents;
+    delete company.balanceBeforePreviousUpdatedAt;
+    delete company.balanceBeforePreviousUpdatedAtISO;
+    return company;
+  }
+
+  /* Normaliza o estado gravado: pré-aplicação automática antiga,
+     sem tique, sai do saldo e fica só como valor disponível ao lado
+     da caixa. Se ele já tinha editado aquele valor na mão, o valor
+     editado fica como saldo informado — nada dele é apagado. */
+  function normalizePreviousBalanceChoice(company) {
+    if (!company) return company;
+    const candidate = previousBalanceCandidate(company);
+    if (candidate) {
+      setPreviousBalanceCandidate(company, candidate.cents, candidate.fromWeekKey);
+    }
+    if (company.usePreviousBalance === true) {
+      if (candidate) {
+        company.balancePreAppliedFromWeekKey = candidate.fromWeekKey;
+        company.balancePreAppliedCents = candidate.cents;
+      } else {
+        company.usePreviousBalance = false;
+        delete company.balancePreAppliedFromWeekKey;
+        delete company.balancePreAppliedCents;
+        clearBalanceBeforePrevious(company);
+      }
+      return company;
+    }
+    if (company.usePreviousBalance === false ||
+        isValidISODate(company.balancePreAppliedFromWeekKey)) {
+      company.usePreviousBalance = false;
+    } else {
+      delete company.usePreviousBalance;
+    }
+    if (isValidISODate(company.balancePreAppliedFromWeekKey)) {
+      const appliedCents = Number.isSafeInteger(company.balancePreAppliedCents)
+        ? company.balancePreAppliedCents : balanceCentsOf(company);
+      if (balanceCentsOf(company) === appliedCents &&
+          balanceUpdatedAtMs(company) === null) {
+        company.balanceCents = 0;
+        company.balance = 0;
+      }
+      delete company.balancePreAppliedFromWeekKey;
+      delete company.balancePreAppliedCents;
+      clearBalanceBeforePrevious(company);
+    }
+    return company;
+  }
+
+  /* Ticar/desticar a caixa. Ticar pré-seleciona o saldo anterior
+     como ponto de partida editável, guardando o saldo que estava
+     no campo para desticar sem ajuste devolver o que estava lá.
+     Desticar sem ter ajustado remove o anterior; desticar depois
+     de ajustar mantém o valor real digitado, só deixa de ser
+     "saldo anterior utilizado". */
+  function setUsePreviousBalance(company, use, candidateInput) {
+    if (!company) return { applied: false, reason: "no-company", cents: 0 };
+    normalizePreviousBalanceChoice(company);
+    if (candidateInput && Number.isSafeInteger(candidateInput.cents) &&
+        isValidISODate(candidateInput.fromWeekKey)) {
+      setPreviousBalanceCandidate(
+        company, candidateInput.cents, candidateInput.fromWeekKey);
+    }
+    const candidate = previousBalanceCandidate(company);
+    if (!use) {
+      const wasUsing = usesPreviousBalance(company);
+      const adjusted = previousBalanceWasAdjusted(company);
+      company.usePreviousBalance = false;
+      delete company.balancePreAppliedFromWeekKey;
+      delete company.balancePreAppliedCents;
+      if (wasUsing && !adjusted) {
+        const restoreCents = Number.isSafeInteger(company.balanceBeforePreviousCents)
+          ? company.balanceBeforePreviousCents : 0;
+        company.balanceCents = restoreCents;
+        company.balance = restoreCents / 100;
+        if (company.balanceBeforePreviousUpdatedAt) {
+          company.balanceUpdatedAt = company.balanceBeforePreviousUpdatedAt;
+        } else delete company.balanceUpdatedAt;
+        if (company.balanceBeforePreviousUpdatedAtISO) {
+          company.balanceUpdatedAtISO = company.balanceBeforePreviousUpdatedAtISO;
+        } else delete company.balanceUpdatedAtISO;
+      }
+      clearBalanceBeforePrevious(company);
+      return {
+        applied: false,
+        reason: wasUsing ? (adjusted ? "unused-adjusted-kept" : "unused") : "already-unused",
+        cents: balanceCentsOf(company),
+        availableCents: candidate ? candidate.cents : null,
+        fromWeekKey: candidate ? candidate.fromWeekKey : null
+      };
+    }
+    if (!candidate) {
+      company.usePreviousBalance = false;
+      return {
+        applied: false, reason: "no-previous-balance",
+        cents: balanceCentsOf(company), availableCents: null, fromWeekKey: null
+      };
+    }
+    if (!usesPreviousBalance(company)) {
+      company.balanceBeforePreviousCents = balanceCentsOf(company);
+      if (company.balanceUpdatedAt) {
+        company.balanceBeforePreviousUpdatedAt = company.balanceUpdatedAt;
+      } else delete company.balanceBeforePreviousUpdatedAt;
+      if (company.balanceUpdatedAtISO) {
+        company.balanceBeforePreviousUpdatedAtISO = company.balanceUpdatedAtISO;
+      } else delete company.balanceBeforePreviousUpdatedAtISO;
+    }
+    company.usePreviousBalance = true;
+    company.balanceCents = candidate.cents;
+    company.balance = candidate.cents / 100;
+    company.balancePreAppliedFromWeekKey = candidate.fromWeekKey;
+    company.balancePreAppliedCents = candidate.cents;
+    /* Pré-seleção não é saldo atualizado no banco: sem carimbo até
+       ele editar/confirmar o valor real. */
+    delete company.balanceUpdatedAt;
+    delete company.balanceUpdatedAtISO;
+    return {
+      applied: true, reason: "previous-balance-selected",
+      cents: candidate.cents, availableCents: candidate.cents,
+      fromWeekKey: candidate.fromWeekKey
+    };
+  }
+
+  /* Atualizar o saldo (digitar o saldo real do banco, ou saldo
+     confirmado vindo do gestão) grava o carimbo. Desticado, o
+     anterior nunca volta por cima. Tocado depois do tique, o
+     ajuste mantém o tique: preservePreviousChoice guarda a origem
+     e o valor anterior disponível para conferência. */
+  function markBalanceUpdated(company, cents, updatedAtISO, options) {
+    if (!company) return company;
+    const opts = options || {};
     const value = Number.isSafeInteger(cents) ? cents : centsFromValue(cents);
     company.balanceCents = value;
     company.balance = value / 100;
     const iso = typeof updatedAtISO === "string" && !Number.isNaN(Date.parse(updatedAtISO))
       ? new Date(updatedAtISO).toISOString() : new Date().toISOString();
     company.balanceUpdatedAtISO = iso;
-    clearPreAppliedBalance(company);
+    if (!(opts.preservePreviousChoice === true && usesPreviousBalance(company))) {
+      clearPreAppliedBalance(company);
+      clearBalanceBeforePrevious(company);
+    }
     return company;
   }
 
@@ -576,12 +766,12 @@
      por semana, sem card junto lá embaixo (retorno do Thiago,
      22/12/2026). Na divisão do conjunto junto, a primeira semana
      fica com o saldo compartilhado e cada semana seguinte nasce
-     com o saldo inicial pré-selecionado: a sobra que ficou para
-     ela (saldo compartilhado menos os abertos das semanas
-     anteriores do conjunto; pago já debitado não subtrai de novo,
-     recebimento previsto não entra), rotulado pré-aplicado e
-     editável — atualizar o saldo daquela semana depois vence a
-     pré-seleção. Semanas separadas atravessando o período mantêm
+     DESTICADA: a sobra que ficou para ela (saldo compartilhado
+     menos os abertos das semanas anteriores do conjunto; pago já
+     debitado não subtrai de novo, recebimento previsto não entra)
+     fica só como saldo anterior disponível ao lado da caixa, sem
+     entrar no saldo inicial até ele ticar naquela semana.
+     Semanas separadas atravessando o período mantêm
      o comportamento de sempre (saldo informado acompanha cada
      semana). Período de cada empresa é recortado para a semana e
      marcado manual quando há divisão, para abrir sem o automático
@@ -676,24 +866,28 @@
         next.startDate = segment.startDate;
         next.endDate = segment.endDate;
         if (multiWeek) next.periodManual = true;
-        if (joined && segmentIndex > 0) {
-          /* Saldo inicial da semana seguinte pré-selecionado: a
-             sobra que ficou para ela depois das semanas anteriores
-             do conjunto. Sem carimbo de atualização e rotulado —
-             nunca parece saldo atualizado no banco. */
+        normalizePreviousBalanceChoice(next);
+        if (segmentIndex > 0 && (joined || usesPreviousBalance(next))) {
+          /* Semana seguinte nasce desticada: a sobra que ficou
+             para ela é só o valor disponível ao lado da caixa
+             "Utilizar saldo anterior". Sem o tique dele naquela
+             semana, o saldo inicial fica zerado para ele digitar
+             o saldo real do banco. */
           const previousCompany = clone(company);
+          normalizePreviousBalanceChoice(previousCompany);
           previousCompany.payments = ((company && company.payments) || [])
             .filter((item) => !isValidISODate(item && item.dueDate) ||
               weekRangeForISODate(item.dueDate).startDate < monday)
             .map(clone);
           previousCompany.receipts = [];
           const leftover = companySummary(previousCompany, kindOf, null).afterOpenCents;
-          next.balanceCents = leftover;
-          next.balance = leftover / 100;
+          next.balanceCents = 0;
+          next.balance = 0;
           delete next.balanceUpdatedAt;
           delete next.balanceUpdatedAtISO;
-          next.balancePreAppliedFromWeekKey = mondays[segmentIndex - 1];
-          next.balancePreAppliedCents = leftover;
+          clearPreAppliedBalance(next);
+          clearBalanceBeforePrevious(next);
+          setPreviousBalanceCandidate(next, leftover, mondays[segmentIndex - 1]);
         }
         return next;
       });
@@ -863,22 +1057,18 @@
       const mergedCompany = matchCompanyForMerge(
         merged.companies || [], targetCompany, targetCompanies.length, currentCompanyCount);
       if (!mergedCompany) return;
+      normalizePreviousBalanceChoice(mergedCompany);
+      normalizePreviousBalanceChoice(targetCompany);
       const topHasBalance = balanceUpdatedAtMs(mergedCompany) !== null ||
         balanceCentsOf(mergedCompany) !== 0 || isPreAppliedBalance(mergedCompany);
       const targetHasBalance = balanceUpdatedAtMs(targetCompany) !== null ||
         balanceCentsOf(targetCompany) !== 0 || isPreAppliedBalance(targetCompany);
       if (!topHasBalance && targetHasBalance) {
-        mergedCompany.balanceCents = balanceCentsOf(targetCompany);
-        mergedCompany.balance = mergedCompany.balanceCents / 100;
-        if (targetCompany.balanceUpdatedAt) mergedCompany.balanceUpdatedAt = targetCompany.balanceUpdatedAt;
-        else delete mergedCompany.balanceUpdatedAt;
-        if (targetCompany.balanceUpdatedAtISO) {
-          mergedCompany.balanceUpdatedAtISO = targetCompany.balanceUpdatedAtISO;
-        } else delete mergedCompany.balanceUpdatedAtISO;
-        if (isPreAppliedBalance(targetCompany)) {
-          mergedCompany.balancePreAppliedFromWeekKey = targetCompany.balancePreAppliedFromWeekKey;
-          mergedCompany.balancePreAppliedCents = balanceCentsOf(targetCompany);
-        } else clearPreAppliedBalance(mergedCompany);
+        copyCompanyBalanceFields(mergedCompany, targetCompany);
+      } else if (!previousBalanceCandidate(mergedCompany) &&
+          previousBalanceCandidate(targetCompany)) {
+        const candidate = previousBalanceCandidate(targetCompany);
+        setPreviousBalanceCandidate(mergedCompany, candidate.cents, candidate.fromWeekKey);
       }
     });
     merged.weeksMode = "juntas";
@@ -916,61 +1106,89 @@
     return { cents: summary.afterOpenCents, company: previousCompany, summary };
   }
 
-  /* Separados: cada semana seu relatório. Empresa sem saldo
-     atualizado próprio (e sem saldo informado) recebe a sobra da
-     semana anterior pré-aplicada como saldo inicial — editável,
-     rotulada, sem carimbo de atualização. Com saldo atualizado
-     próprio, ele manda e a pré-aplicação não volta por cima.
-     Saldo informado sem carimbo (legado) também não é sobrescrito
-     em silêncio. Pré-aplicação já existente, ainda sem atualização,
-     é conferida de novo contra a sobra atual da semana anterior. */
+  /* Separados: cada semana seu relatório. A sobra da semana
+     anterior é calculada e fica disponível ao lado da caixa
+     "Utilizar saldo anterior", mas NÃO entra sozinha: a caixa
+     nasce desticada e ele digita o saldo real do banco, porque
+     movimento fora do controle pode fazer o calculado não bater.
+     Só escolha já ticada e salva naquela semana pré-seleciona o
+     anterior; se ele ajustou depois do tique, o ajuste fica e só
+     o valor disponível é conferido de novo. Saldo atualizado ou
+     informado desticado nunca é sobrescrito aqui. */
+  function preparePreviousBalance(company, previousReport, statusKind, companyCount) {
+    if (!company) {
+      return { applied: false, reason: "no-company", cents: 0, availableCents: null };
+    }
+    normalizePreviousBalanceChoice(company);
+    const leftover = previousWeekLeftover(
+      previousReport, company, statusKind, companyCount || 1);
+    if (!leftover) {
+      const candidate = previousBalanceCandidate(company);
+      return {
+        applied: usesPreviousBalance(company),
+        reason: candidate ? "previous-balance-kept" : "no-previous-week",
+        cents: balanceCentsOf(company),
+        availableCents: candidate ? candidate.cents : null,
+        fromWeekKey: candidate ? candidate.fromWeekKey : null
+      };
+    }
+    const fromWeekKey = reportWeekKeysOf(previousReport).slice(-1)[0] || null;
+    const wasUsing = usesPreviousBalance(company);
+    const wasAdjusted = previousBalanceWasAdjusted(company);
+    setPreviousBalanceCandidate(company, leftover.cents, fromWeekKey);
+    if (wasUsing && !wasAdjusted) {
+      company.balanceCents = leftover.cents;
+      company.balance = leftover.cents / 100;
+      company.balancePreAppliedFromWeekKey = fromWeekKey;
+      company.balancePreAppliedCents = leftover.cents;
+      delete company.balanceUpdatedAt;
+      delete company.balanceUpdatedAtISO;
+      return {
+        applied: true, reason: "previous-balance-selected",
+        cents: leftover.cents, availableCents: leftover.cents, fromWeekKey
+      };
+    }
+    if (wasUsing && wasAdjusted) {
+      company.balancePreAppliedFromWeekKey = fromWeekKey;
+      company.balancePreAppliedCents = leftover.cents;
+      return {
+        applied: true, reason: "previous-balance-adjusted-kept",
+        cents: balanceCentsOf(company), availableCents: leftover.cents, fromWeekKey
+      };
+    }
+    company.usePreviousBalance = false;
+    delete company.balancePreAppliedFromWeekKey;
+    delete company.balancePreAppliedCents;
+    clearBalanceBeforePrevious(company);
+    return {
+      applied: false,
+      reason: balanceUpdatedAtMs(company) !== null
+        ? "updated-own-balance"
+        : balanceCentsOf(company) !== 0
+          ? "balance-already-informed" : "previous-balance-not-used",
+      cents: balanceCentsOf(company),
+      availableCents: leftover.cents,
+      fromWeekKey
+    };
+  }
+
   function applySeparateWeekBalance(targetReport, previousReport, statusKind) {
     const report = JSON.parse(JSON.stringify(targetReport || {}));
     if (!Array.isArray(report.companies)) report.companies = [];
-    const decisions = report.companies.map((company, companyIndex) => {
-      if (balanceUpdatedAtMs(company) !== null) {
-        clearPreAppliedBalance(company);
-        return { companyIndex, applied: false, reason: "updated-own-balance", cents: balanceCentsOf(company) };
-      }
-      const alreadyPreApplied = isPreAppliedBalance(company);
-      if (!alreadyPreApplied && balanceCentsOf(company) !== 0) {
-        return { companyIndex, applied: false, reason: "balance-already-informed", cents: balanceCentsOf(company) };
-      }
-      const leftover = previousWeekLeftover(
-        previousReport, company, statusKind, report.companies.length);
-      if (!leftover) {
-        return {
-          companyIndex,
-          applied: false,
-          reason: alreadyPreApplied ? "preapplied-kept" : "no-previous-week",
-          cents: balanceCentsOf(company)
-        };
-      }
-      const fromWeekKey = reportWeekKeysOf(previousReport).slice(-1)[0] || null;
-      company.balanceCents = leftover.cents;
-      company.balance = leftover.cents / 100;
-      delete company.balanceUpdatedAt;
-      delete company.balanceUpdatedAtISO;
-      if (fromWeekKey) company.balancePreAppliedFromWeekKey = fromWeekKey;
-      company.balancePreAppliedCents = leftover.cents;
-      return {
-        companyIndex,
-        applied: true,
-        reason: alreadyPreApplied ? "preapplied-refreshed" : "preapplied",
-        cents: leftover.cents,
-        fromWeekKey
-      };
-    });
+    const decisions = report.companies.map((company, companyIndex) => ({
+      companyIndex,
+      ...preparePreviousBalance(
+        company, previousReport, statusKind, report.companies.length)
+    }));
     return { report, decisions };
   }
 
   /* Uma semana sozinha a partir de um conjunto junto (abrir aquela
      semana separada pelo período): só os itens dela, sem o saldo
      compartilhado. Na primeira semana, o saldo do conjunto é o
-     saldo dela; da segunda em diante, com statusKind, o saldo
-     inicial já nasce pré-selecionado com a sobra que ficou para
-     ela (rotulado pré-aplicado, editável). Sem statusKind, quem
-     chama pré-aplica com applySeparateWeekBalance. */
+     saldo dela; da segunda em diante, a caixa nasce desticada e a
+     sobra fica só disponível para conferência. Sem statusKind,
+     quem chama prepara com applySeparateWeekBalance. */
   function extractWeekReport(report, weekKey, statusKind) {
     if (!report || !isValidISODate(weekKey)) return null;
     const monday = weekRangeForISODate(weekKey).startDate;
@@ -994,12 +1212,16 @@
       next.startDate = monday;
       next.endDate = friday;
       next.periodManual = true;
+      normalizePreviousBalanceChoice(next);
       if (keys[0] !== monday) {
         next.balanceCents = 0;
         next.balance = 0;
         delete next.balanceUpdatedAt;
         delete next.balanceUpdatedAtISO;
         clearPreAppliedBalance(next);
+        clearBalanceBeforePrevious(next);
+        delete next.previousBalanceCents;
+        delete next.previousBalanceFromWeekKey;
       }
       return next;
     });
@@ -1208,6 +1430,7 @@
   function mergeReportItems(base, source) {
     const merged = JSON.parse(JSON.stringify(base || {}));
     if (!Array.isArray(merged.companies)) merged.companies = [];
+    merged.companies.forEach(normalizePreviousBalanceChoice);
     const baseCompanyCount = merged.companies.length;
     const sourceCompanies = (source && source.companies) || [];
     let contributed = false;
@@ -1216,6 +1439,7 @@
         merged.companies, company, sourceCompanies.length, baseCompanyCount);
       if (!target) {
         const appended = JSON.parse(JSON.stringify(company));
+        normalizePreviousBalanceChoice(appended);
         expandCompanyPeriodToItems(appended);
         merged.companies.push(appended);
         if (reportItemCount({ companies: [company] }) > 0 ||
@@ -1304,6 +1528,16 @@
   function consolidateDuplicateWeekReports(input) {
     const reports = JSON.parse(JSON.stringify(Array.isArray(input) ? input : []));
     let changed = false;
+    reports.forEach((report) => {
+      (report.companies || []).forEach((company) => {
+        const before = JSON.stringify(company);
+        normalizePreviousBalanceChoice(company);
+        if (JSON.stringify(company) !== before) {
+          changed = true;
+          delete report.frozenTotals;
+        }
+      });
+    });
     const additions = [];
     let nextId = reports.reduce((max, report) =>
       Math.max(max, Number.isSafeInteger(report.id) ? report.id : 0), 0) + 1;
@@ -1375,15 +1609,18 @@
         const result = mergeReportItems(merged, latest);
         merged = result.report;
         if (result.contributed) contributed = true;
-        /* Saldo atualizado próprio da semana manda sobre sobra
-           pré-aplicada, mesmo se o card pré-aplicado é mais novo. */
+        /* Saldo atualizado próprio da semana manda sobre o
+           anterior ticado sem ajuste, mesmo se o card ticado é
+           mais novo. */
         const balancesBefore = JSON.stringify((merged.companies || [])
           .map((company) => [company.balanceCents, company.balanceUpdatedAtISO,
-            company.balancePreAppliedFromWeekKey]));
+            company.usePreviousBalance, company.balancePreAppliedFromWeekKey,
+            company.previousBalanceCents]));
         preserveUpdatedOwnBalances(merged, latest);
         if (JSON.stringify((merged.companies || [])
             .map((company) => [company.balanceCents, company.balanceUpdatedAtISO,
-              company.balancePreAppliedFromWeekKey])) !== balancesBefore) {
+              company.usePreviousBalance, company.balancePreAppliedFromWeekKey,
+              company.previousBalanceCents])) !== balancesBefore) {
           contributed = true;
         }
       });
@@ -1456,43 +1693,110 @@
     return { reports: [...additions, ...reports], changed };
   }
 
-  /* Campos de saldo de uma empresa (valor, carimbo e pré-aplicação
-     andam juntos: nunca misturar valor de um com carimbo de outro). */
+  /* Campos de saldo de uma empresa (valor, carimbo, tique do
+     saldo anterior e valor disponível andam juntos: nunca misturar
+     valor de um com escolha de outro). */
   function copyCompanyBalanceFields(target, source) {
-    target.balanceCents = balanceCentsOf(source || {});
+    const sourceCompany = JSON.parse(JSON.stringify(source || {}));
+    normalizePreviousBalanceChoice(sourceCompany);
+    target.balanceCents = balanceCentsOf(sourceCompany);
     target.balance = target.balanceCents / 100;
-    if (source && source.balanceUpdatedAt) target.balanceUpdatedAt = source.balanceUpdatedAt;
+    if (sourceCompany.balanceUpdatedAt) target.balanceUpdatedAt = sourceCompany.balanceUpdatedAt;
     else delete target.balanceUpdatedAt;
-    if (source && source.balanceUpdatedAtISO) target.balanceUpdatedAtISO = source.balanceUpdatedAtISO;
-    else delete target.balanceUpdatedAtISO;
-    if (isPreAppliedBalance(source)) {
-      target.balancePreAppliedFromWeekKey = source.balancePreAppliedFromWeekKey;
-      target.balancePreAppliedCents = Number.isSafeInteger(source.balancePreAppliedCents)
-        ? source.balancePreAppliedCents : target.balanceCents;
+    if (sourceCompany.balanceUpdatedAtISO) {
+      target.balanceUpdatedAtISO = sourceCompany.balanceUpdatedAtISO;
+    } else delete target.balanceUpdatedAtISO;
+    target.usePreviousBalance = sourceCompany.usePreviousBalance === true;
+    const candidate = previousBalanceCandidate(sourceCompany);
+    if (candidate) {
+      setPreviousBalanceCandidate(target, candidate.cents, candidate.fromWeekKey);
     } else {
-      clearPreAppliedBalance(target);
+      delete target.previousBalanceCents;
+      delete target.previousBalanceFromWeekKey;
+    }
+    if (isPreAppliedBalance(sourceCompany)) {
+      target.balancePreAppliedFromWeekKey = sourceCompany.balancePreAppliedFromWeekKey;
+      target.balancePreAppliedCents = Number.isSafeInteger(sourceCompany.balancePreAppliedCents)
+        ? sourceCompany.balancePreAppliedCents : candidate.cents;
+    } else {
+      delete target.balancePreAppliedFromWeekKey;
+      delete target.balancePreAppliedCents;
+      target.usePreviousBalance = false;
+    }
+    if (Number.isSafeInteger(sourceCompany.balanceBeforePreviousCents)) {
+      target.balanceBeforePreviousCents = sourceCompany.balanceBeforePreviousCents;
+      if (sourceCompany.balanceBeforePreviousUpdatedAt) {
+        target.balanceBeforePreviousUpdatedAt =
+          sourceCompany.balanceBeforePreviousUpdatedAt;
+      } else delete target.balanceBeforePreviousUpdatedAt;
+      if (sourceCompany.balanceBeforePreviousUpdatedAtISO) {
+        target.balanceBeforePreviousUpdatedAtISO =
+          sourceCompany.balanceBeforePreviousUpdatedAtISO;
+      } else delete target.balanceBeforePreviousUpdatedAtISO;
+    } else {
+      clearBalanceBeforePrevious(target);
     }
     return target;
   }
 
-  /* Saldo atualizado próprio da semana manda sobre a pré-seleção:
-     ao gravar embaixo o segmento separado de um conjunto junto,
-     empresa cujo card daquela semana já tem saldo atualizado (ele
-     atualizou aquela semana) mantém o atualizado — a sobra
-     pré-aplicada não volta por cima ao reabrir. */
+  /* Saldo atualizado próprio da semana manda sobre o anterior
+     ticado sem ajuste: ao gravar embaixo o segmento separado de
+     um conjunto junto, empresa cujo card daquela semana já tem
+     saldo atualizado desticado mantém o atualizado. Ajuste feito
+     depois do tique é valor real digitado e não é apagado aqui. */
   function preserveUpdatedOwnBalances(mergedReport, existingReport) {
     if (!mergedReport || !existingReport) return mergedReport;
     const existingCompanies = existingReport.companies || [];
     (mergedReport.companies || []).forEach((company) => {
-      if (!isPreAppliedBalance(company)) return;
+      normalizePreviousBalanceChoice(company);
+      if (!isPreAppliedBalance(company) || previousBalanceWasAdjusted(company)) return;
       const existing = matchCompanyForMerge(
         existingCompanies, company,
         (mergedReport.companies || []).length, existingCompanies.length);
-      if (existing && balanceUpdatedAtMs(existing) !== null) {
+      if (existing) normalizePreviousBalanceChoice(existing);
+      if (existing && balanceUpdatedAtMs(existing) !== null &&
+          !usesPreviousBalance(existing)) {
         copyCompanyBalanceFields(company, existing);
       }
     });
     return mergedReport;
+  }
+
+  /* Ao salvar separado por semana, a segunda semana em diante
+     nasce desticada no segmento. Se o card daquela semana já tinha
+     escolha dele — tique, ajuste depois do tique, saldo atualizado
+     ou saldo informado desticado — ela é preservada, só conferindo
+     o valor anterior disponível contra a sobra atual. */
+  function preservePreviousBalanceChoices(segmentReport, existingReport) {
+    if (!segmentReport || !existingReport) return segmentReport;
+    const existingCompanies = existingReport.companies || [];
+    (segmentReport.companies || []).forEach((company) => {
+      normalizePreviousBalanceChoice(company);
+      const existing = matchCompanyForMerge(
+        existingCompanies, company,
+        (segmentReport.companies || []).length, existingCompanies.length);
+      if (!existing) return;
+      normalizePreviousBalanceChoice(existing);
+      const candidate = previousBalanceCandidate(company);
+      const existingHasChoice = usesPreviousBalance(existing) ||
+        balanceUpdatedAtMs(existing) !== null || balanceCentsOf(existing) !== 0;
+      if (!existingHasChoice) return;
+      copyCompanyBalanceFields(company, existing);
+      if (candidate) {
+        setPreviousBalanceCandidate(company, candidate.cents, candidate.fromWeekKey);
+        if (usesPreviousBalance(company)) {
+          company.balancePreAppliedFromWeekKey = candidate.fromWeekKey;
+          company.balancePreAppliedCents = candidate.cents;
+          if (!previousBalanceWasAdjusted(company)) {
+            company.balanceCents = candidate.cents;
+            company.balance = candidate.cents / 100;
+            delete company.balanceUpdatedAt;
+            delete company.balanceUpdatedAtISO;
+          }
+        }
+      }
+    });
+    return segmentReport;
   }
 
   /* Card junto já salvo (PR #40) se separa por semana embaixo ao
@@ -1501,9 +1805,9 @@
      original que a junção tinha tirado da lista, que volta para a
      lista com os itens unidos — e o card junto sai da lista
      (continua no histórico/backup como substituído). Da segunda
-     semana em diante o saldo inicial pré-seleciona a sobra que
-     ficou para ela, rotulado pré-aplicado, salvo saldo atualizado
-     próprio mais novo daquela semana, que manda. Cópia preservada
+     semana em diante a caixa nasce desticada, com a sobra só
+     disponível para conferência; escolha já salva naquela semana
+     é preservada. Cópia preservada
      ao apagar em cima continua preservada embaixo, por semana.
      Idempotente: sem card junto visível, nada muda. */
   function separateJoinedReportsBelow(input, statusKind) {
@@ -1602,12 +1906,10 @@
         if (anyPreserved || existing.preservedBeforeTopDeletion === true) {
           merged.preservedBeforeTopDeletion = true;
         }
-        /* Saldo por empresa: o do segmento separado (primeira
-           semana = compartilhado; seguintes = sobra pré-aplicada)
-           manda, salvo saldo atualizado próprio da semana que não
-           foi o card juntado, ou saldo informado mais novo que o
-           card junto — atualizado manda e a pré-seleção não volta
-           por cima dele. */
+        /* Saldo por empresa: primeira semana = compartilhado,
+           salvo saldo atualizado/informado próprio mais novo;
+           seguintes nascem desticadas no segmento, preservando
+           tique, ajuste ou saldo real já salvos naquela semana. */
         const existingCompanies = existing.companies || [];
         (merged.companies || []).forEach((company) => {
           const segmentCompany = matchCompanyForMerge(
@@ -1617,20 +1919,25 @@
           const existingCompany = matchCompanyForMerge(
             existingCompanies, company,
             (merged.companies || []).length, existingCompanies.length);
+          if (existingCompany) normalizePreviousBalanceChoice(existingCompany);
           const existingUpdated = existingCompany &&
-            balanceUpdatedAtMs(existingCompany) !== null;
+            balanceUpdatedAtMs(existingCompany) !== null &&
+            !usesPreviousBalance(existingCompany);
           const existingNewerInformed = existingCompany &&
             String(existing.savedAt || "") > String(latest.savedAt || "") &&
             (existingUpdated ||
               (balanceCentsOf(existingCompany) !== 0 &&
                 !isPreAppliedBalance(existingCompany)));
-          if (existingCompany && ((existingUpdated && !wasJoinedFrom) ||
+          if (segmentIndex > 0) {
+            copyCompanyBalanceFields(company, segmentCompany);
+          } else if (existingCompany && ((existingUpdated && !wasJoinedFrom) ||
               existingNewerInformed)) {
             copyCompanyBalanceFields(company, existingCompany);
           } else {
             copyCompanyBalanceFields(company, segmentCompany);
           }
         });
+        if (segmentIndex > 0) preservePreviousBalanceChoices(merged, existing);
         Object.keys(existing).forEach((key) => { delete existing[key]; });
         Object.assign(existing, merged);
         changed = true;
@@ -1649,6 +1956,182 @@
     });
 
     return { reports: [...additions, ...reports], changed };
+  }
+
+  /* Botão Salvar/Atualizar/Salvo fiel ao histórico (pedido do
+     Thiago, 23/12/2026): compara os segmentos por semana que o
+     salvamento gravaria com os cards vigentes do histórico.
+     Autosave do rascunho não conta como salvo no histórico;
+     desfazer a alteração até voltar ao gravado volta para Salvo.
+     Metadados de versão/carimbo de cópia não sujam o estado. */
+  const SAVE_STATE_VOLATILE_KEYS = new Set([
+    "id", "rootId", "parentId", "version", "savedAt", "schemaVersion",
+    "splitGroupId", "splitFromId", "weekKey", "frozenTotals", "closedAt",
+    "preservedBeforeTopDeletion", "supersededBySplit",
+    "supersededByConsolidation", "supersededByJoin", "joinedIntoRootId",
+    "_storage", "_reopenedFrom", "_workDateISO", "_reportWeekKey",
+    "_joinedFromReportIds", "_rejectedPayments", "_rejectedReceipts"
+  ]);
+
+  function canonicalSaveValue(value) {
+    if (Array.isArray(value)) return value.map(canonicalSaveValue);
+    if (!value || typeof value !== "object") {
+      return Object.is(value, -0) ? 0 : value;
+    }
+    const out = {};
+    Object.keys(value).sort().forEach((key) => {
+      if (SAVE_STATE_VOLATILE_KEYS.has(key) || value[key] === undefined) return;
+      out[key] = canonicalSaveValue(value[key]);
+    });
+    return out;
+  }
+
+  function canonicalSaveItem(item) {
+    const next = JSON.parse(JSON.stringify(item || {}));
+    if (Number.isSafeInteger(next.amountCents)) {
+      next.amount = next.amountCents / 100;
+    }
+    if (next.supplier !== undefined || next.history !== undefined) {
+      next.description = composeDetail(next.supplier || "", next.history || "");
+    }
+    return canonicalSaveValue(next);
+  }
+
+  function canonicalSaveCompany(company, report) {
+    const next = JSON.parse(JSON.stringify(company || {}));
+    normalizePreviousBalanceChoice(next);
+    next.balanceCents = balanceCentsOf(next);
+    next.balance = next.balanceCents / 100;
+    next.usePreviousBalance = usesPreviousBalance(next);
+    delete next.copiedAtISO;
+    delete next._rejectedPayments;
+    delete next._rejectedReceipts;
+    if (next.periodManual !== true) {
+      delete next.startDate;
+      delete next.endDate;
+      delete next.periodManual;
+    }
+    if (!next.referenceTime && report && report.referenceTime) {
+      next.referenceTime = report.referenceTime;
+    }
+    next.payments = (next.payments || []).map(canonicalSaveItem);
+    next.receipts = (next.receipts || []).map(canonicalSaveItem);
+    return canonicalSaveValue(next);
+  }
+
+  function canonicalSaveReport(report) {
+    const source = report || {};
+    const companies = source.companies || [];
+    let startDate = source.startDate || "";
+    let endDate = source.endDate || "";
+    /* Período automático da abertura (dia atual até sexta) não é
+       alteração do card salvo segunda-sexta. Período manual conta. */
+    if (companies.length &&
+        companies.every((company) => !company || company.periodManual !== true)) {
+      const weekKey = reportWeekKeyOf(source);
+      if (weekKey) {
+        startDate = weekKey;
+        endDate = addDaysISO(weekKey, 4);
+      }
+    }
+    return JSON.stringify(canonicalSaveValue({
+      startDate,
+      endDate,
+      referenceTime: source.referenceTime || "",
+      companies: companies.map((company) =>
+        canonicalSaveCompany(company, source))
+    }));
+  }
+
+  function saveButtonState(draft, historyInput, statusKind) {
+    const base = JSON.parse(JSON.stringify(draft || {}));
+    delete base._storage;
+    delete base._reopenedFrom;
+    delete base._workDateISO;
+    delete base._reportWeekKey;
+    const joinedDraft = isJoinedWeeksReport(base);
+    const joinedFromIds = joinedDraft
+      ? [...new Set([...(base._joinedFromReportIds || []),
+          ...(base.joinedFromReportIds || [])]
+          .filter((id) => id !== null && id !== undefined && id !== "")
+          .map(String))]
+      : [];
+    delete base._joinedFromReportIds;
+    const segments = splitReportByWorkWeek(base, statusKind);
+    const separated = separateJoinedReportsBelow(
+      Array.isArray(historyInput) ? historyInput : [], statusKind);
+    const history = consolidateDuplicateWeekReports(separated.reports).reports;
+    const splitGroupId = segments.length > 1
+      ? (base.splitGroupId || base.rootId || base.id || null)
+      : (base.splitGroupId || null);
+    const anySegmentHasItems = segments.some((segment) =>
+      reportItemCount(segment) > 0);
+    let pending = false;
+    let hasExisting = false;
+    const details = [];
+
+    segments.forEach((segment, segmentIndex) => {
+      delete segment.weeksMode;
+      delete segment.joinedWeekKeys;
+      delete segment.joinedFromReportIds;
+      const byIdentity = segments.length > 1
+        ? (splitGroupId ? history.filter((report) =>
+            String(report.splitGroupId || "") === String(splitGroupId) &&
+            reportWeekKeyOf(report) === segment.weekKey &&
+            !isSupersededReport(report))
+            .sort((a, b) => (b.version || 1) - (a.version || 1) ||
+              String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0] || null : null)
+        : (base.id !== null && base.id !== undefined
+            ? history.find((report) => String(report.id) === String(base.id) &&
+                reportWeekKeyOf(report) === segment.weekKey &&
+                !isSupersededReport(report)) || null
+            : null);
+      const existing = byIdentity || findWeekReportToReuse(history, segment);
+      const foundByWeekReuse = Boolean(existing && !byIdentity);
+      const segmentEmpty = reportItemCount(segment) === 0;
+      if (segmentEmpty && !existing &&
+          ((anySegmentHasItems && segments.length > 1) ||
+           (!anySegmentHasItems && segmentIndex > 0))) {
+        details.push({ weekKey: segment.weekKey || null, pending: false,
+          existingId: null, skipped: true });
+        return;
+      }
+      if (existing) hasExisting = true;
+      if (segmentEmpty && !existing && !reportHasContent(segment)) {
+        pending = true;
+        details.push({ weekKey: segment.weekKey || null, pending: true,
+          existingId: null, skipped: false });
+        return;
+      }
+      let toSave = segment;
+      if (existing && (foundByWeekReuse || segmentEmpty)) {
+        toSave = mergeReportItems(segment, existing).report;
+        delete toSave.weeksMode;
+        delete toSave.joinedWeekKeys;
+        delete toSave.joinedFromReportIds;
+      }
+      if (segmentIndex > 0 && existing) {
+        preservePreviousBalanceChoices(toSave, existing);
+      }
+      if (joinedDraft && existing &&
+          !joinedFromIds.includes(String(existing.id)) &&
+          !joinedFromIds.includes(String(existing.rootId || existing.id))) {
+        preserveUpdatedOwnBalances(toSave, existing);
+      }
+      const segmentPending = !existing ||
+        canonicalSaveReport(existing) !== canonicalSaveReport(toSave);
+      if (segmentPending) pending = true;
+      details.push({ weekKey: segment.weekKey || null,
+        pending: segmentPending,
+        existingId: existing ? existing.id : null, skipped: false });
+    });
+
+    return {
+      state: !pending ? "saved" : hasExisting ? "update" : "save",
+      pending,
+      hasExisting,
+      segments: details
+    };
   }
 
   /* Virada do dia: rascunho de dia anterior é salvo no histórico/backup e a
@@ -1855,6 +2338,7 @@
         next.balance = seedCompany.balanceCents / 100;
         next.balanceUpdatedAtISO = validInstantISO(seedCompany.balanceUpdatedAtISO) || generatedAtISO;
         clearPreAppliedBalance(next);
+        clearBalanceBeforePrevious(next);
         stats.balanceApplied = true;
         stats.balanceDivergenceCents = 0;
       }
@@ -2014,6 +2498,9 @@
       lines.push(`> ⚠️ ${data.balanceOriginLabel || PRE_APPLIED_BALANCE_LABEL} (não é saldo atualizado no banco)`);
     } else {
       lines.push(`💵 Saldo Atual: *${formatCentsBR(data.balanceCents)}*`);
+      if (data.previousBalanceNotUsedLabel) {
+        lines.push(`> ${data.previousBalanceNotUsedLabel}`);
+      }
     }
     lines.push(`${data.finalCents >= 0 ? "🟢" : "🔴"} Saldo Final: *${formatCentsBR(data.finalCents)}*`);
     var hasReceipts = data.hasReceipts === true ||
@@ -2722,9 +3209,18 @@
     reportHasContent,
     reportWeekKeyOf,
     PRE_APPLIED_BALANCE_LABEL,
+    PRE_APPLIED_ADJUSTED_BALANCE_LABEL,
+    PREVIOUS_BALANCE_NOT_USED_LABEL,
+    previousBalanceCandidate,
+    setPreviousBalanceCandidate,
+    usesPreviousBalance,
     isPreAppliedBalance,
+    previousBalanceWasAdjusted,
     balanceOriginLabel,
+    previousBalanceChoiceLabel,
     clearPreAppliedBalance,
+    normalizePreviousBalanceChoice,
+    setUsePreviousBalance,
     markBalanceUpdated,
     normalizeWeekKeys,
     reportWeekKeysOf,
@@ -2733,7 +3229,11 @@
     openingWeekDecision,
     joinWeekReports,
     previousWeekLeftover,
+    preparePreviousBalance,
     applySeparateWeekBalance,
+    preservePreviousBalanceChoices,
+    canonicalSaveReport,
+    saveButtonState,
     extractWeekReport,
     reportThroughWeek,
     reportOutputSegments,

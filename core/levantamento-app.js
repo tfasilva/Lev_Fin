@@ -118,6 +118,7 @@
     function handleExternalStorageChange(event = {}) {
       notify("Outra aba salvou dados do LevFin. Recarregue esta aba antes de continuar editando para não sobrescrever.", true);
       if (event.refreshHistory) renderHistory().catch(() => {});
+      try { refreshSaveButton(); } catch (_) {}
     }
 
     /* Fronteira de autenticação/papéis: o núcleo só pergunta se pode usar,
@@ -146,6 +147,7 @@
     }
     function handleAuthenticated(role, message) {
       if (state.appInitialized && !state.appRendered) {
+        prepareDraftPreviousBalances();
         render();
       } else if (state.appRendered) {
         renderHistory().catch(showError);
@@ -285,6 +287,8 @@
         pendingRolloverNotice: "",
         appInitialized: false,
         appRendered: false,
+        saveButtonState: "save",
+        savingReport: false,
         externalRefreshing: false,
         externalSettling: new Set()
       };
@@ -427,6 +431,7 @@
               bankName: typeof obj.bankName === "string" ? obj.bankName : (typeof obj.bank === "string" ? obj.bank : ""),
               balance: 0,
               balanceCents: 0,
+              usePreviousBalance: false,
               payments: [],
               receipts: [],
               startDate: "",
@@ -469,6 +474,7 @@
           if (undoSnapshot.history) {
             writeHistoryReports(undoSnapshot.history);
             renderHistory().catch(showError);
+            refreshSaveButton();
           }
           if (undoSnapshot.companies) {
             state.companies = undoSnapshot.companies;
@@ -651,15 +657,40 @@
         if (typeof company.balanceUpdatedAtISO === "string" && !Number.isNaN(Date.parse(company.balanceUpdatedAtISO))) {
           normalized.balanceUpdatedAtISO = new Date(company.balanceUpdatedAtISO).toISOString();
         }
-        /* Saldo inicial pré-aplicado da semana anterior (separados):
-           sobrevive ao histórico/backup, mas nunca junto de um saldo
-           atualizado — atualizado manda e apaga a pré-aplicação. */
-        if (!normalized.balanceUpdatedAtISO && isValidISODate(company.balancePreAppliedFromWeekKey)) {
+        /* Caixa "Utilizar saldo anterior": escolha, valor
+           disponível e origem sobrevivem ao histórico/backup.
+           Pré-aplicação automática antiga, sem tique gravado, não
+           entra mais no saldo — fica só disponível para conferência
+           ao lado da caixa desticada. */
+        if (typeof company.usePreviousBalance === "boolean") {
+          normalized.usePreviousBalance = company.usePreviousBalance;
+        }
+        if (Number.isSafeInteger(company.previousBalanceCents) &&
+            isValidISODate(company.previousBalanceFromWeekKey)) {
+          normalized.previousBalanceCents = company.previousBalanceCents;
+          normalized.previousBalanceFromWeekKey =
+            Core.weekRangeForISODate(company.previousBalanceFromWeekKey).startDate;
+        }
+        if (isValidISODate(company.balancePreAppliedFromWeekKey)) {
           normalized.balancePreAppliedFromWeekKey =
             Core.weekRangeForISODate(company.balancePreAppliedFromWeekKey).startDate;
           normalized.balancePreAppliedCents = Number.isSafeInteger(company.balancePreAppliedCents)
             ? company.balancePreAppliedCents : balanceCents;
         }
+        if (Number.isSafeInteger(company.balanceBeforePreviousCents)) {
+          normalized.balanceBeforePreviousCents = company.balanceBeforePreviousCents;
+          if (typeof company.balanceBeforePreviousUpdatedAt === "string" &&
+              company.balanceBeforePreviousUpdatedAt.length <= 64) {
+            normalized.balanceBeforePreviousUpdatedAt =
+              company.balanceBeforePreviousUpdatedAt;
+          }
+          if (typeof company.balanceBeforePreviousUpdatedAtISO === "string" &&
+              !Number.isNaN(Date.parse(company.balanceBeforePreviousUpdatedAtISO))) {
+            normalized.balanceBeforePreviousUpdatedAtISO =
+              new Date(company.balanceBeforePreviousUpdatedAtISO).toISOString();
+          }
+        }
+        Core.normalizePreviousBalanceChoice(normalized);
         if (Number.isSafeInteger(company.externalBalanceCents)) normalized.externalBalanceCents = company.externalBalanceCents;
         if (Number.isSafeInteger(company.externalForecastCents)) normalized.externalForecastCents = company.externalForecastCents;
         if (typeof company.externalBalanceSourceLabel === "string") normalized.externalBalanceSourceLabel = company.externalBalanceSourceLabel.slice(0, 200);
@@ -1120,22 +1151,92 @@
         return `${date}__${payment.status}__${type}${manualTypeSuffix(payment)}__${remDate}`;
       }
 
-      /* Salvamento automático do rascunho (histórico só ao clicar em Salvar) */
+      /* Botão interativo Salvar/Atualizar/Salvo: o estado vem da
+         comparação com o histórico gravado, nunca do autosave do
+         rascunho. Salvo desabilitado; novo Salvar; já salvo com
+         alteração Atualizar. Mesmo tamanho/posição nos três. */
+      function refreshSaveButton() {
+        const button = $("saveReportButton");
+        if (!button || !state.draft) return state.saveButtonState;
+        let result;
+        try {
+          result = Core.saveButtonState(
+            state.draft, readHistoryReports(), reportStatusKind);
+        } catch (error) {
+          console.warn("Falha ao conferir estado do botão de salvar:", error);
+          result = { state: state.draft.id ? "update" : "save", pending: true };
+        }
+        state.saveButtonState = result.state;
+        const visual = {
+          saved: { icon: "✓", label: "Salvo",
+            title: "Tudo salvo no histórico — nenhuma alteração pendente" },
+          save: { icon: "💾", label: "Salvar",
+            title: "Salvar este levantamento no histórico" },
+          update: { icon: "↻", label: "Atualizar",
+            title: "Há alteração pendente — atualizar o levantamento no histórico" }
+        }[result.state];
+        button.dataset.saveState = result.state;
+        button.classList.toggle("is-saved", result.state === "saved");
+        button.classList.toggle("is-save", result.state === "save");
+        button.classList.toggle("is-update", result.state === "update");
+        button.disabled = result.state === "saved" || state.savingReport;
+        button.setAttribute("aria-disabled", button.disabled ? "true" : "false");
+        button.title = state.savingReport ? "Salvando no histórico…" : visual.title;
+        button.innerHTML =
+          `<span class="save-button-icon" aria-hidden="true">${visual.icon}</span>` +
+          `<span class="save-button-label">${visual.label}</span>`;
+        return result.state;
+      }
+
+      /* Prepara o saldo anterior disponível da semana do rascunho
+         sem aplicar desticado. Tique já salvo reaplica; ajuste
+         depois do tique e saldo real digitado nunca são
+         sobrescritos por esta conferência. */
+      function prepareDraftPreviousBalances(draft = state.draft) {
+        if (!draft || !Array.isArray(draft.companies)) return [];
+        draft.companies.forEach((company) =>
+          Core.normalizePreviousBalanceChoice(company));
+        const weekKey = Core.isJoinedWeeksReport(draft)
+          ? Core.reportWeekKeysOf(draft)[0]
+          : draftAnchorWeekKey(draft);
+        if (!weekKey) return [];
+        const previous = previousWeekReportFor(weekKey, draft);
+        const separated = Core.applySeparateWeekBalance(
+          draft, previous, reportStatusKind);
+        draft.companies = separated.report.companies;
+        return separated.decisions;
+      }
+
+      /* Salvamento automático do rascunho (histórico só ao clicar
+         em Salvar/Atualizar). O botão é conferido na hora da
+         alteração e de novo depois do autosave: rascunho salvo
+         nunca vira "Salvo" se o histórico ainda não tem a versão. */
       function scheduleAutoSave() {
         clearTimeout(state.autoSaveTimer);
+        const buttonState = refreshSaveButton();
         const indicator = $("autoSaveIndicator");
-        if (indicator) indicator.textContent = "✏️ Alterações não salvas no histórico";
+        if (indicator) {
+          indicator.textContent = buttonState === "saved"
+            ? "✓ Salvo no histórico"
+            : "✏️ Alterações não salvas no histórico";
+        }
         state.autoSaveTimer = setTimeout(() => {
           try {
             readMetadata();
             const result = storageSet(AUTOSAVE_KEY, JSON.stringify(state.draft));
             const now = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
             Promise.resolve(result).then((ok) => {
+              const currentState = refreshSaveButton();
               const el = $("autoSaveIndicator");
-              if (el && ok !== false) el.textContent = `⚡ Rascunho salvo às ${now} (histórico só ao clicar em Salvar)`;
+              if (el && ok !== false) {
+                el.textContent = currentState === "saved"
+                  ? "✓ Salvo no histórico"
+                  : `⚡ Rascunho salvo às ${now} (histórico só ao clicar em ${currentState === "update" ? "Atualizar" : "Salvar"})`;
+              }
             });
           } catch (e) {
             reportStorageFailure(e);
+            refreshSaveButton();
           }
         }, 600);
       }
@@ -1859,7 +1960,7 @@
               <strong>Resumo da conferência por data</strong>
               <span>Os valores são atualizados enquanto você corrige os campos.</span>
             </div>
-            <span>${Core.isPreAppliedBalance(company) ? "Saldo inicial pré-aplicado da semana anterior — confira/atualize" : "Saldo bancário atual"}: <strong>${formatCentsBR(bankBalanceCents)}</strong></span>
+            <span>${Core.isPreAppliedBalance(company) ? Core.balanceOriginLabel(company) : Core.previousBalanceCandidate(company) ? "Saldo bancário atual · saldo anterior não utilizado" : "Saldo bancário atual"}: <strong>${formatCentsBR(bankBalanceCents)}</strong></span>
           </div>
           <div class="ocr-summary-dates">${dateRows || '<div class="ocr-summary-empty">Informe valores válidos para visualizar o resumo.</div>'}</div>
           <div class="ocr-summary-totals">
@@ -1965,6 +2066,7 @@
         renderCompanySettings();
         updateWhatsAppPreview();
         state.appRendered = true;
+        refreshSaveButton();
         renderHistory().catch(showError);
       }
 
@@ -2198,6 +2300,7 @@
             const nextCompany = Number(button.dataset.company);
             if (nextCompany !== state.activeCompany) resetPaymentFilters();
             state.activeCompany = nextCompany;
+            prepareDraftPreviousBalances();
             renderTabs();
             renderPayments();
             renderReceipts();
@@ -2223,27 +2326,67 @@
         return list;
       }
 
+      function renderPreviousBalanceToggle(company) {
+        const input = $("usePreviousBalanceInput");
+        if (!input || !company) return;
+        Core.normalizePreviousBalanceChoice(company);
+        const candidate = Core.previousBalanceCandidate(company);
+        const used = Core.usesPreviousBalance(company);
+        const adjusted = Core.previousBalanceWasAdjusted(company);
+        input.checked = used;
+        input.disabled = !candidate && !used;
+        const wrap = $("previousBalanceToggleWrap");
+        if (wrap) {
+          wrap.classList.toggle("is-used", used);
+          wrap.classList.toggle("is-unavailable", input.disabled);
+          wrap.title = used
+            ? "Saldo anterior pré-selecionado como ponto de partida editável. Editar para o saldo real do banco não destica nem volta sozinho."
+            : candidate
+              ? "Inicialmente não utiliza: digite o saldo real do banco. Ticando, o saldo anterior é pré-selecionado como ponto de partida editável."
+              : "Sem saldo anterior calculado para esta empresa/semana.";
+        }
+        const valueEl = $("previousBalanceValue");
+        if (valueEl) {
+          valueEl.textContent = candidate
+            ? `${formatCentsBR(candidate.cents)} · semana de ${dateBR(candidate.fromWeekKey)}`
+            : "Saldo anterior não disponível";
+        }
+        const stateEl = $("previousBalanceState");
+        if (stateEl) {
+          stateEl.textContent = used
+            ? adjusted
+              ? "Utilizado e ajustado para o saldo real"
+              : "Utilizado como saldo inicial — editável"
+            : candidate
+              ? "Não utilizado — digite o saldo real do banco"
+              : "Não utilizado";
+        }
+      }
+
       function renderPayments() {
         const company = state.draft.companies[state.activeCompany];
+        Core.normalizePreviousBalanceChoice(company);
         $("balanceInput").value = (company.balance !== undefined && company.balance !== null && company.balance !== "") ? formatCurrencyBR(company.balance) : "";
         const balUpdatedEl = $("balanceUpdatedAt");
         if (balUpdatedEl) {
-          /* Pré-aplicado nunca parece saldo atualizado no banco. */
+          /* Anterior ticado nunca parece saldo atualizado sozinho;
+             ajuste depois do tique aparece como utilizado e ajustado. */
           const preApplied = Core.isPreAppliedBalance(company);
           balUpdatedEl.textContent = preApplied
-            ? `⚠️ ${Core.PRE_APPLIED_BALANCE_LABEL}`
+            ? `⚠️ ${Core.balanceOriginLabel(company)}${company.balanceUpdatedAt ? ` · Atualizado em ${company.balanceUpdatedAt}` : ""}`
             : company.balanceUpdatedAt ? `Atualizado em ${company.balanceUpdatedAt}` : "Não atualizado";
           balUpdatedEl.classList.toggle("is-preapplied", preApplied);
           balUpdatedEl.title = preApplied
-            ? `Saldo inicial vindo da sobra da semana de ${dateBR(company.balancePreAppliedFromWeekKey)}: confira e atualize com o saldo do banco.`
+            ? `Saldo inicial vindo da sobra da semana de ${dateBR(company.balancePreAppliedFromWeekKey)}: confira e ajuste para o saldo real do banco se houve movimento fora do controle.`
             : "Data e hora da última atualização do saldo";
           const balanceLabel = $("balanceInputLabel");
           if (balanceLabel) {
             balanceLabel.textContent = preApplied
-              ? "💰 Saldo inicial pré-aplicado (R$):"
+              ? "💰 Saldo inicial (saldo anterior utilizado) (R$):"
               : "💰 Saldo bancário atual (pagos já debitados) (R$):";
           }
         }
+        renderPreviousBalanceToggle(company);
         const companyPeriod = getCompanyPeriod(company);
         $("startDate").value = companyPeriod.startDate || "";
         $("endDate").value = companyPeriod.endDate || "";
@@ -2566,17 +2709,20 @@
           warnings.push(`Pago após a atualização do saldo: ${formatCentsBR(summary.paidAfterBalanceUpdateCents)} ainda considerado contra este saldo.`);
         }
         const preAppliedBalance = Core.isPreAppliedBalance(company);
+        const previousCandidate = Core.previousBalanceCandidate(company);
         if (preAppliedBalance) {
-          warnings.push(`${Core.PRE_APPLIED_BALANCE_LABEL}: este saldo inicial não é saldo atualizado no banco.`);
+          warnings.push(`${Core.balanceOriginLabel(company)}: ponto de partida editável; ajuste para o saldo real do banco se houve movimento fora do controle.`);
+        } else if (previousCandidate) {
+          warnings.push(`Saldo anterior não utilizado: ${formatCentsBR(previousCandidate.cents)} da semana de ${dateBR(previousCandidate.fromWeekKey)} está só para conferência e não entra nos totais.`);
         }
         if (Core.isJoinedWeeksReport(state.draft)) {
-          warnings.push(`Semanas juntas em cima: um levantamento só de ${dateBR(state.draft.startDate)} a ${dateBR(state.draft.endDate)}, compartilhando o saldo de cima. Ao salvar, embaixo fica separado por semana e o saldo inicial da segunda semana pré-seleciona a sobra da primeira.`);
+          warnings.push(`Semanas juntas em cima: um levantamento só de ${dateBR(state.draft.startDate)} a ${dateBR(state.draft.endDate)}, compartilhando o saldo de cima. Ao salvar, embaixo fica separado por semana e a segunda nasce desticada, sem saldo anterior sem o seu tique.`);
         }
         return `
           <div class="totals-grid" aria-label="Resumo financeiro da empresa">
             <div class="totals-item tone-final is-highlight ${summary.afterOpenCents < 0 ? "is-negative" : ""}"><span class="totals-label">Saldo após pagamentos em aberto</span><span class="totals-value">${formatCentsBR(summary.afterOpenCents)}</span></div>
             <div class="totals-item tone-final is-highlight ${summary.projectedCents < 0 ? "is-negative" : ""}"><span class="totals-label">Saldo projetado com recebimentos</span><span class="totals-value">${formatCentsBR(summary.projectedCents)}</span></div>
-            <div class="totals-item tone-balance"><span class="totals-label">${preAppliedBalance ? "Saldo inicial pré-aplicado da semana anterior — confira/atualize" : "Saldo bancário atual"}</span><span class="totals-value">${formatCentsBR(summary.balanceCents)}</span></div>
+            <div class="totals-item tone-balance"><span class="totals-label">${preAppliedBalance ? Core.balanceOriginLabel(company) : "Saldo bancário atual"}</span><span class="totals-value">${formatCentsBR(summary.balanceCents)}</span></div>
             <div class="totals-item tone-general"><span class="totals-label">Total Geral</span><span class="totals-value">${formatCentsBR(summary.payableCents)}</span></div>
             <div class="totals-item tone-open"><span class="totals-label">Total em Aberto</span><span class="totals-value">${formatCentsBR(summary.openForBalanceCents)}</span></div>
             <div class="totals-item tone-receipt"><span class="totals-label">Recebimentos Previstos</span><span class="totals-value">${formatCentsBR(summary.receiptsCents)}</span></div>
@@ -2677,15 +2823,23 @@
           const val = $("balanceInput").value;
           company.balanceCents = val === "" ? 0 : (parseAmountCents(val) || 0);
           company.balance = company.balanceCents / 100;
-          if (updateBalanceTimestamp && val.trim() === "" && Core.isPreAppliedBalance(company)) {
-            /* Apagar o pré-aplicado apaga o rótulo junto. */
-            Core.clearPreAppliedBalance(company);
+          if (updateBalanceTimestamp && val.trim() === "") {
+            /* Apagar o campo destica: o anterior continua só
+               disponível ao lado da caixa, sem voltar sozinho. */
+            Core.setUsePreviousBalance(company, false);
+            company.balanceCents = 0;
+            company.balance = 0;
+            delete company.balanceUpdatedAt;
+            delete company.balanceUpdatedAtISO;
           }
           if (updateBalanceTimestamp && val.trim() !== "") {
             const now = new Date();
-            /* Atualizar o saldo manda: apaga a pré-aplicação e ela
-               não volta por cima, nem ao reabrir separado. */
-            Core.markBalanceUpdated(company, company.balanceCents, now.toISOString());
+            /* Desticado, digitar o saldo real manda e o anterior
+               não sobrescreve. Tocado depois do tique, o ajuste
+               mantém o tique e não volta ao valor anterior. */
+            Core.markBalanceUpdated(company, company.balanceCents, now.toISOString(), {
+              preservePreviousChoice: Core.usesPreviousBalance(company)
+            });
             const day = String(now.getDate()).padStart(2, "0");
             const month = String(now.getMonth() + 1).padStart(2, "0");
             const year = now.getFullYear();
@@ -2694,12 +2848,20 @@
             company.balanceUpdatedAt = `${day}/${month}/${year} às ${hours}:${minutes}`;
             const balUpdatedEl = $("balanceUpdatedAt");
             if (balUpdatedEl) {
-              balUpdatedEl.textContent = `Atualizado em ${company.balanceUpdatedAt}`;
-              balUpdatedEl.classList.remove("is-preapplied");
+              const preApplied = Core.isPreAppliedBalance(company);
+              balUpdatedEl.textContent = preApplied
+                ? `⚠️ ${Core.balanceOriginLabel(company)} · Atualizado em ${company.balanceUpdatedAt}`
+                : `Atualizado em ${company.balanceUpdatedAt}`;
+              balUpdatedEl.classList.toggle("is-preapplied", preApplied);
             }
             const balanceLabel = $("balanceInputLabel");
-            if (balanceLabel) balanceLabel.textContent = "💰 Saldo bancário atual (pagos já debitados) (R$):";
+            if (balanceLabel) {
+              balanceLabel.textContent = Core.isPreAppliedBalance(company)
+                ? "💰 Saldo inicial (saldo anterior utilizado) (R$):"
+                : "💰 Saldo bancário atual (pagos já debitados) (R$):";
+            }
           }
+          renderPreviousBalanceToggle(company);
           if (company.periodManual === true) {
             company.startDate = $("startDate").value;
             company.endDate = $("endDate").value;
@@ -2738,6 +2900,15 @@
         $("overallReceipts").textContent = formatCentsBR(total.receiptsCents);
         $("receiptsByCompany").innerHTML = breakdown("receiptsCents");
         $("overallBalance").textContent = formatCentsBR(total.balanceCents);
+        const overallBalanceLabel = $("overallBalanceLabel");
+        if (overallBalanceLabel) {
+          overallBalanceLabel.textContent = companies.some((company) =>
+              Core.isPreAppliedBalance(company))
+            ? "Saldo inicial (saldo anterior utilizado)"
+            : companies.some((company) => Core.previousBalanceCandidate(company))
+              ? "Saldo bancário atual · anterior não utilizado"
+              : "Saldo bancário atual";
+        }
         $("overallGeneral").textContent = formatCentsBR(total.payableCents);
         $("overallOpen").textContent = formatCentsBR(total.openForBalanceCents);
         $("overallPaid").textContent = formatCentsBR(total.paidCents);
@@ -2849,7 +3020,7 @@
           const rows = paymentRows + receiptRows;
           return `<div class="history-detail-company">
             <strong class="history-detail-company-name">${escapeHTML(company.name || `Empresa ${index + 1}`)}</strong>
-            ${Core.isPreAppliedBalance(company) ? `<div class="history-detail-line">⚠️ Saldo inicial ${escapeHTML(formatCentsBR(Core.balanceCentsOf(company)))} — ${escapeHTML(Core.PRE_APPLIED_BALANCE_LABEL.toLowerCase())} (não é saldo atualizado no banco).</div>` : ""}
+            ${Core.previousBalanceChoiceLabel(company) ? `<div class="history-detail-line">${Core.isPreAppliedBalance(company) ? "⚠️" : "ℹ️"} Saldo ${escapeHTML(formatCentsBR(Core.balanceCentsOf(company)))} — ${escapeHTML(Core.previousBalanceChoiceLabel(company).toLowerCase())}${!Core.isPreAppliedBalance(company) && Core.previousBalanceCandidate(company) ? ` (${escapeHTML(formatCentsBR(Core.previousBalanceCandidate(company).cents))} da semana de ${escapeHTML(dateBR(Core.previousBalanceCandidate(company).fromWeekKey))} só para conferência)` : ""}.</div>` : ""}
             ${fc ? syntheticMetricsHtml(fc) : ""}
             ${rows ? `<div class="history-detail-table-wrap"><table class="history-detail-table">
               <thead><tr><th>Data</th><th>Valor</th><th>Descrição</th><th>Situação</th></tr></thead>
@@ -2923,9 +3094,16 @@
           ? " · 🗄️ preservado ao apagar em cima — continua salvo embaixo" : "";
         const joinedLabel = (report) => Core.isJoinedWeeksReport(report)
           ? ` · 🗓️ Semanas juntas (${Core.reportWeekKeysOf(report).length} semanas, um levantamento só, saldo compartilhado)` : "";
-        const preAppliedLabel = (report) => (report.companies || []).some((company) =>
-            Core.isPreAppliedBalance(company))
-          ? ` · ⚠️ Saldo inicial ${Core.PRE_APPLIED_BALANCE_LABEL.toLowerCase()}` : "";
+        const preAppliedLabel = (report) => {
+          const companies = report.companies || [];
+          if (companies.some((company) => Core.isPreAppliedBalance(company))) {
+            return ` · ⚠️ ${Core.PRE_APPLIED_BALANCE_LABEL}`;
+          }
+          if (companies.some((company) => Core.previousBalanceCandidate(company))) {
+            return ` · ${Core.PREVIOUS_BALANCE_NOT_USED_LABEL}`;
+          }
+          return "";
+        };
 
         const closedDayHtml = (report) => {
           const expanded = state.expandedHistoryDays.has(String(report.id));
@@ -3184,8 +3362,9 @@
         /* Em cima Juntos compartilha o saldo; ao salvar, embaixo
            fica separado por semana (retorno do Thiago, 22/12/2026):
            um relatório por semana útil, sem card junto no
-           histórico, e o saldo inicial da segunda semana
-           pré-seleciona a sobra que ficou para ela. */
+           histórico. Da segunda semana em diante a caixa nasce
+           desticada, com a sobra só disponível para conferência;
+           tique/ajuste/saldo real já salvos naquela semana ficam. */
         const joinedDraft = Core.isJoinedWeeksReport(base);
         const joinedFromIds = joinedDraft
           ? [...new Set([...(base._joinedFromReportIds || []), ...(base.joinedFromReportIds || [])]
@@ -3272,9 +3451,12 @@
             delete toSave.joinedWeekKeys;
             delete toSave.joinedFromReportIds;
           }
+          if (segmentIndex > 0 && existing) {
+            Core.preservePreviousBalanceChoices(toSave, existing);
+          }
           /* Saldo atualizado próprio daquela semana (card que não
-             foi o juntado neste conjunto) manda sobre a sobra
-             pré-aplicada: a pré-seleção não volta por cima dele. */
+             foi o juntado neste conjunto) manda sobre o anterior
+             ticado sem ajuste: ele não volta por cima do real. */
           if (joinedDraft && existing &&
               !joinedFromIds.includes(String(existing.id)) &&
               !joinedFromIds.includes(String(existing.rootId || existing.id))) {
@@ -3284,7 +3466,8 @@
             Core.isClosedReport(toSave, todayISO(), reportStatusKind));
           let savedRecord = toSave;
 
-          if (existing && comparableReport(existing) === comparableReport(toSave)) {
+          if (existing && Core.canonicalSaveReport(existing) ===
+              Core.canonicalSaveReport(toSave)) {
             savedRecord = existing;
             if (options.preservedBeforeTopDeletion && !existing.preservedBeforeTopDeletion) {
               existing.preservedBeforeTopDeletion = true;
@@ -3520,29 +3703,44 @@
       }
 
       async function saveReport(silent = false) {
+        if (state.savingReport) return;
         readMetadata();
-        try { validateDraft(); } catch (e) { if (!silent) showError(e); return; }
-        const result = await archiveDraftToHistory(state.draft);
-        if (!result.ok) {
-          notify("Não foi possível gravar o histórico neste navegador. Exporte um backup agora.", true);
+        refreshSaveButton();
+        try { validateDraft(); } catch (e) {
+          refreshSaveButton();
+          if (!silent) showError(e);
           return;
         }
-        if (!result.changed) {
-          if (!silent) notify("Nenhuma alteração para salvar — o histórico continua como estava.");
-          return;
+        state.savingReport = true;
+        refreshSaveButton();
+        try {
+          const result = await archiveDraftToHistory(state.draft);
+          if (!result.ok) {
+            notify("Não foi possível gravar o histórico neste navegador. Exporte um backup agora.", true);
+            return;
+          }
+          if (result.record && result.record.id) {
+            state.draft.id = result.record.id;
+            state.draft.rootId = result.record.rootId || result.record.id;
+            state.draft.version = result.record.version || 1;
+          }
+          if (result.splitGroupId) state.draft.splitGroupId = result.splitGroupId;
+          state.draft._workDateISO = todayISO();
+          if (!result.changed) {
+            if (!silent) notify("Nenhuma alteração para salvar — o histórico continua como estava.");
+            return;
+          }
+          if (!silent) notify(Core.isJoinedWeeksReport(state.draft)
+            ? `Semanas juntas em cima salvas embaixo separadas por semana: ${result.records.length} relatório(s) no histórico, um por semana. Da segunda em diante, o saldo anterior só entra se a caixa estiver ticada.`
+            : result.records && result.records.length > 1
+              ? `Levantamento salvo em ${result.records.length} relatórios, um por semana, no histórico.`
+              : `Levantamento salvo no histórico (versão ${result.record.version}).`);
+          renderHistory();
+        } finally {
+          state.savingReport = false;
+          refreshSaveButton();
+          scheduleAutoSave();
         }
-        state.draft.id = result.record.id;
-        state.draft.rootId = result.record.rootId;
-        state.draft.version = result.record.version;
-        if (result.splitGroupId) state.draft.splitGroupId = result.splitGroupId;
-        state.draft._workDateISO = todayISO();
-        $("saveReportButton").textContent = "💾 Atualizar Levantamento";
-        if (!silent) notify(Core.isJoinedWeeksReport(state.draft)
-          ? `Semanas juntas em cima salvas embaixo separadas por semana: ${result.records.length} relatório(s) no histórico, um por semana, com o saldo inicial da segunda semana pré-aplicado da sobra da anterior — confira/atualize.`
-          : result.records && result.records.length > 1
-            ? `Levantamento salvo em ${result.records.length} relatórios, um por semana, no histórico.`
-            : `Levantamento salvo no histórico (versão ${result.record.version}).`);
-        renderHistory();
       }
 
       /* Virada do dia: salva o dia anterior no histórico/backup, fecha a
@@ -3593,14 +3791,14 @@
 
           state.draft = newDraft();
           state.activeCompany = 0;
+          prepareDraftPreviousBalances();
           resetPaymentFilters();
           resetImportState("payments");
           state.dayRolloverWarnedFor = "";
           if (hasExternalParcels() && !externalReadOnly() && isSystemAuthenticated()) {
             setTimeout(() => refreshExternalDay({ silent: true }), 0);
           }
-          const saveButton = $("saveReportButton");
-          if (saveButton) saveButton.textContent = "💾 Salvar Levantamento";
+          refreshSaveButton();
           await storageSet(AUTOSAVE_KEY, JSON.stringify(state.draft));
           if (state.appRendered && isSystemAuthenticated()) {
             render();
@@ -3761,11 +3959,15 @@
            sobrando à direita. */
         const balanceKpiLabel = (company) => company
           ? (Core.isPreAppliedBalance(company)
-              ? "Saldo inicial pré-aplicado da semana anterior — confira/atualize"
-              : "Saldo bancário atual")
+              ? Core.balanceOriginLabel(company)
+              : Core.previousBalanceCandidate(company)
+                ? "Saldo bancário atual · anterior não utilizado"
+                : "Saldo bancário atual")
           : (companies.some((item) => Core.isPreAppliedBalance(item))
-              ? "Saldo bancário atual / inicial pré-aplicado — confira/atualize"
-              : "Saldo bancário atual");
+              ? "Saldo bancário atual / inicial com anterior utilizado"
+              : companies.some((item) => Core.previousBalanceCandidate(item))
+                ? "Saldo bancário atual · anterior não utilizado"
+                : "Saldo bancário atual");
         const kpiCards = (summary, hasReceipts, company = null) => `
               <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">${escapeHTML(balanceKpiLabel(company))}</span><strong class="pdf-kpi-value">${formatCentsBR(summary.balanceCents)}</strong></div>
               <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCentsBR(summary.payableCents)}</strong></div>
@@ -3830,7 +4032,7 @@
                   <div>
                     <h2>${companyNumber}. ${escapeHTML(company.name || `Empresa ${companyNumber}`)}</h2>
                     ${companyBank ? `<p class="pdf-company-bank">${escapeHTML(companyBank)}</p>` : ""}
-                    <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · Corte ${escapeHTML(companyPeriod.referenceTime)}` : ""}${Core.isJoinedWeeksReport(state.draft) ? " · Semanas juntas — um levantamento só, saldo compartilhado" : ""}${Core.isPreAppliedBalance(company) ? ` · ⚠️ ${escapeHTML(Core.PRE_APPLIED_BALANCE_LABEL)} (não é saldo atualizado no banco)` : ""}</p>
+                    <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · Corte ${escapeHTML(companyPeriod.referenceTime)}` : ""}${Core.isJoinedWeeksReport(state.draft) ? " · Semanas juntas — um levantamento só, saldo compartilhado" : ""}${Core.previousBalanceChoiceLabel(company) ? ` · ${Core.isPreAppliedBalance(company) ? "⚠️" : "ℹ️"} ${escapeHTML(Core.previousBalanceChoiceLabel(company))}${!Core.isPreAppliedBalance(company) && Core.previousBalanceCandidate(company) ? ` (${escapeHTML(formatCentsBR(Core.previousBalanceCandidate(company).cents))} só para conferência)` : ""}` : ""}</p>
                   </div>
                 </div>`;
               /* Empresa sem lançamento continua no relatório, mas
@@ -4019,7 +4221,7 @@
             Core.isJoinedWeeksReport(report) && Core.reportWeekKeysOf(report).includes(weekKey))
             .sort(bySavedAt)[0] || null;
       }
-      /* Semana anterior para a pré-aplicação: se ele estava nela, a
+      /* Semana anterior para o saldo disponível: se ele estava nela, a
          sobra é a do levantamento de cima (com o que ele acabou de
          lançar); senão, o card mais recente daquela semana — junto
          terminando nela também vale, a sobra é a do conjunto. */
@@ -4094,15 +4296,18 @@
           togetherText.textContent =
             "Em cima, um levantamento só com os lançamentos das duas semanas, " +
             "compartilhando o saldo de cima, sem duplicar lançamento nem saldo. " +
-            "Ao salvar, embaixo fica separado por semana e o saldo inicial da " +
-            "segunda semana pré-seleciona a sobra da primeira.";
+            "Ao salvar, embaixo fica separado por semana. Da segunda em diante, " +
+            "a caixa Utilizar saldo anterior nasce desticada: a sobra fica só " +
+            "disponível para conferência e não entra sem o seu tique.";
         }
         const separateText = $("weekJoinSeparateText");
         if (separateText) {
           separateText.textContent =
-            "Cada semana com seu relatório: a semana de cima fica salva embaixo " +
-            "e, se a outra não tiver saldo atualizado, a sobra da semana anterior " +
-            "entra pré-aplicada como saldo inicial dela, para conferir/atualizar.";
+            "Cada semana com seu relatório: a semana de cima fica salva embaixo. " +
+            "A caixa Utilizar saldo anterior nasce desticada, porque movimento " +
+            "fora do controle pode fazer o calculado não bater com o banco: " +
+            "digite o saldo real, ou tique para pré-selecionar a sobra anterior " +
+            "como ponto de partida editável.";
         }
         return new Promise((resolve) => {
           const togetherButton = $("weekJoinTogetherButton");
@@ -4165,14 +4370,15 @@
           if (company.referenceTime === undefined) company.referenceTime = "";
           if (!Array.isArray(company.receipts)) company.receipts = [];
           if (!Array.isArray(company.payments)) company.payments = [];
+          Core.normalizePreviousBalanceChoice(company);
         });
         state.draft = draft; state.activeCompany = 0;
         resetPaymentFilters();
+        prepareDraftPreviousBalances(draft);
         resetImportState("payments");
         if (!joined) {
           draft.companies.forEach((company) => autoAdjustCompanyPeriod(company));
         }
-        $("saveReportButton").textContent = "💾 Atualizar Levantamento";
         render();
       }
       function emptyWeekReport(weekKey, sourceDraft) {
@@ -4190,6 +4396,7 @@
             bankName: company.bankName || "",
             balance: 0,
             balanceCents: 0,
+            usePreviousBalance: false,
             payments: [],
             receipts: [],
             startDate: weekKey,
@@ -4201,7 +4408,7 @@
       }
       /* Separado pelo período: preserva a semana de cima embaixo e
          abre a outra semana sozinha — card dela se existir, senão
-         semana nova com a sobra anterior pré-aplicada. */
+         semana nova desticada, com a sobra só disponível. */
       async function openSeparateWeek(weekKey, typedPeriod, currentSnapshot) {
         if (!await preserveCurrentDraftBelow()) return false;
         const card = latestReportForWeek(weekKey);
@@ -4228,10 +4435,15 @@
             render();
           }
         }
-        const preApplied = separated.decisions.filter((decision) => decision.applied);
-        notify(preApplied.length
-          ? `Semana separada aberta (${weekLabelOf(weekKey)}). Saldo inicial ${Core.PRE_APPLIED_BALANCE_LABEL.toLowerCase()} — confira/atualize com o saldo do banco.`
-          : `Semana separada aberta (${weekLabelOf(weekKey)}). A semana anterior ficou salva embaixo, sem perder lançamento.`);
+        const usedPrevious = separated.decisions.filter((decision) => decision.applied);
+        const availablePrevious = separated.decisions.filter((decision) =>
+          !decision.applied && decision.availableCents !== null &&
+          decision.availableCents !== undefined);
+        notify(usedPrevious.length
+          ? `Semana separada aberta (${weekLabelOf(weekKey)}). ${Core.PRE_APPLIED_BALANCE_LABEL} — confira/ajuste para o saldo real do banco se houve movimento fora do controle.`
+          : availablePrevious.length
+            ? `Semana separada aberta (${weekLabelOf(weekKey)}). Saldo anterior não utilizado: digite o saldo real do banco ou tique Utilizar saldo anterior.`
+            : `Semana separada aberta (${weekLabelOf(weekKey)}). A semana anterior ficou salva embaixo, sem perder lançamento.`);
         scheduleAutoSave();
         return true;
       }
@@ -4306,25 +4518,30 @@
             targetWeekKey: targetWeekKeys[0]
           });
           applyLoadedDraft(joined, { reopenClosed });
-          notify(`Semanas juntas em cima: um levantamento só de ${dateBR(joined.startDate)} a ${dateBR(joined.endDate)}, compartilhando o saldo de cima. Ao salvar, embaixo fica separado por semana, com o saldo inicial da segunda pré-aplicado da sobra da primeira.`);
+          notify(`Semanas juntas em cima: um levantamento só de ${dateBR(joined.startDate)} a ${dateBR(joined.endDate)}, compartilhando o saldo de cima. Ao salvar, embaixo fica separado por semana e a segunda nasce desticada, sem saldo anterior sem o seu tique.`);
           scheduleAutoSave();
           return;
         }
         /* Separados: a semana de cima fica salva embaixo antes de
            trocar (nenhum lançamento se perde) e a outra abre
-           sozinha, com a sobra anterior pré-aplicada se ela não
-           tiver saldo atualizado próprio. */
+           sozinha, desticada por padrão, com a sobra anterior só
+           disponível para conferência. */
         if (decision.needsChoice && !await preserveCurrentDraftBelow()) return;
         const previous = previousWeekReportFor(targetWeekKeys[0], currentSnapshot);
         const separated = Core.applySeparateWeekBalance(report, previous, reportStatusKind);
         applyLoadedDraft(separated.report, { reopenClosed });
-        const preApplied = separated.decisions.filter((item) => item.applied);
-        notify(preApplied.length
-          ? `Levantamento carregado separado. Saldo inicial ${Core.PRE_APPLIED_BALANCE_LABEL.toLowerCase()} — confira/atualize com o saldo do banco.`
-          : reopenClosed
-            ? "Dia fechado reaberto para correção. Ao salvar, nasce uma nova versão; o fechamento original continua no histórico."
-            : "Levantamento carregado. Editar aqui não altera o original: salvar cria uma nova versão.");
-        if (decision.needsChoice || preApplied.length) scheduleAutoSave();
+        const usedPrevious = separated.decisions.filter((item) => item.applied);
+        const availablePrevious = separated.decisions.filter((item) =>
+          !item.applied && item.availableCents !== null &&
+          item.availableCents !== undefined);
+        notify(usedPrevious.length
+          ? `Levantamento carregado separado. ${Core.PRE_APPLIED_BALANCE_LABEL} — confira/ajuste para o saldo real do banco se houve movimento fora do controle.`
+          : availablePrevious.length
+            ? "Levantamento carregado separado. Saldo anterior não utilizado: digite o saldo real do banco ou tique Utilizar saldo anterior."
+            : reopenClosed
+              ? "Dia fechado reaberto para correção. Ao salvar, nasce uma nova versão; o fechamento original continua no histórico."
+              : "Levantamento carregado. Editar aqui não altera o original: salvar cria uma nova versão.");
+        scheduleAutoSave();
       }
 
       async function deleteReport(id, storage = "local") {
@@ -4354,7 +4571,8 @@
           });
         }
         writeHistoryReports(nextHistory);
-        if (String(state.draft.id) === String(id)) { state.draft.id = null; state.draft.rootId = null; state.draft.version = null; $("saveReportButton").textContent = "💾 Salvar Levantamento"; }
+        if (String(state.draft.id) === String(id)) { state.draft.id = null; state.draft.rootId = null; state.draft.version = null; }
+        refreshSaveButton();
         renderHistory();
         showUndo("Levantamento excluído do histórico.", snapshot);
       }
@@ -4553,6 +4771,9 @@
             : "",
           balancePreApplied: Core.isPreAppliedBalance(company),
           balanceOriginLabel: Core.balanceOriginLabel(company),
+          previousBalanceNotUsedLabel: !Core.isPreAppliedBalance(company) &&
+              Core.previousBalanceCandidate(company)
+            ? Core.PREVIOUS_BALANCE_NOT_USED_LABEL : "",
           balanceCents: summary.balanceCents,
           finalCents: summary.afterOpenCents,
           projectedCents: summary.projectedCents,
@@ -4652,8 +4873,10 @@
         }
         ctx.fillStyle = muted; ctx.font = "500 32px system-ui, sans-serif";
         ctx.fillText(Core.isPreAppliedBalance(company)
-          ? `Saldo Inicial pré-aplicado — confira/atualize: ${formatCentsBR(summary.balanceCents)}`
-          : `Saldo Atual: ${formatCentsBR(summary.balanceCents)}`, 56, y + 6); y += 58;
+          ? `Saldo Inicial (anterior utilizado): ${formatCentsBR(summary.balanceCents)}`
+          : Core.previousBalanceCandidate(company)
+            ? `Saldo Atual: ${formatCentsBR(summary.balanceCents)} · Anterior não utilizado`
+            : `Saldo Atual: ${formatCentsBR(summary.balanceCents)}`, 56, y + 6); y += 58;
         if (pendingPayments.length || insufficient.length) {
           ctx.fillStyle = amber; ctx.font = "700 34px system-ui, sans-serif";
           if (pendingPayments.length) { ctx.fillText(`Pendências: ${pendingPayments.length} · ${formatCentsBR(summary.pendingCents)}`, 56, y); y += 50; }
@@ -4917,8 +5140,10 @@
               company.name, getCompanyBankName(company), dateBR(period.startDate), dateBR(period.endDate), period.referenceTime || "",
               money(summary.balanceCents),
               Core.isPreAppliedBalance(company)
-                ? `${Core.PRE_APPLIED_BALANCE_LABEL} (não é saldo atualizado no banco)`
-                : Core.balanceUpdatedAtMs(company) !== null ? "Atualizado no banco" : "Não atualizado",
+                ? `${Core.balanceOriginLabel(company)} (ponto de partida editável)`
+                : Core.previousBalanceCandidate(company)
+                  ? `${Core.PREVIOUS_BALANCE_NOT_USED_LABEL} (${formatCentsBR(Core.previousBalanceCandidate(company).cents)} da semana de ${dateBR(Core.previousBalanceCandidate(company).fromWeekKey)} só para conferência)`
+                  : Core.balanceUpdatedAtMs(company) !== null ? "Atualizado no banco" : "Não atualizado",
               money(summary.payableCents), money(summary.paidCents),
               money(summary.openForBalanceCents), money(summary.receiptsCents),
               money(summary.afterOpenCents), money(summary.projectedCents)
@@ -5160,9 +5385,9 @@
           storageRemove(AUTOSAVE_KEY);
           state.draft = newDraft();
           state.activeCompany = 0;
+          prepareDraftPreviousBalances();
           resetPaymentFilters();
           resetImportState("payments");
-          $("saveReportButton").textContent = "💾 Salvar Levantamento";
           render();
           notify("Novo levantamento iniciado.");
           if (hasExternalParcels() && !externalReadOnly()) refreshExternalDay({ silent: true });
@@ -5408,7 +5633,7 @@
         readActiveCompany();
         state.companies.push({ name: "", bankName: "" });
         state.draft.companies.push({ name: "", bankName: "", balance: 0,
-              balanceCents: 0, payments: [], receipts: [], startDate: "", endDate: "", referenceTime: "", periodManual: false, copiedAtISO: "" });
+              balanceCents: 0, usePreviousBalance: false, payments: [], receipts: [], startDate: "", endDate: "", referenceTime: "", periodManual: false, copiedAtISO: "" });
         renderCompanySettings();
         renderTabs();
         scheduleAutoSave();
@@ -5500,6 +5725,7 @@
             state.config = normalized.config;
             setSetting(APP_CONFIG_KEY, state.config);
           }
+          prepareDraftPreviousBalances();
           render();
           showUndo(rejectedTotal
             ? `Backup restaurado com ${rejectedTotal} item(ns) inválido(s) descartado(s).`
@@ -5665,6 +5891,7 @@
               if (!Array.isArray(comp.receipts)) comp.receipts = [];
               if (!Number.isSafeInteger(comp.balanceCents)) comp.balanceCents = Core.centsFromValue(comp.balance);
               comp.balance = comp.balanceCents / 100;
+              Core.normalizePreviousBalanceChoice(comp);
               (comp.payments || []).forEach((payment) => {
                 if (!Number.isSafeInteger(payment.amountCents) && payment.amount !== "") payment.amountCents = Core.centsFromValue(payment.amount);
                 if (Number.isSafeInteger(payment.amountCents)) payment.amount = payment.amountCents / 100;
@@ -5679,6 +5906,8 @@
           } else {
             const seededDraft = dataSource.getDraftSeed();
             state.draft = seededDraft && typeof seededDraft === "object" ? seededDraft : newDraft();
+            (state.draft.companies || []).forEach((company) =>
+              Core.normalizePreviousBalanceChoice(company));
           }
           const sd = $("settingsDetails");
           if (sd) sd.open = false;
@@ -5686,6 +5915,7 @@
           await rolloverPreviousDayIfNeeded({ fromDom: false });
           startDayRolloverWatcher();
           if (isSystemAuthenticated()) {
+            prepareDraftPreviousBalances();
             render();
             updateSettingsAccessUI();
             if (hasExternalParcels() && !externalReadOnly() && state.draft.endDate >= todayISO()) {
@@ -5758,7 +5988,34 @@
         $("balanceInput").addEventListener("blur", () => {
           readActiveCompany(false);
           $("balanceInput").value = formatCurrencyBR(state.draft.companies[state.activeCompany].balance);
+          refreshSaveButton();
         });
+        const previousBalanceInput = $("usePreviousBalanceInput");
+        if (previousBalanceInput) {
+          previousBalanceInput.addEventListener("change", () => {
+            const company = state.draft.companies[state.activeCompany];
+            if (!company) return;
+            readActiveCompany(false);
+            prepareDraftPreviousBalances();
+            const decision = Core.setUsePreviousBalance(
+              company, previousBalanceInput.checked);
+            renderPayments();
+            renderReceipts();
+            renderOverview();
+            renderTabs();
+            updateWhatsAppPreview();
+            scheduleAutoSave();
+            if (decision.applied) {
+              notify(`Saldo anterior pré-selecionado: ${formatCentsBR(decision.cents)}. É ponto de partida editável — ajuste para o saldo real do banco se houve movimento fora do controle.`);
+            } else if (decision.reason === "no-previous-balance") {
+              notify("Sem saldo anterior calculado para esta empresa/semana — digite o saldo real do banco.", true);
+            } else if (decision.reason === "unused-adjusted-kept") {
+              notify("Saldo anterior não utilizado. O valor real ajustado ficou no campo, sem voltar sozinho.");
+            } else {
+              notify("Saldo anterior não utilizado — ele fica só para conferência e não entra nos totais.");
+            }
+          });
+        }
 
         ["startDate", "endDate", "referenceTime"].forEach((id) => {
           /* Período: change e blur atualizam na hora, sem demora;
@@ -5849,6 +6106,7 @@
               active.periodManual = true;
             }
             readMetadata();
+            prepareDraftPreviousBalances();
             renderPayments();
             renderReceipts();
             renderOverview();
@@ -5869,6 +6127,7 @@
           }
           active.periodManual = false;
           const changed = autoAdjustCompanyPeriod(active);
+          prepareDraftPreviousBalances();
           renderPayments(); renderReceipts(); renderOverview(); updateWhatsAppPreview(); scheduleAutoSave();
           notify(Core.isValidISODate(state.draft._reportWeekKey)
             ? "Período automático: datas da semana deste relatório."

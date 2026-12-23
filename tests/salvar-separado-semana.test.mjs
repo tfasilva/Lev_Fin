@@ -18,7 +18,8 @@ const kind = (payment) =>
    Retorno do Thiago (22/12/2026 15:13): "quando for salvar, lá
    embaixo tem que ficar separado por semana; no saldo inicial da
    segunda semana pré seleciona o saldo que ficou para aquela
-   semana." Em cima Juntos compartilha o saldo; embaixo, separado. */
+   semana." Em 23/12/2026 ele corrigiu: inicialmente não utiliza;
+   só ticando Utilizar saldo anterior é que pré-seleciona. */
 function weekA() {
   return {
     id: 1, rootId: 1, version: 1,
@@ -127,43 +128,41 @@ test("salvar junto grava separado por semana embaixo, sem card junto", () => {
   assert.match(app, /salvas embaixo separadas por semana/);
 });
 
-test("saldo inicial da segunda semana pré-seleciona a sobra que ficou para ela", () => {
+test("segunda semana nasce desticada: sobra só disponível, sem entrar", () => {
   const joined = Core.joinWeekReports(weekA(), weekB());
   const [segmentA, segmentB] = Core.splitReportByWorkWeek(joined, kind);
-  // Primeira semana: saldo compartilhado de cima, com carimbo.
   assert.equal(segmentA.companies[0].balanceCents, 100000);
   assert.equal(segmentA.companies[0].balanceUpdatedAtISO, "2026-12-21T11:00:00.000Z");
   assert.equal(Core.isPreAppliedBalance(segmentA.companies[0]), false);
-  // Segunda: sobra da primeira = 1.000,00 - 310,00 em aberto
-  // (pago já debitado não subtrai; sábado entra; recebimento
-  // previsto não entra) = 690,00 pré-aplicado e rotulado.
-  assert.equal(segmentB.companies[0].balanceCents, 69000);
-  assert.equal(segmentB.companies[0].balancePreAppliedFromWeekKey, "2026-12-21");
-  assert.equal(segmentB.companies[0].balanceUpdatedAtISO, undefined);
-  assert.equal(Core.isPreAppliedBalance(segmentB.companies[0]), true);
-  assert.equal(Core.balanceOriginLabel(segmentB.companies[0]),
-    "Pré-aplicado da semana anterior — confira/atualize");
-  // Empresa B: sobra negativa também pré-seleciona (500 - 800).
-  assert.equal(segmentB.companies[1].balanceCents, -30000);
-  assert.equal(Core.isPreAppliedBalance(segmentB.companies[1]), true);
-  // Totais de cada semana batem com o detalhe dela.
-  const summaryA = Core.companySummary(segmentA.companies[0], kind,
-    { startDate: segmentA.startDate, endDate: segmentA.endDate });
-  assert.equal(summaryA.afterOpenCents, 69000);
+  // Sobra da primeira = 690,00, mas desticado não entra no saldo.
+  assert.equal(segmentB.companies[0].balanceCents, 0);
+  assert.equal(segmentB.companies[0].usePreviousBalance, false);
+  assert.equal(segmentB.companies[0].previousBalanceCents, 69000);
+  assert.equal(segmentB.companies[0].previousBalanceFromWeekKey, "2026-12-21");
+  assert.equal(segmentB.companies[0].balancePreAppliedFromWeekKey, undefined);
+  assert.equal(Core.isPreAppliedBalance(segmentB.companies[0]), false);
+  assert.equal(Core.previousBalanceChoiceLabel(segmentB.companies[0]),
+    "Saldo anterior não utilizado");
+  // Empresa B: sobra negativa também só fica disponível.
+  assert.equal(segmentB.companies[1].balanceCents, 0);
+  assert.equal(segmentB.companies[1].previousBalanceCents, -30000);
   const summaryB = Core.companySummary(segmentB.companies[0], kind,
     { startDate: segmentB.startDate, endDate: segmentB.endDate });
-  assert.equal(summaryB.balanceCents, 69000);
-  assert.equal(summaryB.afterOpenCents, 39000);
-  assert.equal(summaryB.projectedCents, 48000);
-  // Sintético do card de baixo = detalhe da semana.
+  assert.equal(summaryB.balanceCents, 0);
+  assert.equal(summaryB.afterOpenCents, -30000);
+  assert.equal(summaryB.projectedCents, -21000);
   const frozenB = Core.frozenTotalsFor(segmentB, kind,
     (company) => Core.historyCompanyPeriod(company, segmentB));
-  assert.equal(frozenB.companies[0].balanceCents, 69000);
-  assert.equal(frozenB.companies[0].payableCents, 30000);
-  assert.equal(frozenB.companies[0].afterOpenCents, 39000);
+  assert.equal(frozenB.companies[0].balanceCents, 0);
+  assert.equal(frozenB.companies[0].afterOpenCents, -30000);
+  // Ticando, pré-seleciona a sobra como ponto de partida editável.
+  Core.setUsePreviousBalance(segmentB.companies[0], true);
+  assert.equal(segmentB.companies[0].balanceCents, 69000);
+  assert.equal(Core.balanceOriginLabel(segmentB.companies[0]),
+    "Saldo anterior utilizado — confira/atualize");
 });
 
-test("três semanas juntas: sobra acumulada pré-seleciona em cada seguinte", () => {
+test("três semanas juntas: sobra acumulada disponível em cada seguinte, desticada", () => {
   const weekC = weekB();
   weekC.id = 3; weekC.rootId = 3;
   weekC.startDate = "2027-01-04"; weekC.endDate = "2027-01-08";
@@ -179,47 +178,61 @@ test("três semanas juntas: sobra acumulada pré-seleciona em cada seguinte", ()
   const segments = Core.splitReportByWorkWeek(joined, kind);
   assert.deepEqual(segments.map((segment) => segment.weekKey),
     ["2026-12-21", "2026-12-28", "2027-01-04"]);
-  assert.equal(segments[1].companies[0].balanceCents, 69000);
-  // Terceira: 1.000 - 310 (semana 1) - 300 (semana 2) = 390.
-  assert.equal(segments[2].companies[0].balanceCents, 39000);
-  assert.equal(segments[2].companies[0].balancePreAppliedFromWeekKey, "2026-12-28");
+  assert.equal(segments[1].companies[0].balanceCents, 0);
+  assert.equal(segments[1].companies[0].previousBalanceCents, 69000);
+  assert.equal(segments[2].companies[0].balanceCents, 0);
+  assert.equal(segments[2].companies[0].previousBalanceCents, 39000);
+  assert.equal(segments[2].companies[0].previousBalanceFromWeekKey, "2026-12-28");
   assert.deepEqual(
     segments.flatMap(itemDescriptions).sort(), itemDescriptions(joined));
 });
 
-test("atualizar o saldo da segunda semana vence a pré-seleção e ela não volta ao reabrir", () => {
+test("ticar, ajustar para o real e desticar sem perder o ajuste nem voltar sozinho", () => {
   const joined = Core.joinWeekReports(weekA(), weekB());
   const [segmentA, segmentB] = Core.splitReportByWorkWeek(joined, kind);
-  // Abrir a segunda semana separada: pré-aplicado conferido.
   const opened = Core.applySeparateWeekBalance(segmentB, segmentA, kind);
-  assert.equal(opened.report.companies[0].balanceCents, 69000);
-  assert.equal(Core.isPreAppliedBalance(opened.report.companies[0]), true);
-  // Ele atualiza com o saldo do banco: atualizado manda.
+  assert.equal(opened.decisions[0].applied, false);
+  assert.equal(opened.decisions[0].availableCents, 69000);
+  assert.equal(opened.report.companies[0].balanceCents, 0);
   const company = opened.report.companies[0];
-  Core.markBalanceUpdated(company, 65000, "2026-12-28T12:00:00.000Z");
-  assert.equal(Core.isPreAppliedBalance(company), false);
+  Core.setUsePreviousBalance(company, true);
+  assert.equal(company.balanceCents, 69000);
+  assert.equal(Core.usesPreviousBalance(company), true);
+  // Editar depois do tique não destica nem volta ao anterior.
+  Core.markBalanceUpdated(company, 65000, "2026-12-28T12:00:00.000Z",
+    { preservePreviousChoice: true });
+  assert.equal(Core.usesPreviousBalance(company), true);
+  assert.equal(Core.previousBalanceWasAdjusted(company), true);
+  assert.equal(Core.balanceOriginLabel(company),
+    "Saldo anterior utilizado e ajustado — confira/atualize");
   const reopened = Core.applySeparateWeekBalance(opened.report, segmentA, kind);
-  assert.equal(reopened.decisions[0].applied, false);
+  assert.equal(reopened.decisions[0].applied, true);
+  assert.equal(reopened.decisions[0].reason, "previous-balance-adjusted-kept");
   assert.equal(reopened.report.companies[0].balanceCents, 65000);
-  // Salvar o conjunto junto de novo não volta a pré-seleção por
-  // cima do atualizado daquela semana (card que não foi o juntado).
-  const merged = Core.mergeReportItems(
-    Core.splitReportByWorkWeek(joined, kind)[1], opened.report).report;
-  assert.equal(Core.isPreAppliedBalance(merged.companies[0]), true);
-  Core.preserveUpdatedOwnBalances(merged, opened.report);
-  assert.equal(merged.companies[0].balanceCents, 65000);
-  assert.equal(Core.isPreAppliedBalance(merged.companies[0]), false);
-  assert.match(app, /Core\.preserveUpdatedOwnBalances\(toSave, existing\)/);
-  // Duplicado da mesma semana consolidando: atualizado manda mesmo
-  // se o card pré-aplicado é mais novo.
-  const preAppliedCard = Core.splitReportByWorkWeek(joined, kind)[1];
-  preAppliedCard.id = 20; preAppliedCard.rootId = 20;
-  preAppliedCard.savedAt = "2026-12-28T15:00:00.000Z";
+  // Salvar junto de novo preserva tique/ajuste daquela semana.
+  const segmentAgain = Core.splitReportByWorkWeek(joined, kind)[1];
+  Core.preservePreviousBalanceChoices(segmentAgain, opened.report);
+  assert.equal(segmentAgain.companies[0].balanceCents, 65000);
+  assert.equal(Core.usesPreviousBalance(segmentAgain.companies[0]), true);
+  assert.match(app, /Core\.preservePreviousBalanceChoices\(toSave, existing\)/);
+  // Desticar depois do ajuste mantém o saldo real digitado.
+  Core.setUsePreviousBalance(company, false);
+  assert.equal(company.balanceCents, 65000);
+  assert.equal(Core.usesPreviousBalance(company), false);
+  const reopenedUnused = Core.applySeparateWeekBalance(opened.report, segmentA, kind);
+  assert.equal(reopenedUnused.report.companies[0].balanceCents, 65000);
+  assert.equal(reopenedUnused.decisions[0].availableCents, 69000);
+  // Consolidando duplicados: atualizado desticado manda sobre
+  // ticado sem ajuste, mesmo se o ticado é mais novo.
+  const tickedCard = Core.splitReportByWorkWeek(joined, kind)[1];
+  Core.setUsePreviousBalance(tickedCard.companies[0], true);
+  tickedCard.id = 20; tickedCard.rootId = 20;
+  tickedCard.savedAt = "2026-12-28T15:00:00.000Z";
   const updatedCard = JSON.parse(JSON.stringify(opened.report));
   updatedCard.id = 21; updatedCard.rootId = 21;
   updatedCard.savedAt = "2026-12-28T12:30:00.000Z";
   const consolidated = Core.consolidateDuplicateWeekReports(
-    [preAppliedCard, updatedCard]);
+    [tickedCard, updatedCard]);
   const visibleB = consolidated.reports.filter(
     (report) => !Core.isSupersededReport(report) &&
       report.weekKey === "2026-12-28");
@@ -229,19 +242,19 @@ test("atualizar o saldo da segunda semana vence a pré-seleção e ela não volt
   assert.equal(Core.isPreAppliedBalance(latestB.companies[0]), false);
 });
 
-test("abrir a segunda semana a partir do conjunto já traz a sobra pré-selecionada", () => {
+test("abrir a segunda semana do conjunto nasce desticada, sobra só disponível", () => {
   const joined = Core.joinWeekReports(weekA(), weekB());
   const onlyB = Core.extractWeekReport(joined, "2026-12-28", kind);
   assert.equal(onlyB.companies[0].payments.length, 1);
-  assert.equal(onlyB.companies[0].balanceCents, 69000);
-  assert.equal(Core.balanceOriginLabel(onlyB.companies[0]),
-    "Pré-aplicado da semana anterior — confira/atualize");
-  // App: semana anterior só dentro do conjunto de cima também vale.
+  assert.equal(onlyB.companies[0].balanceCents, 0);
+  assert.equal(onlyB.companies[0].previousBalanceCents, 69000);
+  assert.equal(Core.previousBalanceChoiceLabel(onlyB.companies[0]),
+    "Saldo anterior não utilizado");
   assert.match(app, /Core\.reportThroughWeek\(currentSnapshot, previousKey\)/);
   assert.match(app, /Core\.extractWeekReport\(card, weekKey, reportStatusKind\)/);
 });
 
-test("card junto já salvo pelo PR #40 se separa embaixo ao carregar, sem perder lançamento", () => {
+test("card junto já salvo se separa embaixo desticado, sem perder lançamento", () => {
   const joined = Core.joinWeekReports(weekA(), weekB());
   joined.id = 10; joined.rootId = 10;
   joined.savedAt = "2026-12-22T14:00:00.000Z";
@@ -251,38 +264,30 @@ test("card junto já salvo pelo PR #40 se separa embaixo ao carregar, sem perder
   const separateB = weekB();
   separateB.supersededByJoin = true;
   separateB.joinedIntoRootId = 10;
-
   const migrated = Core.separateJoinedReportsBelow([joined, separateA, separateB], kind);
   assert.equal(migrated.changed, true);
   const visible = migrated.reports.filter((report) => !Core.isSupersededReport(report));
-  // Embaixo só cards separados, um por semana, reaproveitando os
-  // originais; o junto continua no backup como substituído.
   assert.deepEqual(visible.map((report) => report.weekKey).sort(),
     ["2026-12-21", "2026-12-28"]);
   assert.equal(visible.some((report) => Core.isJoinedWeeksReport(report)), false);
   assert.deepEqual(visible.map((report) => report.id).sort(), [1, 2]);
-  const joinedAfter = migrated.reports.find((report) => report.id === 10);
-  assert.equal(joinedAfter.supersededBySplit, true);
-  // Nenhum lançamento perdido nem duplicado nos visíveis.
+  assert.equal(migrated.reports.find((report) => report.id === 10)
+    .supersededBySplit, true);
   assert.deepEqual(visible.flatMap(itemDescriptions).sort(),
     itemDescriptions(joined));
-  // Segunda semana com a sobra pré-selecionada.
   const cardB = visible.find((report) => report.weekKey === "2026-12-28");
-  assert.equal(cardB.companies[0].balanceCents, 69000);
-  assert.equal(Core.isPreAppliedBalance(cardB.companies[0]), true);
-  // Idempotente: carregar de novo não muda nem duplica.
+  assert.equal(cardB.companies[0].balanceCents, 0);
+  assert.equal(cardB.companies[0].previousBalanceCents, 69000);
+  assert.equal(Core.isPreAppliedBalance(cardB.companies[0]), false);
+  // Saldo atualizado próprio da Empresa B continua mandando.
+  assert.equal(cardB.companies[1].balanceCents, 12300);
   const again = Core.separateJoinedReportsBelow(migrated.reports, kind);
   assert.equal(again.changed, false);
-  assert.deepEqual(
-    again.reports.filter((report) => !Core.isSupersededReport(report))
-      .flatMap(itemDescriptions).sort(),
-    itemDescriptions(joined));
-  // App migra ao carregar o histórico e ao salvar.
   assert.match(app, /Core\.separateJoinedReportsBelow\(reports, reportStatusKind\)/);
   assert.match(app, /splitLegacyMultiWeekReports\(readHistoryReports\(\)\)/);
 });
 
-test("card junto sem card separado original cria um card por semana embaixo", () => {
+test("card junto sem original cria um card por semana, segunda desticada", () => {
   const joined = Core.joinWeekReports(weekA(), weekB());
   joined.id = 10; joined.rootId = 10;
   joined.savedAt = "2026-12-22T14:00:00.000Z";
@@ -291,8 +296,9 @@ test("card junto sem card separado original cria um card por semana embaixo", ()
   assert.equal(visible.length, 2);
   assert.deepEqual(visible.flatMap(itemDescriptions).sort(),
     itemDescriptions(joined));
-  assert.equal(visible.find((r) => r.weekKey === "2026-12-28")
-    .companies[0].balanceCents, 69000);
+  const cardB = visible.find((r) => r.weekKey === "2026-12-28");
+  assert.equal(cardB.companies[0].balanceCents, 0);
+  assert.equal(cardB.companies[0].previousBalanceCents, 69000);
 });
 
 test("em cima apaga, embaixo não: cópia preservada do conjunto continua por semana", () => {
@@ -327,7 +333,8 @@ test("reabrir pelo histórico continua oferecendo Juntos/Separados", () => {
   assert.equal(decision.needsChoice, true);
   assert.match(app, /const choice = await askWeekJoinChoice\(currentWeekKeys, targetWeekKeys\);/);
   // Caixa avisa que salvar grava separado embaixo.
-  assert.match(app, /Ao salvar, embaixo fica separado por semana e o saldo inicial da/);
+  assert.match(app, /Ao salvar, embaixo fica separado por semana\. Da segunda em diante/);
+  assert.match(app, /Utilizar saldo anterior nasce desticada/);
 });
 
 test("saídas coerentes com o modo de cima: junto um bloco, separado por semana", () => {
@@ -343,13 +350,14 @@ test("saídas coerentes com o modo de cima: junto um bloco, separado por semana"
   const [segmentA, segmentB] = Core.splitReportByWorkWeek(joined, kind);
   assert.equal(Core.reportOutputSegments(segmentA).length, 1);
   assert.equal(Core.reportOutputSegments(segmentB).length, 1);
-  // WhatsApp da segunda semana separada: Saldo Inicial pré-aplicado.
+  // WhatsApp da segunda semana desticada: Saldo Atual sem anterior.
   const summaryB = Core.companySummary(segmentB.companies[0], kind,
     { startDate: segmentB.startDate, endDate: segmentB.endDate });
   const lines = Core.whatsappCompanyReportLines({
     index: 0, name: "Empresa A", bank: "Banco Exemplo",
-    balancePreApplied: true,
+    balancePreApplied: Core.isPreAppliedBalance(segmentB.companies[0]),
     balanceOriginLabel: Core.balanceOriginLabel(segmentB.companies[0]),
+    previousBalanceNotUsedLabel: Core.PREVIOUS_BALANCE_NOT_USED_LABEL,
     balanceCents: summaryB.balanceCents,
     finalCents: summaryB.afterOpenCents,
     projectedCents: summaryB.projectedCents,
@@ -361,13 +369,14 @@ test("saídas coerentes com o modo de cima: junto um bloco, separado por semana"
     totalPaidCents: summaryB.paidCents,
     days: []
   }).join("\n");
-  assert.match(lines, /💵 Saldo Inicial: \*R\$ 690,00\*/);
-  assert.match(lines, /Pré-aplicado da semana anterior — confira\/atualize/);
-  assert.doesNotMatch(lines, /Saldo Atual/);
+  assert.match(lines, /💵 Saldo Atual: \*R\$ 0,00\*/);
+  assert.match(lines, /Saldo anterior não utilizado/);
+  assert.doesNotMatch(lines, /Saldo Inicial/);
   // PDF/Excel leem os mesmos segmentos do modo de cima.
   assert.match(app, /const segments = outputSegments\(state\.draft\);/);
   assert.match(app, /SEMANAS JUNTAS \$\{dateBR\(segment\.startDate\)\} A \$\{dateBR\(segment\.endDate\)\} — UM LEVANTAMENTO SÓ, SALDO COMPARTILHADO/);
-  assert.match(app, /Saldo inicial pré-aplicado da semana anterior — confira\/atualize/);
+  assert.match(app, /previousBalanceNotUsedLabel/);
+  assert.match(app, /Saldo anterior não utilizado/);
 });
 
 test("itens idênticos legítimos não somem nem duplicam ao separar", () => {
@@ -383,8 +392,8 @@ test("itens idênticos legítimos não somem nem duplicam ao separar", () => {
 });
 
 test("cache v55 salvar-separado-semana nas referências", () => {
-  assert.match(sw, /levfin-v56-20261223-mascara-centavos/);
-  assert.match(sw, /core\/levantamento-app\.js\?v=20261223-mascara-centavos/);
-  assert.match(index, /core\/finance-core\.js\?v=20261223-mascara-centavos/);
-  assert.match(bootstrap, /VERSION_QUERY = "20261223-mascara-centavos"/);
+  assert.match(sw, /levfin-v57-20261223-saldo-anterior-botao/);
+  assert.match(sw, /core\/levantamento-app\.js\?v=20261223-saldo-anterior-botao/);
+  assert.match(index, /core\/finance-core\.js\?v=20261223-saldo-anterior-botao/);
+  assert.match(bootstrap, /VERSION_QUERY = "20261223-saldo-anterior-botao"/);
 });

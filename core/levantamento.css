@@ -18,6 +18,9 @@
       --primary-bg: #157a56;
       --primary-bg-hover: #0f5f44;
       --on-primary: #ffffff;
+      --update-bg: #8a5a00;
+      --update-bg-hover: #754c00;
+      --on-update: #ffffff;
       --whatsapp-bg: #14713f;
       --whatsapp-bg-hover: #0f5f34;
       --green-dark: #0a1f19;
@@ -77,6 +80,9 @@
       --primary-bg: #1e7a52;
       --primary-bg-hover: #186a49;
       --on-primary: #ffffff;
+      --update-bg: #d99a2b;
+      --update-bg-hover: #eab54d;
+      --on-update: #201400;
       --whatsapp-bg: #14713f;
       --whatsapp-bg-hover: #0f5f34;
       --green-dark: #05120e;
@@ -260,6 +266,57 @@
     .button.primary:hover {
       background: var(--primary-bg-hover);
       border-color: var(--primary-bg-hover);
+    }
+    /* Botão Salvar/Atualizar/Salvo: mesmo tamanho e posição nos
+       três estados, para não pular. Salvo neutro/apagado e
+       desabilitado; Salvar verde de ação; Atualizar âmbar de
+       pendência, sem parecer erro. */
+    .button.save-state-button {
+      width: 132px;
+      min-width: 132px;
+      height: var(--control-height);
+      flex: 0 0 132px;
+      padding: 0 12px;
+      white-space: nowrap;
+    }
+    .save-button-icon {
+      width: 18px;
+      flex: 0 0 18px;
+      text-align: center;
+      font-weight: 900;
+      line-height: 1;
+    }
+    .save-button-label { min-width: 62px; text-align: center; }
+    .button.save-state-button.is-save {
+      border-color: var(--primary-bg);
+      background: var(--primary-bg);
+      color: var(--on-primary);
+    }
+    .button.save-state-button.is-save:hover:not(:disabled) {
+      border-color: var(--primary-bg-hover);
+      background: var(--primary-bg-hover);
+    }
+    .button.save-state-button.is-update {
+      border-color: var(--update-bg);
+      background: var(--update-bg);
+      color: var(--on-update);
+    }
+    .button.save-state-button.is-update:hover:not(:disabled) {
+      border-color: var(--update-bg-hover);
+      background: var(--update-bg-hover);
+    }
+    .button.save-state-button.is-saved,
+    .button.save-state-button:disabled {
+      border-color: var(--line-subtle);
+      background: var(--paper-elevated);
+      color: var(--muted);
+      cursor: not-allowed;
+      opacity: .82;
+      box-shadow: none;
+      transform: none;
+    }
+    .button.save-state-button.is-saved .save-button-icon {
+      color: var(--green);
     }
     .button.whatsapp {
       border-color: var(--whatsapp-bg);
@@ -1063,7 +1120,7 @@
       font-weight: 700;
       color: var(--ink-secondary);
     }
-    .balance-box input {
+    .balance-box > .balance-input-wrap > input {
       width: 184px;
       min-height: var(--touch-height);
       font-weight: 800;
@@ -2308,7 +2365,7 @@
       .company-toolbar { flex-direction: column; align-items: stretch; }
       .balance-box { flex-wrap: wrap; }
       .balance-input-wrap { flex: 1 1 100%; }
-      .balance-box input { width: 100%; }
+      .balance-box > .balance-input-wrap > input { width: 100%; }
       .payment-filters { flex-wrap: wrap; }
       .payment-filters .list-filter-control { flex: 1 1 180px; }
       .search-filter-box { max-width: 100%; }
@@ -3095,6 +3152,65 @@ select.remittance-type-select.is-pending-method option,
 }
 
 /* ===== Semanas juntas ou separadas (22/12/2026) ===== */
+/* Caixa de ticar do saldo anterior: nasce desticada; o valor
+   anterior fica visível ao lado para conferência, sem entrar no
+   saldo até ele ticar. */
+.previous-balance-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--touch-height);
+  padding: 6px 10px;
+  border: 1px dashed var(--amber);
+  border-radius: var(--radius-sm);
+  background: var(--amber-pale);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  max-width: 340px;
+}
+.previous-balance-toggle input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  flex: none;
+  accent-color: var(--green-dark);
+  cursor: pointer;
+}
+.previous-balance-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.25;
+}
+.previous-balance-toggle-text > span {
+  font-size: 12.5px;
+  font-weight: 800;
+}
+.previous-balance-toggle-text strong {
+  font-size: 12px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.previous-balance-toggle-text small {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.previous-balance-toggle.is-used {
+  border-style: solid;
+  border-color: var(--green-dark);
+}
+.previous-balance-toggle.is-unavailable {
+  opacity: .72;
+  cursor: not-allowed;
+}
+.previous-balance-toggle.is-unavailable input[type="checkbox"] {
+  cursor: not-allowed;
+}
+@media (max-width: 600px) {
+  .previous-balance-toggle { width: 100%; max-width: none; }
+}
+
 .balance-updated-at.is-preapplied {
   color: var(--amber-badge-text);
   background: var(--amber-pale);

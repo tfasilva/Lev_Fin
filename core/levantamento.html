@@ -13,7 +13,7 @@
         <button class="button hidden" id="refreshExternalButton" type="button" title="Montar o dia com parcelas, saldo e previsão do gestão, sem duplicar">↻ Atualizar do gestão</button>
         <button class="button" id="exportCsvButton" type="button" title="Exportar dados para Excel/Sheets">📊 Excel</button>
         <button class="button" id="printPdfButton" type="button" title="Salvar PDF">📄 PDF</button>
-        <button class="button primary" id="saveReportButton" type="button" title="Salvar Levantamento">💾 Salvar</button>
+        <button class="button primary save-state-button is-save" id="saveReportButton" type="button" data-save-state="save" title="Salvar este levantamento no histórico"><span class="save-button-icon" aria-hidden="true">💾</span><span class="save-button-label">Salvar</span></button>
       </div>
     </section>
 
@@ -31,7 +31,7 @@
         <div class="stat-breakdown" id="projectedByCompany"></div>
       </article>
       <article class="stat-card tone-balance" id="overallBalanceCard">
-        <div class="stat-label">Saldo bancário atual</div>
+        <div class="stat-label" id="overallBalanceLabel">Saldo bancário atual</div>
         <div class="stat-value" id="overallBalance">R$ 0,00</div>
         <div class="stat-breakdown" id="balanceByCompany"></div>
       </article>
@@ -62,7 +62,7 @@
       <div class="panel-heading">
         <div>
           <h2 class="panel-title">📅 Período do Levantamento</h2>
-          <p class="panel-description">O período <strong>da empresa selecionada</strong> segue a semana útil, de segunda a sexta: na semana atual, a data inicial é o dia atual (se hoje é terça, começa na terça) e a data final é a sexta-feira. Ao abrir um relatório de outra semana, as datas são as da semana dele: semana que vem abre de segunda a sexta dela, e semana já passada abre de segunda a sexta da semana à qual o relatório pertencia. O horário de corte é a hora em que você copiar os dados da empresa para enviar. As caixas ficam abertas: ajustar as datas na mão pausa o automático nesta empresa, e o salvamento continua considerando a semana toda. Estando numa semana e abrindo outra semana (pelo histórico ou trocando o período), abre uma caixa perguntando se os lançamentos das duas semanas ficam <strong>juntos</strong> (um levantamento só, compartilhando o saldo de cima) ou <strong>separados</strong> (cada semana seu relatório; sem saldo atualizado, a sobra da semana anterior entra pré-aplicada como saldo inicial, para conferir/atualizar).</p>
+          <p class="panel-description">O período <strong>da empresa selecionada</strong> segue a semana útil, de segunda a sexta: na semana atual, a data inicial é o dia atual (se hoje é terça, começa na terça) e a data final é a sexta-feira. Ao abrir um relatório de outra semana, as datas são as da semana dele: semana que vem abre de segunda a sexta dela, e semana já passada abre de segunda a sexta da semana à qual o relatório pertencia. O horário de corte é a hora em que você copiar os dados da empresa para enviar. As caixas ficam abertas: ajustar as datas na mão pausa o automático nesta empresa, e o salvamento continua considerando a semana toda. Estando numa semana e abrindo outra semana (pelo histórico ou trocando o período), abre uma caixa perguntando se os lançamentos das duas semanas ficam <strong>juntos</strong> (um levantamento só, compartilhando o saldo de cima) ou <strong>separados</strong> (cada semana seu relatório; a caixa <strong>Utilizar saldo anterior</strong> nasce desticada, porque movimento fora do controle pode fazer o saldo calculado não bater com o banco — você digita o saldo real, e só ticando é que a sobra da semana anterior é pré-selecionada como ponto de partida editável).</p>
         </div>
       </div>
       <div class="field-grid period-grid">
@@ -111,6 +111,14 @@
           <!-- campo de entrada ao lado do grupo de label -->
           <div class="balance-input-wrap">
             <input id="balanceInput" type="text" inputmode="numeric" placeholder="R$ 0,00">
+            <label class="previous-balance-toggle" id="previousBalanceToggleWrap" for="usePreviousBalanceInput" title="Inicialmente não utiliza: digite o saldo real do banco. Ticando, o saldo anterior é pré-selecionado como ponto de partida editável.">
+              <input id="usePreviousBalanceInput" type="checkbox">
+              <span class="previous-balance-toggle-text">
+                <span>Utilizar saldo anterior</span>
+                <strong id="previousBalanceValue">Saldo anterior não disponível</strong>
+                <small id="previousBalanceState">Não utilizado — digite o saldo real do banco</small>
+              </span>
+            </label>
           </div>
         </div>
         <div class="payment-filters">
