@@ -380,7 +380,7 @@ test("ⓘ balão independente e caixa do tique em uma linha no formato dele", ()
   assert.match(css, /\.previous-balance-toggle-text \{[^}]*flex-direction: row;[^}]*white-space: nowrap;/s);
   assert.match(app, /valueEl\.textContent = candidate\s*\? formatCentsBR\(candidate\.cents\)/);
   /* Espaçamento proporcional da área do saldo/filtros. */
-  assert.match(css, /\.balance-box \{\s*grid-template-columns: minmax\(280px, auto\) 190px minmax\(360px, 470px\);\s*gap: 16px;/);
+  assert.match(css, /\.balance-box \{\s*grid-template-columns: max-content 176px max-content;\s*gap: 16px;/);
   assert.match(css, /\.company-toolbar \{ gap: 14px; \}/);
 });
 

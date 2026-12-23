@@ -38,5 +38,5 @@ test("Pendente aparece coerente em tela, WhatsApp, PDF, Excel e cartão", () => 
 test("Pendente salva e relata sem bloquear; Pago/Autorizado seguem não se aplica", () => {
   assert.match(app, /if \(!isPendingMethod\(remType\) && !getRemittanceMethodConfig\(remType\)\)/);
   assert.match(app, /remittance-not-needed/);
-  assert.match(sw, /levfin-v64-20261223-conferencia-calculo/);
+  assert.match(sw, /levfin-v65-20261223-caixas-conteudo/);
 });

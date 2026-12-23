@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v64-20261223-conferencia-calculo";
+const CACHE_NAME = "levfin-v65-20261223-caixas-conteudo";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261223-conferencia-calculo",
-  "./core/ocr-print.js?v=20261223-conferencia-calculo",
-  "./core/levantamento-app.js?v=20261223-conferencia-calculo",
-  "./core/levantamento.css?v=20261223-conferencia-calculo",
-  "./core/levantamento.html?v=20261223-conferencia-calculo",
+  "./core/finance-core.js?v=20261223-caixas-conteudo",
+  "./core/ocr-print.js?v=20261223-caixas-conteudo",
+  "./core/levantamento-app.js?v=20261223-caixas-conteudo",
+  "./core/levantamento.css?v=20261223-caixas-conteudo",
+  "./core/levantamento.html?v=20261223-caixas-conteudo",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261223-conferencia-calculo",
+  "./host/pages/pages-bootstrap.js?v=20261223-caixas-conteudo",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",
