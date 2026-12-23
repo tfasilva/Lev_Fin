@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v62-20261223-periodo-linha";
+const CACHE_NAME = "levfin-v63-20261223-botao-salvo";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261223-periodo-linha",
-  "./core/ocr-print.js?v=20261223-periodo-linha",
-  "./core/levantamento-app.js?v=20261223-periodo-linha",
-  "./core/levantamento.css?v=20261223-periodo-linha",
-  "./core/levantamento.html?v=20261223-periodo-linha",
+  "./core/finance-core.js?v=20261223-botao-salvo",
+  "./core/ocr-print.js?v=20261223-botao-salvo",
+  "./core/levantamento-app.js?v=20261223-botao-salvo",
+  "./core/levantamento.css?v=20261223-botao-salvo",
+  "./core/levantamento.html?v=20261223-botao-salvo",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261223-periodo-linha",
+  "./host/pages/pages-bootstrap.js?v=20261223-botao-salvo",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

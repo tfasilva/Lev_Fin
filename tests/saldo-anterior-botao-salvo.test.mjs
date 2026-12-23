@@ -272,15 +272,20 @@ test("ⓘ: explicação adicional no fim do título, tela só com o essencial", 
   assert.match(html, /id="balanceInfoPopover"[\s\S]*?atualize aqui o saldo real que está no banco/);
   /* Saldo anterior: título + ⓘ, valor/semana e estado curto. */
   assert.match(html, /Utilizar saldo anterior[\s\S]*?aria-controls="previousBalanceInfoPopover"/);
-  assert.match(html, /id="previousBalanceInfoPopover"[\s\S]*?nasce desticada porque movimento fora do controle/);
-  assert.match(html, /id="previousBalanceInfoPopover"[\s\S]*?pré-selecionado como ponto de partida editável/);
+  /* Dentro do ⓘ dessa caixa vai só a semana do saldo anterior. */
+  assert.match(html, /id="previousBalanceInfoPopover"[^>]*><span id="previousBalanceWeekInfo">Semana anterior<\/span><\/div>/);
+  assert.match(app, /Semana de \$\{shortBR\(candidate\.fromWeekKey\)\} a \$\{shortBR\(Core\.addDaysISO\(candidate\.fromWeekKey, 4\)\)\}/);
+  /* Formato dele em uma linha: Utilizar saldo anterior | R$ valor. */
+  assert.match(html, /<span>Utilizar saldo anterior \|<\/span> <strong id="previousBalanceValue">/);
   assert.match(html, /<small id="previousBalanceState">Não utilizado<\/small>/);
   /* ⓘ fora do label da caixa: clicar nele não tica/destica. */
   const mainLabel = html.slice(html.indexOf('class="previous-balance-main"'), html.indexOf('aria-controls="previousBalanceInfoPopover"'));
   assert.ok(mainLabel.indexOf("</label>") > -1 && mainLabel.indexOf("</label>") < mainLabel.indexOf("data-info-help-button"));
-  /* Painel no fluxo: abre inteiro, sem posição absoluta sobre filtros. */
-  assert.match(css, /\.info-help-popover \{[^}]*display: grid;/s);
-  assert.doesNotMatch(css, /\.info-help-popover \{[^}]*position: absolute/s);
+  /* Balão independente: por cima do conteúdo, sem empurrar layout. */
+  assert.match(css, /\.info-help-popover \{[^}]*position: fixed;[^}]*z-index: 1200;/s);
+  assert.match(app, /document\.addEventListener\("mouseover"/);
+  assert.match(app, /document\.addEventListener\("mouseout"/);
+  assert.match(app, /positionInfoBalloon/);
   assert.match(css, /\.info-help-button \{[^}]*border: 1\.5px solid var\(--blue\);[^}]*background: var\(--blue-pale\);[^}]*color: var\(--blue-badge-text\);/s);
   assert.match(app, /closest\("\[data-info-help-button\]"\)/);
   assert.match(app, /aria-expanded/);
@@ -310,4 +315,88 @@ test("ⓘ em todo o levantamento: explicação adicional fora da tela", () => {
   assert.match(html, /class="import-warning"/);
   assert.match(html, /Copie o print, clique na caixa abaixo e use Ctrl\+V/);
   assert.match(html, /Cole o código ou envie a imagem do boleto\./);
+});
+
+test("botão volta para Salvo: partes do detalhe no rascunho não são diferença fantasma", () => {
+  /* Causa do relato de 23/12 às 12:25: renderizar a linha adiciona
+     supplier/history ao item do rascunho, mas o histórico gravado
+     tinha só a description montada (e manualType vazio descartado).
+     Mesmo conteúdo acusava Atualizar para sempre. */
+  const saved = currentReport();
+  const draft = clone(saved);
+  draft.companies[0].payments[0].supplier = "Fornecedor Dois";
+  draft.companies[0].payments[0].history = "Item";
+  draft.companies[0].payments[0].manualType = "";
+  draft.companies[0].receipts[0].supplier = "Cliente Um";
+  draft.companies[0].receipts[0].history = "Item";
+  draft.companies[0].receipts[0].jaNoSaldo = false;
+  assert.equal(Core.saveButtonState(draft, [saved], kind).state, "saved");
+  /* E o inverso: histórico novo com partes, rascunho só com descrição. */
+  const savedWithParts = clone(draft);
+  assert.equal(Core.saveButtonState(clone(saved), [savedWithParts], kind).state, "saved");
+  /* Alteração real nas partes continua acendendo Atualizar. */
+  const changed = clone(draft);
+  changed.companies[0].payments[0].history = "Outro item";
+  changed.companies[0].payments[0].description = "Fornecedor Dois | Outro item";
+  assert.equal(Core.saveButtonState(changed, [saved], kind).state, "update");
+});
+
+test("ciclo inteiro: alterar acende, gravar volta Salvo, recarregar continua Salvo", () => {
+  const saved = currentReport();
+  const draft = clone(saved);
+  draft.companies[0].payments[0].supplier = "Fornecedor Dois";
+  draft.companies[0].payments[0].history = "Item";
+  draft.companies[0].payments[0].amountCents = 21000;
+  draft.companies[0].payments[0].amount = 210;
+  assert.equal(Core.saveButtonState(draft, [saved], kind).state, "update");
+  /* Gravar = segmento vira card do histórico, normalizado como o
+     app grava (sem manualType vazio, partes preservadas). */
+  const recorded = clone(draft);
+  recorded.version = 2;
+  recorded.savedAt = "2026-12-23T15:25:00.000Z";
+  assert.equal(Core.saveButtonState(draft, [recorded], kind).state, "saved");
+  const reloaded = clone(draft);
+  assert.equal(Core.saveButtonState(reloaded, [clone(recorded)], kind).state, "saved");
+  reloaded.companies[0].balanceCents = 12345;
+  assert.equal(Core.saveButtonState(reloaded, [recorded], kind).state, "update");
+});
+
+test("falha ao gravar avisa claro e botão não finge Salvo", () => {
+  assert.match(app, /normalizeDetailParts\(payment, normalized\)/);
+  assert.match(app, /normalizeDetailParts\(receipt, normalized\)/);
+  assert.match(app, /nada foi atualizado\. Exporte um backup agora e tente de novo/);
+  assert.match(app, /ainda há diferença pendente — o botão continua em Atualizar/);
+  assert.match(app, /const buttonState = refreshSaveButton\(\);/);
+});
+
+test("ⓘ balão independente e caixa do tique em uma linha no formato dele", () => {
+  /* Balão por cima, sem empurrar layout; hover mostra, sair some,
+     toque fixa, Esc/clique fora fecham, acima se não couber abaixo. */
+  assert.match(css, /\.info-help-popover \{[^}]*position: fixed;[^}]*max-width: min\(420px, calc\(100vw - 16px\)\);[^}]*box-shadow:/s);
+  assert.match(app, /rect\.top - height - margin >= margin/);
+  assert.match(app, /infoBalloon\.pinned = true/);
+  assert.match(app, /event\.key === "Escape" && infoBalloon\.popover/);
+  /* Uma linha sem quebra: Utilizar saldo anterior | R$ valor. */
+  assert.match(css, /\.previous-balance-toggle-text \{[^}]*flex-direction: row;[^}]*white-space: nowrap;/s);
+  assert.match(app, /valueEl\.textContent = candidate\s*\? formatCentsBR\(candidate\.cents\)/);
+  /* Espaçamento proporcional da área do saldo/filtros. */
+  assert.match(css, /\.balance-box \{\s*grid-template-columns: minmax\(280px, auto\) 190px minmax\(360px, 470px\);\s*gap: 16px;/);
+  assert.match(css, /\.company-toolbar \{ gap: 14px; \}/);
+});
+
+test("sobras entre cards de saldo, aviso e Pré-visualização uniformes", () => {
+  assert.match(css, /\.table-bottom-bar \{ gap: 12px; margin-top: 12px; \}/);
+  assert.match(css, /\.totals-grid, \.overview \{ gap: 12px; \}/);
+  assert.match(css, /\.totals-warning \{ margin-top: 12px; line-height: 1\.5; \}/);
+  assert.match(css, /\.company-preview-panel \{ margin-top: 12px; \}/);
+  assert.match(css, /\.company-preview-body \{ gap: 12px; padding: 14px; \}/);
+});
+
+test("sobras em todo o site: escala única de espaçamento", () => {
+  assert.match(css, /\.panel \{ margin-bottom: 14px; padding: 18px; \}/);
+  assert.match(css, /\.panel-heading \{ margin-bottom: 12px; gap: 12px; \}/);
+  assert.match(css, /\.field-grid \{ gap: 12px; \}/);
+  assert.match(css, /\.company-tabs-container \{ margin-bottom: 12px; \}/);
+  assert.match(css, /\.history-list \{ gap: 10px; \}/);
+  assert.match(css, /\.settings-section \{ padding: 14px 0; \}/);
 });
