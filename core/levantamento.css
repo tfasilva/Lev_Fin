@@ -3363,3 +3363,134 @@ select.remittance-type-select.is-pending-method option,
   .week-join-options { grid-template-columns: 1fr; }
   .week-join-option { min-height: 0; }
 }
+
+/* ===== Alinhamentos (23/12/2026, print da área do saldo) =====
+   Grade única na barra da empresa: linha do saldo e linha de
+   filtros com o mesmo ritmo, alturas iguais e centro vertical;
+   título + ⓘ juntos no fim da frase, sem flutuar. */
+.company-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+}
+.balance-box {
+  display: grid;
+  grid-template-columns: minmax(260px, 320px) 184px minmax(300px, 380px);
+  align-items: stretch;
+  justify-content: start;
+  gap: 12px;
+  flex: none;
+  min-width: 0;
+}
+.balance-label-group {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+}
+.balance-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.balance-title-row label {
+  flex: 0 1 auto;
+  min-width: 0;
+  line-height: 1.3;
+  text-align: left;
+}
+.balance-title-row .info-help-button { align-self: center; }
+.balance-updated-at { margin-top: 0; text-align: left; }
+.balance-input-wrap {
+  display: contents;
+}
+.balance-box > .balance-input-wrap > input {
+  width: 184px;
+  height: 100%;
+  min-height: 64px;
+  align-self: stretch;
+  text-align: center;
+}
+.previous-balance-toggle {
+  height: 100%;
+  min-height: 64px;
+  max-width: 380px;
+  align-self: stretch;
+}
+.previous-balance-row { align-items: center; height: 100%; }
+.previous-balance-row .info-help-button { align-self: center; }
+
+/* Filtros na mesma grade: rótulo + caixas + busca juntas, mesma
+   altura, sem buraco desproporcional até a busca. */
+.payment-filters {
+  display: grid;
+  grid-template-columns: auto 190px 210px minmax(220px, 420px);
+  align-items: center;
+  justify-content: start;
+  gap: 10px;
+}
+.search-filter-box {
+  max-width: 420px;
+  min-width: 0;
+}
+.payment-filters .list-filter-control,
+.search-filter-box input {
+  width: 100%;
+  height: var(--touch-height);
+  min-height: var(--touch-height);
+}
+
+/* Período centralizado na caixa (pedido dele): conjunto de
+   datas/horário/botão no centro, rótulos e caixas alinhados. */
+.field-grid.period-grid {
+  justify-content: center;
+  align-items: end;
+}
+.period-grid .field label { text-align: center; }
+.period-grid .field input,
+.period-auto-field .button {
+  height: var(--touch-height);
+  min-height: var(--touch-height);
+  text-align: center;
+}
+
+/* Áreas vizinhas no mesmo padrão: título + ⓘ no fim, caixas de
+   mesma altura na linha, busca do histórico alinhada à esquerda
+   sob o título, sem flutuar. */
+.panel-heading > div { min-width: 0; }
+.panel-heading .title-info-row,
+.settings-section .title-info-row { align-items: center; }
+#historySearchInput {
+  display: block;
+  height: var(--touch-height);
+  margin-top: 4px;
+}
+.table-bottom-bar { align-items: center; }
+.quick-batch-actions .button { min-height: var(--touch-height); }
+
+@media (max-width: 900px) {
+  .balance-box {
+    grid-template-columns: minmax(0, 1fr) 184px;
+  }
+  .previous-balance-toggle {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+  .payment-filters {
+    grid-template-columns: auto 1fr 1fr;
+  }
+  .search-filter-box {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+}
+@media (max-width: 600px) {
+  .balance-box { grid-template-columns: minmax(0, 1fr); }
+  .balance-box > .balance-input-wrap > input { width: 100%; }
+  .payment-filters { grid-template-columns: minmax(0, 1fr); }
+  .payment-filters-label { text-align: left; }
+  .field-grid.period-grid { justify-content: stretch; }
+}
