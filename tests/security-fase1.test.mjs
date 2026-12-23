@@ -102,6 +102,7 @@ const functionNames = [
   "sanitizeImportedToken",
   "sanitizeImportedAmount",
   "normalizeExternalOrigin",
+  "normalizeDetailParts",
   "normalizeImportedPayment",
   "normalizeImportedReceipt",
   "normalizeImportedCompany",
@@ -236,12 +237,12 @@ test("CSV neutraliza fórmulas mesmo após espaços e tabulações", () => {
 
 test("contratos estáticos de CSP, SRI, cache e modelo estático", () => {
   assert.match(indexSource, /Content-Security-Policy/);
-  assert.match(indexSource, /core\/levantamento-app\.js\?v=20261223-periodo-linha/);
-  assert.match(indexSource, /core\/levantamento\.css\?v=20261223-periodo-linha/);
+  assert.match(indexSource, /core\/levantamento-app\.js\?v=20261223-botao-salvo/);
+  assert.match(indexSource, /core\/levantamento\.css\?v=20261223-botao-salvo/);
   assert.match(indexSource, /host\/pages\/pages-adapters\.js\?v=20261212-layout-ocr/);
   assert.match(appSource, /script\.integrity = "sha256-/);
   assert.match(appSource, /script\.crossOrigin = "anonymous"/);
-  assert.match(swSource, /levfin-v62-20261223-periodo-linha/);
+  assert.match(swSource, /levfin-v63-20261223-botao-salvo/);
   assert.match(swSource, /networkFirst/);
   assert.match(readmeSource, /site estático/);
   assert.match(readmeSource, /localStorage/);

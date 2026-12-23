@@ -1991,9 +1991,31 @@
     if (Number.isSafeInteger(next.amountCents)) {
       next.amount = next.amountCents / 100;
     }
-    if (next.supplier !== undefined || next.history !== undefined) {
-      next.description = composeDetail(next.supplier || "", next.history || "");
-    }
+    /* Causa do botão preso em Atualizar (23/12/2026): renderizar a
+       linha adiciona supplier/history ao item do rascunho, mas o
+       histórico normalizado guardava só a description montada.
+       Comparar os dois lados na mesma forma — partes derivadas da
+       descrição quando faltam — senão o mesmo conteúdo acusa
+       diferença fantasma para sempre e nunca volta para Salvo. */
+    const parts = next.supplier !== undefined || next.history !== undefined
+      ? { supplier: next.supplier || "", history: next.history || "" }
+      : splitDetailParts(next.description || "");
+    next.supplier = normalizeDetailSeparators(parts.supplier);
+    next.history = normalizeDetailSeparators(parts.history);
+    next.description = composeDetail(next.supplier, next.history);
+    /* Opcionais vazios que a normalização do histórico descarta
+       não são alteração: manualType "" e jaNoSaldo falso somem
+       dos dois lados; carimbos valem pelo instante, não pelo
+       formato gravado. */
+    if (!next.manualType) delete next.manualType;
+    if (next.jaNoSaldo !== true) delete next.jaNoSaldo;
+    if (typeof next.confirmed !== "boolean") delete next.confirmed;
+    ["paidAt", "confirmedAt", "createdAt"].forEach((key) => {
+      if (next[key] === undefined) return;
+      const parsed = typeof next[key] === "string" ? Date.parse(next[key]) : NaN;
+      if (Number.isNaN(parsed)) delete next[key];
+      else next[key] = new Date(parsed).toISOString();
+    });
     return canonicalSaveValue(next);
   }
 

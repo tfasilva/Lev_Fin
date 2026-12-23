@@ -564,6 +564,13 @@
         if (typeof item.origemConta === "string" && item.origemConta) normalized.origemConta = item.origemConta.slice(0, 160);
         if (typeof item.origemSituacao === "string" && item.origemSituacao) normalized.origemSituacao = item.origemSituacao.slice(0, 80);
         if (item.origemAusente === true) normalized.origemAusente = true;
+      }
+
+      /* Fornecedor | Histórico separados sobrevivem ao histórico
+         em todo item, não só no vindo do gestão: descartar aqui
+         fazia o rascunho (que tem as partes) divergir do gravado
+         (só a descrição) e o botão nunca voltava para Salvo. */
+      function normalizeDetailParts(item, normalized) {
         if (typeof item.supplier === "string") normalized.supplier = item.supplier.slice(0, 300);
         if (typeof item.history === "string") normalized.history = item.history.slice(0, 300);
       }
@@ -590,6 +597,7 @@
         if (typeof payment.createdAt === "string" && !Number.isNaN(Date.parse(payment.createdAt))) {
           normalized.createdAt = new Date(payment.createdAt).toISOString();
         }
+        normalizeDetailParts(payment, normalized);
         normalizeExternalOrigin(payment, normalized, "pagar");
         return normalized;
       }
@@ -609,6 +617,7 @@
           normalized.confirmedAt = new Date(receipt.confirmedAt).toISOString();
         }
         if (receipt.jaNoSaldo === true) normalized.jaNoSaldo = true;
+        normalizeDetailParts(receipt, normalized);
         normalizeExternalOrigin(receipt, normalized, "receber");
         return normalized;
       }
@@ -3710,10 +3719,12 @@
         }
         state.savingReport = true;
         refreshSaveButton();
+        let saveOutcome = null;
         try {
           const result = await archiveDraftToHistory(state.draft);
+          saveOutcome = result;
           if (!result.ok) {
-            notify("Não foi possível gravar o histórico neste navegador. Exporte um backup agora.", true);
+            notify("Não foi possível gravar o histórico neste navegador — nada foi atualizado. Exporte um backup agora e tente de novo.", true);
             return;
           }
           if (result.record && result.record.id) {
@@ -3733,9 +3744,21 @@
               ? `Levantamento salvo em ${result.records.length} relatórios, um por semana, no histórico.`
               : `Levantamento salvo no histórico (versão ${result.record.version}).`);
           renderHistory();
+        } catch (error) {
+          saveOutcome = { ok: false };
+          if (!silent) {
+            notify("Não foi possível gravar o histórico — nada foi atualizado. Exporte um backup agora e tente de novo.", true);
+          }
+          console.warn("Falha ao gravar o histórico:", error);
         } finally {
           state.savingReport = false;
-          refreshSaveButton();
+          const buttonState = refreshSaveButton();
+          /* Gravou mas o botão continua pendente: ele precisa
+             saber na hora, nunca ficar na dúvida se atualizou. */
+          if (!silent && saveOutcome && saveOutcome.ok &&
+              buttonState !== "saved") {
+            notify("Gravou no histórico, mas ainda há diferença pendente — o botão continua em Atualizar. Clique de novo; se repetir, exporte um backup e me mostre esta tela.", true);
+          }
           scheduleAutoSave();
         }
       }

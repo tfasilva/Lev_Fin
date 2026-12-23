@@ -311,3 +311,55 @@ test("ⓘ em todo o levantamento: explicação adicional fora da tela", () => {
   assert.match(html, /Copie o print, clique na caixa abaixo e use Ctrl\+V/);
   assert.match(html, /Cole o código ou envie a imagem do boleto\./);
 });
+
+test("botão volta para Salvo: partes do detalhe no rascunho não são diferença fantasma", () => {
+  /* Causa do relato de 23/12 às 12:25: renderizar a linha adiciona
+     supplier/history ao item do rascunho, mas o histórico gravado
+     tinha só a description montada (e manualType vazio descartado).
+     Mesmo conteúdo acusava Atualizar para sempre. */
+  const saved = currentReport();
+  const draft = clone(saved);
+  draft.companies[0].payments[0].supplier = "Fornecedor Dois";
+  draft.companies[0].payments[0].history = "Item";
+  draft.companies[0].payments[0].manualType = "";
+  draft.companies[0].receipts[0].supplier = "Cliente Um";
+  draft.companies[0].receipts[0].history = "Item";
+  draft.companies[0].receipts[0].jaNoSaldo = false;
+  assert.equal(Core.saveButtonState(draft, [saved], kind).state, "saved");
+  /* E o inverso: histórico novo com partes, rascunho só com descrição. */
+  const savedWithParts = clone(draft);
+  assert.equal(Core.saveButtonState(clone(saved), [savedWithParts], kind).state, "saved");
+  /* Alteração real nas partes continua acendendo Atualizar. */
+  const changed = clone(draft);
+  changed.companies[0].payments[0].history = "Outro item";
+  changed.companies[0].payments[0].description = "Fornecedor Dois | Outro item";
+  assert.equal(Core.saveButtonState(changed, [saved], kind).state, "update");
+});
+
+test("ciclo inteiro: alterar acende, gravar volta Salvo, recarregar continua Salvo", () => {
+  const saved = currentReport();
+  const draft = clone(saved);
+  draft.companies[0].payments[0].supplier = "Fornecedor Dois";
+  draft.companies[0].payments[0].history = "Item";
+  draft.companies[0].payments[0].amountCents = 21000;
+  draft.companies[0].payments[0].amount = 210;
+  assert.equal(Core.saveButtonState(draft, [saved], kind).state, "update");
+  /* Gravar = segmento vira card do histórico, normalizado como o
+     app grava (sem manualType vazio, partes preservadas). */
+  const recorded = clone(draft);
+  recorded.version = 2;
+  recorded.savedAt = "2026-12-23T15:25:00.000Z";
+  assert.equal(Core.saveButtonState(draft, [recorded], kind).state, "saved");
+  const reloaded = clone(draft);
+  assert.equal(Core.saveButtonState(reloaded, [clone(recorded)], kind).state, "saved");
+  reloaded.companies[0].balanceCents = 12345;
+  assert.equal(Core.saveButtonState(reloaded, [recorded], kind).state, "update");
+});
+
+test("falha ao gravar avisa claro e botão não finge Salvo", () => {
+  assert.match(app, /normalizeDetailParts\(payment, normalized\)/);
+  assert.match(app, /normalizeDetailParts\(receipt, normalized\)/);
+  assert.match(app, /nada foi atualizado\. Exporte um backup agora e tente de novo/);
+  assert.match(app, /ainda há diferença pendente — o botão continua em Atualizar/);
+  assert.match(app, /const buttonState = refreshSaveButton\(\);/);
+});
