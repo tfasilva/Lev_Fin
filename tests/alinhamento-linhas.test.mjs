@@ -34,11 +34,11 @@ test("caixa do método alinhada entre Remessa, Pendente e manual", () => {
 test("área do saldo e filtros alinhados em grade, período em uma linha", () => {
   // Print de 23/12/2026: título quebrando com ⓘ flutuando, campo
   // em altura diferente, busca longe à direita.
-  assert.match(css, /\.balance-box \{\s*display: grid;\s*grid-template-columns: minmax\(260px, 320px\) 184px minmax\(300px, 380px\);/s);
+  assert.match(css, /\.balance-box \{\s*display: grid;\s*grid-template-columns: max-content 176px max-content;/s);
   assert.match(css, /\.balance-title-row label \{\s*flex: 0 1 auto;/s);
-  assert.match(css, /\.balance-box > \.balance-input-wrap > input \{[^}]*min-height: 64px;/s);
-  assert.match(css, /\.previous-balance-toggle \{\s*height: 100%;\s*min-height: 64px;/s);
-  assert.match(css, /\.payment-filters \{\s*display: grid;\s*grid-template-columns: auto 190px 210px minmax\(220px, 420px\);/s);
+  assert.match(css, /\.balance-box > \.balance-input-wrap > input \{[^}]*min-height: 44px;/s);
+  assert.match(css, /\.previous-balance-toggle \{\s*height: 44px;\s*min-height: 44px;/s);
+  assert.match(css, /\.payment-filters \{\s*display: grid;\s*grid-template-columns: auto max-content max-content minmax\(220px, 340px\);/s);
   // Período tudo na mesma linha, como ele pediu depois.
   assert.match(css, /\.period-panel \{\s*display: flex;\s*align-items: center;\s*flex-wrap: wrap;/s);
   assert.match(css, /\.field-grid\.period-grid \{\s*display: flex;\s*align-items: center;\s*flex-wrap: wrap;/s);

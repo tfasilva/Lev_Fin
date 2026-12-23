@@ -47,5 +47,5 @@ test("data da prévia de leitura reorganiza ao sair da caixa, não digitando", (
 });
 
 test("cache/service worker versionados para a correção chegar no Pages", () => {
-  assert.match(sw, /levfin-v64-20261223-conferencia-calculo/);
+  assert.match(sw, /levfin-v65-20261223-caixas-conteudo/);
 });

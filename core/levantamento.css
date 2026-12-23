@@ -393,7 +393,7 @@
     /* Total isolado (recebimentos): caixa dimensionada ao conteúdo,
        centralizada — sem linha 80% vazia */
     .totals-grid.totals-grid--single {
-      grid-template-columns: minmax(240px, 440px);
+      grid-template-columns: minmax(220px, 320px);
       justify-content: center;
     }
     .totals-grid--single .totals-item { grid-column: span 1; }
@@ -579,7 +579,7 @@
     .return-menu-chevron { grid-column: 2; grid-row: 1 / span 2; color: var(--muted); font-size: 14px; }
     .return-menu-list {
       position: absolute; left: 0; top: calc(100% + 6px); z-index: 40;
-      display: grid; gap: 2px; min-width: min(280px, calc(100vw - 48px));
+      display: grid; gap: 2px; min-width: min(280px, calc(100vw - 44px));
       max-height: min(320px, 60dvh); overflow: auto;
       padding: 6px; border: 1px solid var(--line); border-radius: var(--radius);
       background: var(--paper); box-shadow: var(--shadow-lg);
@@ -600,7 +600,7 @@
     .return-menu-option:disabled { color: var(--muted); cursor: not-allowed; white-space: normal; }
     /* Filtro: pesquisa por nome e por valor no topo do menu, acima
        dos vencimentos; campos do mesmo tamanho, sem corte. */
-    .return-filter-menu { min-width: min(330px, calc(100vw - 48px)); }
+    .return-filter-menu { min-width: min(330px, calc(100vw - 44px)); }
     .return-filter-search {
       display: grid; gap: 10px; padding: 8px 8px 12px;
       border-bottom: 1px solid var(--line-subtle); margin-bottom: 6px;
@@ -1537,7 +1537,7 @@
     }
 
     .table-empty {
-      padding: 36px 16px;
+      padding: 14px 16px;
       color: var(--muted);
       text-align: center;
       font-size: 13px;
@@ -2174,7 +2174,7 @@
       display: flex;
       gap: 8px;
       align-items: center;
-      min-height: 48px;
+      min-height: 44px;
       padding: 8px 12px;
       border: 1px solid var(--line);
       border-radius: var(--radius-sm);
@@ -3376,7 +3376,7 @@ select.remittance-type-select.is-pending-method option,
 }
 .balance-box {
   display: grid;
-  grid-template-columns: minmax(260px, 320px) 184px minmax(300px, 380px);
+  grid-template-columns: max-content 176px max-content;
   align-items: stretch;
   justify-content: start;
   gap: 12px;
@@ -3408,16 +3408,17 @@ select.remittance-type-select.is-pending-method option,
   display: contents;
 }
 .balance-box > .balance-input-wrap > input {
-  width: 184px;
-  height: 100%;
-  min-height: 64px;
+  width: 176px;
+  height: 44px;
+  min-height: 44px;
   align-self: stretch;
   text-align: center;
 }
 .previous-balance-toggle {
-  height: 100%;
-  min-height: 64px;
-  max-width: 380px;
+  height: 44px;
+  min-height: 44px;
+  width: max-content;
+  max-width: 100%;
   align-self: stretch;
 }
 .previous-balance-row { align-items: center; height: 100%; }
@@ -3427,7 +3428,7 @@ select.remittance-type-select.is-pending-method option,
    altura, sem buraco desproporcional até a busca. */
 .payment-filters {
   display: grid;
-  grid-template-columns: auto 190px 210px minmax(220px, 420px);
+  grid-template-columns: auto max-content max-content minmax(220px, 340px);
   align-items: center;
   justify-content: start;
   gap: 10px;
@@ -3590,7 +3591,7 @@ select.remittance-type-select.is-pending-method option,
    título sem quebra com ⓘ no fim, atualizado embaixo, valor e
    tique na linha do título; filtros e busca na mesma linha. */
 .balance-box {
-  grid-template-columns: minmax(300px, auto) 184px minmax(300px, 380px);
+  grid-template-columns: max-content 176px max-content;
   align-items: center;
 }
 .balance-title-row label { white-space: nowrap; flex: none; }
@@ -3624,7 +3625,7 @@ select.remittance-type-select.is-pending-method option,
    entre título, atualizado, valor, tique e filtros. */
 .company-toolbar { gap: 14px; }
 .balance-box {
-  grid-template-columns: minmax(280px, auto) 190px minmax(360px, 470px);
+  grid-template-columns: max-content 176px max-content;
   gap: 16px;
   align-items: center;
 }
@@ -3634,9 +3635,11 @@ select.remittance-type-select.is-pending-method option,
 /* Caixa do tique em uma linha sem quebra, no formato dele:
    "Utilizar saldo anterior | R$ valor" + estado curto + ⓘ. */
 .previous-balance-toggle {
-  min-height: 52px;
-  max-width: 470px;
-  padding: 8px 12px;
+  height: 44px;
+  min-height: 44px;
+  width: max-content;
+  max-width: 100%;
+  padding: 6px 12px;
 }
 .previous-balance-row { align-items: center; gap: 10px; }
 .previous-balance-toggle-text {
@@ -3702,4 +3705,44 @@ details.custom-section { margin-bottom: 14px; }
   .panel { padding: 14px; }
   .custom-section-content { padding: 14px; }
   .print-dialog-content, .pdf-dialog-content { padding: 14px; }
+}
+
+/* ===== Caixas dimensionadas ao conteúdo (23/12/2026) =====
+   Raiz do esticamento: blocos de ajuste empilhados com colunas
+   minmax largas, height:100% e min-height alto venciam o pedido
+   de caixa proporcional. Correção na origem acima (max-content,
+   44px) e mesmo padrão nas áreas vizinhas: mesma altura na
+   linha, sobra uniforme, sem preencher a linha à força. */
+.company-toolbar { padding: 12px 14px; }
+.balance-box { justify-content: start; }
+.balance-label-group { width: max-content; max-width: 100%; }
+.previous-balance-row { height: auto; }
+.payment-filters .list-filter-control { width: auto; }
+.stat-card { padding: 10px 12px; }
+.totals-item { padding: 8px 12px; }
+.totals-warning { margin-top: 8px; font-size: 12px; line-height: 1.4; }
+.table-bottom-bar { gap: 8px; margin-top: 10px; }
+#receiptsPanel .table-empty, #emptyPayments { padding: 14px 16px; }
+.history-item { padding: 10px 12px; }
+.history-day-main { align-items: center; }
+.history-summary { gap: 3px; }
+.history-meta { line-height: 1.4; overflow-wrap: anywhere; }
+.history-metrics { gap: 8px; margin-top: 6px; }
+.history-metric { padding: 6px 8px; }
+.history-actions { align-items: center; align-self: center; }
+.history-actions .button { min-height: var(--control-height); }
+.empty-history { padding: 14px 12px; }
+@media (max-width: 1100px) {
+  .balance-box { grid-template-columns: max-content 176px; }
+  .previous-balance-toggle { grid-column: 1 / -1; justify-self: start; }
+}
+@media (max-width: 640px) {
+  .balance-box { grid-template-columns: minmax(0, 1fr); }
+  .balance-label-group { width: auto; }
+  .balance-box > .balance-input-wrap > input { width: 100%; }
+  .previous-balance-toggle { width: 100%; }
+  .payment-filters { grid-template-columns: minmax(0, 1fr); }
+  .payment-filters .list-filter-control { width: 100%; }
+  .history-day-main { flex-wrap: wrap; }
+  .history-actions { margin-left: 0; }
 }
