@@ -2380,7 +2380,7 @@
           if (balanceLabel) {
             balanceLabel.textContent = preApplied
               ? "💰 Saldo inicial (saldo anterior utilizado) (R$):"
-              : "💰 Saldo bancário atual (pagos já debitados) (R$):";
+              : "💰 Saldo bancário atual (R$):";
           }
         }
         renderPreviousBalanceToggle(company);
@@ -2855,7 +2855,7 @@
             if (balanceLabel) {
               balanceLabel.textContent = Core.isPreAppliedBalance(company)
                 ? "💰 Saldo inicial (saldo anterior utilizado) (R$):"
-                : "💰 Saldo bancário atual (pagos já debitados) (R$):";
+                : "💰 Saldo bancário atual (R$):";
             }
           }
           renderPreviousBalanceToggle(company);

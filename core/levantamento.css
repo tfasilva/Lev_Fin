@@ -3585,3 +3585,19 @@ select.remittance-type-select.is-pending-method option,
   .period-grid .field input[type="date"],
   .period-grid .field input[type="time"] { width: 100%; }
 }
+
+/* Saldo e filtros em linha (especificação dele, 23/12/2026):
+   título sem quebra com ⓘ no fim, atualizado embaixo, valor e
+   tique na linha do título; filtros e busca na mesma linha. */
+.balance-box {
+  grid-template-columns: minmax(300px, auto) 184px minmax(300px, 380px);
+  align-items: center;
+}
+.balance-title-row label { white-space: nowrap; flex: none; }
+.balance-label-group { justify-content: center; }
+.payment-filters .search-filter-box { min-width: 0; }
+@media (max-width: 900px) {
+  .balance-box { grid-template-columns: minmax(0, 1fr) 184px; }
+  .payment-filters { grid-template-columns: auto 1fr 1fr; }
+  .payment-filters .search-filter-box { grid-column: 1 / -1; max-width: none; }
+}
