@@ -1,0 +1,245 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+
+const require = createRequire(import.meta.url);
+const Core = require("../core/finance-core.js");
+const app = readFileSync(new URL("../core/levantamento-app.js", import.meta.url), "utf8");
+const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+const css = readFileSync(new URL("../core/levantamento.css", import.meta.url), "utf8");
+
+const kind = (payment) =>
+  payment.status === "paid" ? "paid" : payment.status === "authorized" ? "authorized" : "open";
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function previousReport() {
+  return {
+    id: 1, rootId: 1, version: 1,
+    startDate: "2026-12-21", endDate: "2026-12-25", weekKey: "2026-12-21",
+    referenceTime: "08:00", savedAt: "2026-12-21T14:00:00.000Z",
+    companies: [{
+      name: "Empresa A", bankName: "Banco Exemplo",
+      balanceCents: 100000, balance: 1000,
+      balanceUpdatedAtISO: "2026-12-21T11:00:00.000Z",
+      startDate: "2026-12-21", endDate: "2026-12-25", periodManual: false,
+      payments: [
+        { dueDate: "2026-12-22", amountCents: 30000, status: "open", remittanceType: "pending", description: "Fornecedor Um | Item" }
+      ],
+      receipts: []
+    }]
+  };
+}
+
+function currentReport() {
+  return {
+    id: 2, rootId: 2, version: 1,
+    startDate: "2026-12-28", endDate: "2027-01-01", weekKey: "2026-12-28",
+    referenceTime: "08:00", savedAt: "2026-12-28T14:00:00.000Z",
+    companies: [{
+      name: "Empresa A", bankName: "Banco Exemplo",
+      balanceCents: 0, balance: 0, usePreviousBalance: false,
+      previousBalanceCents: 70000, previousBalanceFromWeekKey: "2026-12-21",
+      startDate: "2026-12-28", endDate: "2027-01-01", periodManual: false,
+      payments: [
+        { dueDate: "2026-12-29", amountCents: 20000, status: "open", remittanceType: "pending", description: "Fornecedor Dois | Item" }
+      ],
+      receipts: [
+        { date: "2026-12-30", amountCents: 5000, confirmed: false, description: "Cliente Um | Item" }
+      ]
+    }]
+  };
+}
+
+test("caixa nasce desticada, valor anterior visível sem entrar nos totais", () => {
+  const { report, decisions } = Core.applySeparateWeekBalance(
+    currentReport(), previousReport(), kind);
+  const company = report.companies[0];
+  assert.equal(decisions[0].applied, false);
+  assert.equal(decisions[0].availableCents, 70000);
+  assert.equal(company.usePreviousBalance, false);
+  assert.equal(company.balanceCents, 0);
+  assert.equal(Core.previousBalanceCandidate(company).cents, 70000);
+  const summary = Core.companySummary(company, kind,
+    { startDate: report.startDate, endDate: report.endDate });
+  assert.equal(summary.afterOpenCents, -20000);
+  assert.equal(summary.projectedCents, -15000);
+  assert.match(html, /id="usePreviousBalanceInput" type="checkbox"/);
+  assert.match(html, /Utilizar saldo anterior/);
+  assert.match(html, /id="previousBalanceValue"/);
+  assert.match(app, /Não utilizado — digite o saldo real do banco/);
+});
+
+test("ticar pré-seleciona, desticar sem ajuste remove e recalcula", () => {
+  const company = currentReport().companies[0];
+  Core.setUsePreviousBalance(company, true);
+  assert.equal(company.balanceCents, 70000);
+  assert.equal(Core.usesPreviousBalance(company), true);
+  Core.setUsePreviousBalance(company, false);
+  assert.equal(company.balanceCents, 0);
+  assert.equal(company.previousBalanceCents, 70000);
+  assert.equal(Core.usesPreviousBalance(company), false);
+});
+
+test("desticado, saldo real digitado não é sobrescrito ao preparar, salvar e recarregar", () => {
+  const report = currentReport();
+  const company = report.companies[0];
+  Core.markBalanceUpdated(company, 65000, "2026-12-28T12:00:00.000Z");
+  const prepared = Core.applySeparateWeekBalance(report, previousReport(), kind);
+  assert.equal(prepared.report.companies[0].balanceCents, 65000);
+  assert.equal(prepared.report.companies[0].previousBalanceCents, 70000);
+  const reloaded = clone(prepared.report);
+  Core.normalizePreviousBalanceChoice(reloaded.companies[0]);
+  assert.equal(reloaded.companies[0].balanceCents, 65000);
+  assert.equal(reloaded.companies[0].usePreviousBalance, false);
+});
+
+test("editar depois do tique não destica nem volta; desticar mantém o real", () => {
+  const company = currentReport().companies[0];
+  Core.setUsePreviousBalance(company, true);
+  Core.markBalanceUpdated(company, 65000, "2026-12-28T12:00:00.000Z",
+    { preservePreviousChoice: true });
+  assert.equal(Core.usesPreviousBalance(company), true);
+  assert.equal(Core.previousBalanceWasAdjusted(company), true);
+  const prepared = Core.preparePreviousBalance(
+    company, previousReport(), kind, 1);
+  assert.equal(prepared.reason, "previous-balance-adjusted-kept");
+  assert.equal(company.balanceCents, 65000);
+  Core.setUsePreviousBalance(company, false);
+  assert.equal(company.balanceCents, 65000);
+  assert.equal(Core.usesPreviousBalance(company), false);
+});
+
+test("ticar sobre saldo real e desticar sem ajuste devolve o saldo real", () => {
+  const company = currentReport().companies[0];
+  Core.markBalanceUpdated(company, 65000, "2026-12-28T12:00:00.000Z");
+  company.balanceUpdatedAt = "28/12/2026 às 09:00";
+  Core.setUsePreviousBalance(company, true);
+  assert.equal(company.balanceCents, 70000);
+  Core.setUsePreviousBalance(company, false);
+  assert.equal(company.balanceCents, 65000);
+  assert.equal(company.balanceUpdatedAtISO, "2026-12-28T12:00:00.000Z");
+  assert.equal(company.balanceUpdatedAt, "28/12/2026 às 09:00");
+});
+
+test("pré-aplicação automática antiga sem tique deixa de entrar", () => {
+  const legacy = {
+    name: "Empresa A", balanceCents: 70000, balance: 700,
+    balancePreAppliedFromWeekKey: "2026-12-21",
+    balancePreAppliedCents: 70000, payments: [], receipts: []
+  };
+  Core.normalizePreviousBalanceChoice(legacy);
+  assert.equal(legacy.balanceCents, 0);
+  assert.equal(legacy.previousBalanceCents, 70000);
+  assert.equal(Core.usesPreviousBalance(legacy), false);
+  const editedLegacy = { ...legacy, balanceCents: 65000, balance: 650,
+    balancePreAppliedFromWeekKey: "2026-12-21", balancePreAppliedCents: 70000 };
+  Core.normalizePreviousBalanceChoice(editedLegacy);
+  assert.equal(editedLegacy.balanceCents, 65000);
+  assert.equal(editedLegacy.previousBalanceCents, 70000);
+});
+
+test("WhatsApp usa os mesmos números desticado e ticado", () => {
+  const report = currentReport();
+  const data = (company) => {
+    const summary = Core.companySummary(company, kind,
+      { startDate: report.startDate, endDate: report.endDate });
+    return Core.whatsappCompanyReportLines({
+      index: 0, name: "Empresa A", bank: "Banco Exemplo",
+      balancePreApplied: Core.isPreAppliedBalance(company),
+      balanceOriginLabel: Core.balanceOriginLabel(company),
+      previousBalanceNotUsedLabel: Core.isPreAppliedBalance(company)
+        ? "" : Core.PREVIOUS_BALANCE_NOT_USED_LABEL,
+      balanceCents: summary.balanceCents,
+      finalCents: summary.afterOpenCents,
+      projectedCents: summary.projectedCents,
+      receiptsCents: summary.receiptsCents,
+      hasReceipts: true,
+      totalGeneralCents: summary.payableCents,
+      totalAuthorizedCents: summary.authorizedCents,
+      totalPendingCents: summary.pendingCents,
+      totalPaidCents: summary.paidCents,
+      days: []
+    }).join("\n");
+  };
+  assert.match(data(report.companies[0]), /Saldo Atual: \*R\$ 0,00\*/);
+  assert.match(data(report.companies[0]), /Saldo anterior não utilizado/);
+  Core.setUsePreviousBalance(report.companies[0], true);
+  assert.match(data(report.companies[0]), /Saldo Inicial: \*R\$ 700,00\*/);
+  assert.match(data(report.companies[0]), /Saldo anterior utilizado/);
+  assert.match(app, /previousBalanceNotUsedLabel/);
+  assert.match(app, /previousBalanceChoiceLabel/);
+  assert.match(app, /Anterior não utilizado/);
+});
+
+test("botão: novo Salvar, salvo Salvo, alterado Atualizar, desfazer volta Salvo", () => {
+  const saved = currentReport();
+  const draft = clone(saved);
+  assert.equal(Core.saveButtonState(draft, [saved], kind).state, "saved");
+
+  const fresh = clone(saved);
+  fresh.id = null; fresh.rootId = null;
+  assert.equal(Core.saveButtonState(fresh, [], kind).state, "save");
+  const empty = clone(fresh);
+  empty.companies[0].payments = [];
+  empty.companies[0].receipts = [];
+  empty.companies[0].previousBalanceCents = undefined;
+  delete empty.companies[0].previousBalanceCents;
+  delete empty.companies[0].previousBalanceFromWeekKey;
+  assert.equal(Core.saveButtonState(empty, [], kind).state, "save");
+
+  const mutations = [
+    (d) => { d.companies[0].payments[0].amountCents = 21000; },
+    (d) => { d.companies[0].receipts[0].amountCents = 6000; },
+    (d) => { Core.markBalanceUpdated(d.companies[0], 65000, "2026-12-28T12:00:00.000Z"); },
+    (d) => { Core.setUsePreviousBalance(d.companies[0], true); },
+    (d) => { d.companies[0].periodManual = true; d.companies[0].startDate = "2026-12-29"; d.startDate = "2026-12-29"; },
+    (d) => { d.companies[0].payments[0].status = "authorized"; },
+    (d) => { d.companies[0].payments[0].remittanceType = "standard"; d.companies[0].payments[0].remittanceDate = "2026-12-29"; }
+  ];
+  mutations.forEach((mutate) => {
+    const changed = clone(saved);
+    mutate(changed);
+    assert.equal(Core.saveButtonState(changed, [saved], kind).state, "update");
+    assert.equal(Core.saveButtonState(clone(saved), [saved], kind).state, "saved");
+  });
+});
+
+test("botão recarregado pelo autosave compara com histórico, não com rascunho", () => {
+  const saved = currentReport();
+  const autosavedExact = clone(saved);
+  autosavedExact.id = null;
+  autosavedExact.rootId = null;
+  assert.equal(Core.saveButtonState(autosavedExact, [saved], kind).state, "saved");
+  const autosavedChanged = clone(autosavedExact);
+  autosavedChanged.companies[0].payments[0].description = "Fornecedor Alterado | Item";
+  assert.equal(Core.saveButtonState(autosavedChanged, [saved], kind).state, "update");
+  assert.match(app, /Core\.saveButtonState\(\s*state\.draft, readHistoryReports\(\), reportStatusKind\)/);
+  assert.match(app, /function scheduleAutoSave\(\) \{\s*clearTimeout\(state\.autoSaveTimer\);\s*const buttonState = refreshSaveButton\(\);/);
+});
+
+test("botão: período automático de abertura não suja; manual suja", () => {
+  const saved = currentReport();
+  const opened = clone(saved);
+  opened.startDate = "2026-12-30";
+  opened.companies[0].startDate = "2026-12-30";
+  opened.companies[0].periodManual = false;
+  assert.equal(Core.saveButtonState(opened, [saved], kind).state, "saved");
+  opened.companies[0].periodManual = true;
+  assert.equal(Core.saveButtonState(opened, [saved], kind).state, "update");
+});
+
+test("botão visual: três estados, ícones, cores, tamanho fixo e desabilitado", () => {
+  assert.match(html, /id="saveReportButton"[^>]*data-save-state="save"/);
+  assert.match(app, /saved: \{ icon: "✓", label: "Salvo"/);
+  assert.match(app, /save: \{ icon: "💾", label: "Salvar"/);
+  assert.match(app, /update: \{ icon: "↻", label: "Atualizar"/);
+  assert.match(app, /button\.disabled = result\.state === "saved" \|\| state\.savingReport/);
+  assert.match(css, /\.button\.save-state-button \{[^}]*width: 132px;[^}]*min-width: 132px;[^}]*flex: 0 0 132px;/s);
+  assert.match(css, /\.button\.save-state-button\.is-saved/);
+  assert.match(css, /\.button\.save-state-button\.is-save/);
+  assert.match(css, /\.button\.save-state-button\.is-update/);
+  assert.match(css, /--update-bg: #8a5a00;/);
+  assert.match(css, /--update-bg: #d99a2b;/);
+  assert.match(css, /cursor: not-allowed;/);
+});

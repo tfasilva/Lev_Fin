@@ -38,5 +38,5 @@ test("Pendente aparece coerente em tela, WhatsApp, PDF, Excel e cartão", () => 
 test("Pendente salva e relata sem bloquear; Pago/Autorizado seguem não se aplica", () => {
   assert.match(app, /if \(!isPendingMethod\(remType\) && !getRemittanceMethodConfig\(remType\)\)/);
   assert.match(app, /remittance-not-needed/);
-  assert.match(sw, /levfin-v56-20261223-mascara-centavos/);
+  assert.match(sw, /levfin-v57-20261223-saldo-anterior-botao/);
 });
