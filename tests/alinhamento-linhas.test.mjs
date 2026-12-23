@@ -30,3 +30,23 @@ test("caixa do método alinhada entre Remessa, Pendente e manual", () => {
   // Linhas do mesmo dia com a mesma altura de controle.
   assert.match(css, /#paymentRows tr\[data-payment\] input,\s*#paymentRows tr\[data-payment\] select,[^}]*height: var\(--control-height\);/s);
 });
+
+test("área do saldo e filtros alinhados em grade, período centralizado", () => {
+  // Print de 23/12/2026: título quebrando com ⓘ flutuando, campo
+  // em altura diferente, busca longe à direita.
+  assert.match(css, /\.balance-box \{\s*display: grid;\s*grid-template-columns: minmax\(260px, 320px\) 184px minmax\(300px, 380px\);/s);
+  assert.match(css, /\.balance-title-row label \{\s*flex: 0 1 auto;/s);
+  assert.match(css, /\.balance-box > \.balance-input-wrap > input \{[^}]*min-height: 64px;/s);
+  assert.match(css, /\.previous-balance-toggle \{\s*height: 100%;\s*min-height: 64px;/s);
+  assert.match(css, /\.payment-filters \{\s*display: grid;\s*grid-template-columns: auto 190px 210px minmax\(220px, 420px\);/s);
+  // Período centralizado na caixa, como ele pediu.
+  assert.match(css, /\.field-grid\.period-grid \{\s*justify-content: center;/s);
+  assert.match(css, /\.period-grid \.field label \{ text-align: center; \}/);
+});
+
+test("busca do histórico na linha do título, alinhada à direita", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  assert.ok(html.includes('class="panel-heading history-heading"'));
+  assert.match(css, /\.history-heading \{\s*display: flex;\s*align-items: center;\s*justify-content: space-between;/s);
+  assert.match(css, /#historySearchInput \{\s*flex: 0 1 420px;[^}]*margin: 0 0 0 auto;/s);
+});

@@ -335,15 +335,15 @@
 
     <!-- Histórico de Levantamentos Salvos -->
     <section class="panel" id="historySection">
-      <div class="panel-heading">
-        <div>
+      <div class="panel-heading history-heading">
+        <div class="history-heading-main">
           <div class="title-info-row">
             <h2 class="panel-title">🗂️ Histórico de Levantamentos Salvos</h2>
             <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre o histórico de levantamentos salvos" aria-expanded="false" aria-controls="historyInfoPopover">i</button>
           </div>
           <div class="info-help-popover hidden" id="historyInfoPopover" role="note"><span>Histórico armazenado localmente neste navegador (IndexedDB, em texto claro). Ao virar o dia, o dia anterior é salvo aqui e a área de trabalho abre no dia atual. Período que atravessa mais de uma semana é salvo como um relatório por semana. Levantamentos ativos ficam acima; semana que já passou com pendência desce para os dias anteriores, visível e sem fechar. Dia sem pendência fica fechado por semana, só com o sintético; use + para detalhes e − para fechar. Salvar cria uma nova versão, sem sobrescrever o original. Apagar lançamento/dia em cima não apaga embaixo: antes de apagar, o levantamento atual fica preservado aqui no histórico/semana.</span></div>
-          <input id="historySearchInput" type="search" placeholder="Buscar no histórico (data ou empresa)..." aria-label="Buscar no histórico">
         </div>
+        <input id="historySearchInput" type="search" placeholder="Buscar no histórico (data ou empresa)..." aria-label="Buscar no histórico">
       </div>
       <div class="history-list" id="historyList">
         <div class="empty-history">Carregando histórico...</div>

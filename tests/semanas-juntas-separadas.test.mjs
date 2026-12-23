@@ -386,11 +386,11 @@ test("nenhuma opção perde lançamento: separado preserva em cima embaixo antes
 });
 
 test("cache v55 nas referências", () => {
-  assert.match(sw, /levfin-v58-20261223-saldo-anterior-layout/);
-  assert.match(sw, /core\/levantamento-app\.js\?v=20261223-saldo-anterior-layout/);
-  assert.match(index, /core\/finance-core\.js\?v=20261223-saldo-anterior-layout/);
-  assert.match(index, /core\/levantamento\.css\?v=20261223-saldo-anterior-layout/);
-  assert.match(bootstrap, /VERSION_QUERY = "20261223-saldo-anterior-layout"/);
+  assert.match(sw, /levfin-v59-20261223-alinhamentos/);
+  assert.match(sw, /core\/levantamento-app\.js\?v=20261223-alinhamentos/);
+  assert.match(index, /core\/finance-core\.js\?v=20261223-alinhamentos/);
+  assert.match(index, /core\/levantamento\.css\?v=20261223-alinhamentos/);
+  assert.match(bootstrap, /VERSION_QUERY = "20261223-alinhamentos"/);
 });
 
 test("semana separada do conjunto traz só os itens dela e nasce desticada", () => {
