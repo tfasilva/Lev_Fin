@@ -4,7 +4,7 @@
 (() => {
   "use strict";
 
-  const VERSION_QUERY = "20261223-alinhamentos";
+  const VERSION_QUERY = "20261223-fornecedor-historico";
   const root = document.getElementById("levantamentoRoot");
   const shell = window.LevFinPagesHost.createShellAdapter({}, window, null);
 

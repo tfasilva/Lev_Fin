@@ -50,3 +50,20 @@ test("busca do histórico na linha do título, alinhada à direita", () => {
   assert.match(css, /\.history-heading \{\s*display: flex;\s*align-items: center;\s*justify-content: space-between;/s);
   assert.match(css, /#historySearchInput \{\s*flex: 0 1 420px;[^}]*margin: 0 0 0 auto;/s);
 });
+
+test("Fornecedor | Histórico ganha largura sem mexer nas demais colunas", () => {
+  // Print de 23/12/2026: borda lateral grande e texto cortando.
+  // Só a área da tabela avança sobre o respiro do painel e as
+  // caixas perdem respiro interno; descrição absorve o ganho.
+  assert.match(css, /@media \(min-width: 1101px\) \{\s*\.table-wrap:has\(#paymentRows\),\s*\.table-wrap:has\(#receiptRows\) \{\s*width: calc\(100% \+ 28px\);\s*margin-inline: -14px;/s);
+  assert.match(css, /#paymentRows td\.description-cell,\s*#receiptRows td\.description-cell \{\s*padding-inline: 2px;/s);
+  assert.match(css, /#paymentRows \.detail-fields,\s*#receiptRows \.detail-fields \{\s*gap: 4px;/s);
+  assert.match(css, /#paymentRows td\.description-cell input,\s*#receiptRows td\.description-cell input \{\s*padding-inline: 7px;/s);
+  // Demais colunas intactas nas larguras definidas.
+  assert.match(css, /\.payment-col-date \{ width: 132px; \}/);
+  assert.match(css, /\.payment-col-amount \{ width: 122px; \}/);
+  assert.match(css, /\.payment-col-description \{ width: auto; \}/);
+  assert.match(css, /\.payment-col-status \{ width: 146px; \}/);
+  assert.match(css, /\.payment-col-remittance \{ width: 312px; \}/);
+  assert.match(css, /\.payment-col-actions \{ width: 84px; \}/);
+});
