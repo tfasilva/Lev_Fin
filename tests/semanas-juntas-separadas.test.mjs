@@ -383,11 +383,11 @@ test("nenhuma opção perde lançamento: separado preserva em cima embaixo antes
 });
 
 test("cache v55 nas referências", () => {
-  assert.match(sw, /levfin-v55-20261222-salvar-separado-semana/);
-  assert.match(sw, /core\/levantamento-app\.js\?v=20261222-salvar-separado-semana/);
-  assert.match(index, /core\/finance-core\.js\?v=20261222-salvar-separado-semana/);
-  assert.match(index, /core\/levantamento\.css\?v=20261222-salvar-separado-semana/);
-  assert.match(bootstrap, /VERSION_QUERY = "20261222-salvar-separado-semana"/);
+  assert.match(sw, /levfin-v56-20261223-mascara-centavos/);
+  assert.match(sw, /core\/levantamento-app\.js\?v=20261223-mascara-centavos/);
+  assert.match(index, /core\/finance-core\.js\?v=20261223-mascara-centavos/);
+  assert.match(index, /core\/levantamento\.css\?v=20261223-mascara-centavos/);
+  assert.match(bootstrap, /VERSION_QUERY = "20261223-mascara-centavos"/);
 });
 
 test("semana separada a partir do conjunto junto traz só os itens dela e pré-aplica a sobra", () => {

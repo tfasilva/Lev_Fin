@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v55-20261222-salvar-separado-semana";
+const CACHE_NAME = "levfin-v56-20261223-mascara-centavos";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261222-salvar-separado-semana",
-  "./core/ocr-print.js?v=20261222-salvar-separado-semana",
-  "./core/levantamento-app.js?v=20261222-salvar-separado-semana",
-  "./core/levantamento.css?v=20261222-salvar-separado-semana",
-  "./core/levantamento.html?v=20261222-salvar-separado-semana",
+  "./core/finance-core.js?v=20261223-mascara-centavos",
+  "./core/ocr-print.js?v=20261223-mascara-centavos",
+  "./core/levantamento-app.js?v=20261223-mascara-centavos",
+  "./core/levantamento.css?v=20261223-mascara-centavos",
+  "./core/levantamento.html?v=20261223-mascara-centavos",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261222-salvar-separado-semana",
+  "./host/pages/pages-bootstrap.js?v=20261223-mascara-centavos",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

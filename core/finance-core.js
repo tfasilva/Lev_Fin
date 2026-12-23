@@ -87,56 +87,29 @@
     return "R$ " + (negative ? "-" : "") + intPart + "," + decPart;
   }
 
-  /* Máscara de reais com digitação livre: formata o milhar enquanto
-     digita, sem travar — "1000" vira "1.000", "1000,5" vira
-     "1.000,5" e o fechamento (blur) completa "1.000,50" pelo
-     formatCentsBR. Ponto digitado como decimal ("1000.50") vira
-     vírgula; ponto de milhar é refeito pela máscara. Com
-     { prefix: true }, mostra "R$ 1.000" enquanto digita e o
-     fechamento completa "R$ 1.000,00" (padrão do Thiago). */
+  /* Máscara de valores centavos primeiro (pedido do Thiago,
+     2026-12-23): digita só dígitos e os dois últimos são os
+     centavos — 1 vira R$ 0,01; 12 vira R$ 0,12; 123 vira
+     R$ 1,23; 123456 vira R$ 1.234,56, com ponto de milhar,
+     milhão, bilhão e assim por diante conforme digita. Colar
+     valor já formatado ("1.234,56") ou só dígitos entra
+     normalizado do mesmo jeito, porque a máscara lê só os
+     dígitos. Apagar recua um dígito por vez, sem prender no
+     separador (o valor sempre termina em dígito). Vazio
+     continua vazio; zero não trava. Com { prefix: true },
+     mostra "R$ " na frente (padrão das caixas de valor). */
   function formatMoneyTyping(value, options) {
     const prefix = options && options.prefix ? "R$ " : "";
-    let text = String(value ?? "").replace(/R\$/gi, "").replace(/\s/g, "");
-    if (!text) return "";
-    const negative = text.startsWith("-");
-    text = text.replace(/[^\d.,]/g, "");
-    if (!text) return negative ? prefix + "-" : "";
-    if (!text.includes(",") && /^\d{1,3}(?:\.\d{3})+\.\d{1,2}$/.test(text)) {
-      // A máscara já pôs o milhar e ele digitou o ponto decimal:
-      // "44.806.71" é 44.806,71 — o último ponto é o decimal, não
-      // pode sumir e empurrar os centavos para o milhar (virava
-      // 4.480.671,00).
-      const at = text.lastIndexOf(".");
-      text = text.slice(0, at) + "," + text.slice(at + 1);
-    } else if (!text.includes(",") && /^\d{1,3}\.\d{1,2}$/.test(text)) {
-      // "44.8"/"44.80" pode ser milhar sendo digitado na mão
-      // (44.806) ou decimal (44,80): mantém o ponto visível — se
-      // vier o 3º dígito vira milhar, se sair do campo o parser
-      // lê como decimal. Converter já para vírgula truncava o
-      // milhar digitado (44.806,71 virava 44,80).
-      return prefix + (negative ? "-" : "") + text;
-    } else if (!text.includes(",") && /^\d+\.\d{1,2}$/.test(text)) {
-      text = text.replace(".", ",");
+    const raw = String(value ?? "");
+    const negative = raw.trim().startsWith("-") || raw.includes("R$ -");
+    const digits = raw.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+    if (!digits) {
+      if (/0/.test(raw)) return prefix + (negative ? "-" : "") + "0,00";
+      return negative && raw.includes("-") ? prefix + "-" : "";
     }
-    if (!text.includes(",") && /^\d[\d.]*\.$/.test(text)) {
-      // Ponto decimal recém-digitado ("44.806."): mantém o ponto
-      // visível esperando os centavos, em vez de apagá-lo.
-      const intOnly = text.slice(0, -1).replace(/\D/g, "").replace(/^0+(?=\d)/, "") || "0";
-      return prefix + (negative ? "-" : "") +
-        intOnly.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + ".";
-    }
-    const commaAt = text.indexOf(",");
-    let intDigits;
-    let decDigits = null;
-    if (commaAt >= 0) {
-      intDigits = text.slice(0, commaAt).replace(/\D/g, "");
-      decDigits = text.slice(commaAt + 1).replace(/\D/g, "").slice(0, 2);
-    } else {
-      intDigits = text.replace(/\D/g, "");
-    }
-    intDigits = intDigits.replace(/^0+(?=\d)/, "") || "0";
-    const intFormatted = intDigits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-    return prefix + (negative ? "-" : "") + intFormatted + (decDigits === null ? "" : "," + decDigits);
+    const cents = digits.padStart(3, "0");
+    const intPart = cents.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    return prefix + (negative ? "-" : "") + intPart + "," + cents.slice(-2);
   }
 
   function formatMoneyBR(valueReais) {

@@ -383,8 +383,8 @@ test("itens idênticos legítimos não somem nem duplicam ao separar", () => {
 });
 
 test("cache v55 salvar-separado-semana nas referências", () => {
-  assert.match(sw, /levfin-v55-20261222-salvar-separado-semana/);
-  assert.match(sw, /core\/levantamento-app\.js\?v=20261222-salvar-separado-semana/);
-  assert.match(index, /core\/finance-core\.js\?v=20261222-salvar-separado-semana/);
-  assert.match(bootstrap, /VERSION_QUERY = "20261222-salvar-separado-semana"/);
+  assert.match(sw, /levfin-v56-20261223-mascara-centavos/);
+  assert.match(sw, /core\/levantamento-app\.js\?v=20261223-mascara-centavos/);
+  assert.match(index, /core\/finance-core\.js\?v=20261223-mascara-centavos/);
+  assert.match(bootstrap, /VERSION_QUERY = "20261223-mascara-centavos"/);
 });
