@@ -273,9 +273,10 @@
        pendência, sem parecer erro. */
     .button.save-state-button {
       width: 132px;
-      min-width: 132px;
+      min-width: min(132px, 100%);
+      max-width: 100%;
       height: var(--control-height);
-      flex: 0 0 132px;
+      flex: 0 1 132px;
       padding: 0 12px;
       white-space: nowrap;
     }
@@ -1093,19 +1094,29 @@
     .balance-box {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 12px;
-      flex: 1 1 360px;
-      min-width: 0;
+      /* Largura real do conjunto rótulo + campo + caixa do saldo
+         anterior: sem isso a caixa era espremida ao lado dos
+         filtros e o texto quebrava palavra por palavra. Quando
+         não cabe tudo, filtros/busca descem alinhados. */
+      flex: 1 1 720px;
+      min-width: min(720px, 100%);
     }
     .balance-label-group {
       display: flex;
       flex-direction: column;
       gap: 2px;
+      flex: 0 1 280px;
+      min-width: min(240px, 100%);
     }
     .balance-input-wrap {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 8px;
+      flex: 1 1 492px;
+      min-width: min(492px, 100%);
     }
     .balance-updated-at {
       display: block;
@@ -1122,6 +1133,8 @@
     }
     .balance-box > .balance-input-wrap > input {
       width: 184px;
+      flex: 0 1 184px;
+      min-width: min(184px, 100%);
       min-height: var(--touch-height);
       font-weight: 800;
       font-size: 16px;
@@ -1131,7 +1144,9 @@
     .payment-filters {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 7px;
+      min-width: 0;
     }
     .payment-filters-label {
       color: var(--ink-secondary);
@@ -2363,9 +2378,10 @@
       .field-grid:not(.period-grid) { grid-template-columns: 1fr; }
       .settings-grid { grid-template-columns: 1fr; }
       .company-toolbar { flex-direction: column; align-items: stretch; }
-      .balance-box { flex-wrap: wrap; }
-      .balance-input-wrap { flex: 1 1 100%; }
-      .balance-box > .balance-input-wrap > input { width: 100%; }
+      .balance-box { flex-wrap: wrap; min-width: 0; }
+      .balance-label-group { flex: 1 1 100%; min-width: 0; }
+      .balance-input-wrap { flex: 1 1 100%; min-width: 0; }
+      .balance-box > .balance-input-wrap > input { width: 100%; flex: 1 1 100%; min-width: 0; }
       .payment-filters { flex-wrap: wrap; }
       .payment-filters .list-filter-control { flex: 1 1 180px; }
       .search-filter-box { max-width: 100%; }
@@ -3154,9 +3170,12 @@ select.remittance-type-select.is-pending-method option,
 /* ===== Semanas juntas ou separadas (22/12/2026) ===== */
 /* Caixa de ticar do saldo anterior: nasce desticada; o valor
    anterior fica visível ao lado para conferência, sem entrar no
-   saldo até ele ticar. */
+   saldo até ele ticar. Dimensionada ao conteúdo, com largura
+   mínima real: nunca espreme o texto palavra por palavra nem
+   sobrepõe os filtros — se não couber ao lado do campo, desce
+   alinhada para a linha de baixo. */
 .previous-balance-toggle {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
   min-height: var(--touch-height);
@@ -3166,7 +3185,9 @@ select.remittance-type-select.is-pending-method option,
   background: var(--amber-pale);
   color: var(--ink-secondary);
   cursor: pointer;
-  max-width: 340px;
+  flex: 1 1 300px;
+  min-width: min(300px, 100%);
+  max-width: 380px;
 }
 .previous-balance-toggle input[type="checkbox"] {
   width: 20px;
@@ -3181,6 +3202,14 @@ select.remittance-type-select.is-pending-method option,
   flex-direction: column;
   gap: 1px;
   line-height: 1.25;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.previous-balance-toggle-text > span,
+.previous-balance-toggle-text strong,
+.previous-balance-toggle-text small {
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .previous-balance-toggle-text > span {
   font-size: 12.5px;
@@ -3208,7 +3237,12 @@ select.remittance-type-select.is-pending-method option,
   cursor: not-allowed;
 }
 @media (max-width: 600px) {
-  .previous-balance-toggle { width: 100%; max-width: none; }
+  .previous-balance-toggle {
+    width: 100%;
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
+  }
 }
 
 .balance-updated-at.is-preapplied {

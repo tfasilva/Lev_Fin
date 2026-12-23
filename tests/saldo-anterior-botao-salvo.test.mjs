@@ -235,11 +235,29 @@ test("botão visual: três estados, ícones, cores, tamanho fixo e desabilitado"
   assert.match(app, /save: \{ icon: "💾", label: "Salvar"/);
   assert.match(app, /update: \{ icon: "↻", label: "Atualizar"/);
   assert.match(app, /button\.disabled = result\.state === "saved" \|\| state\.savingReport/);
-  assert.match(css, /\.button\.save-state-button \{[^}]*width: 132px;[^}]*min-width: 132px;[^}]*flex: 0 0 132px;/s);
+  assert.match(css, /\.button\.save-state-button \{[^}]*width: 132px;[^}]*min-width: min\(132px, 100%\);[^}]*max-width: 100%;[^}]*flex: 0 1 132px;/s);
   assert.match(css, /\.button\.save-state-button\.is-saved/);
   assert.match(css, /\.button\.save-state-button\.is-save/);
   assert.match(css, /\.button\.save-state-button\.is-update/);
   assert.match(css, /--update-bg: #8a5a00;/);
   assert.match(css, /--update-bg: #d99a2b;/);
   assert.match(css, /cursor: not-allowed;/);
+});
+
+test("layout: caixa do saldo anterior dimensionada, sem espremer nem sobrepor filtros", () => {
+  /* Causa do print de 23/12: a caixa era item flexível sem largura
+     mínima ao lado dos filtros e o texto quebrava palavra por
+     palavra, alta e sobrepondo a linha. */
+  assert.match(css, /\.balance-box \{[^}]*flex-wrap: wrap;[^}]*flex: 1 1 720px;[^}]*min-width: min\(720px, 100%\);/s);
+  assert.match(css, /\.balance-input-wrap \{[^}]*flex-wrap: wrap;[^}]*flex: 1 1 492px;[^}]*min-width: min\(492px, 100%\);/s);
+  assert.match(css, /\.payment-filters \{[^}]*flex-wrap: wrap;/s);
+  assert.match(css, /\.previous-balance-toggle \{[^}]*display: flex;[^}]*flex: 1 1 300px;[^}]*min-width: min\(300px, 100%\);[^}]*max-width: 380px;/s);
+  assert.match(css, /\.previous-balance-toggle-text \{[^}]*flex: 1 1 auto;[^}]*min-width: 0;/s);
+  assert.match(css, /word-break: normal;/);
+  /* Tela estreita: caixa desce alinhada em largura inteira. */
+  assert.match(css, /@media \(max-width: 600px\) \{[^}]*\.previous-balance-toggle \{[^}]*width: 100%;[^}]*flex: 1 1 100%;[^}]*min-width: 0;[^}]*max-width: none;/s);
+  assert.match(css, /@media \(max-width: 600px\) \{[\s\S]*?\.balance-box \{ flex-wrap: wrap; min-width: 0; \}/);
+  /* Regra intacta: nasce desticada no HTML. */
+  assert.match(html, /<input id="usePreviousBalanceInput" type="checkbox">/);
+  assert.doesNotMatch(html, /id="usePreviousBalanceInput"[^>]*checked/);
 });
