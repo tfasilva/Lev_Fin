@@ -129,18 +129,11 @@
               <div class="previous-balance-row">
                 <label class="previous-balance-main" for="usePreviousBalanceInput">
                   <input id="usePreviousBalanceInput" type="checkbox">
-                  <span class="previous-balance-toggle-text">
-                    <span>Utilizar saldo anterior</span>
-                    <strong id="previousBalanceValue">Saldo anterior não disponível</strong>
-                    <small id="previousBalanceState">Não utilizado</small>
-                  </span>
+                  <span class="previous-balance-toggle-text"><span>Utilizar saldo anterior |</span> <strong id="previousBalanceValue">—</strong> <small id="previousBalanceState">Não utilizado</small></span>
                 </label>
                 <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre utilizar o saldo anterior" aria-expanded="false" aria-controls="previousBalanceInfoPopover">i</button>
               </div>
-              <div class="info-help-popover hidden" id="previousBalanceInfoPopover" role="note">
-                <span>Inicialmente não utiliza: a caixa nasce desticada porque movimento fora do controle pode fazer o saldo calculado não bater com o banco. Desticada, digite o saldo real do banco.</span>
-                <span>Ticando, o saldo anterior é pré-selecionado como ponto de partida editável para você conferir se bate. Editar depois do tique não destica nem volta sozinho; desticando depois de ajustar, o saldo real digitado fica.</span>
-              </div>
+              <div class="info-help-popover hidden" id="previousBalanceInfoPopover" role="note"><span id="previousBalanceWeekInfo">Semana anterior</span></div>
             </div>
           </div>
         </div>
@@ -575,7 +568,7 @@
           <h3 id="returnFileTitle">📄 Remessa | Retorno</h3>
           <p class="return-file-intro">Selecione ou arraste um ou vários arquivos: o banco é detectado pelo arquivo e nada é gravado sem a sua confirmação.
             <span class="return-help" id="returnHelp">
-              <button class="info-help-button" id="returnHelpButton" type="button" aria-label="Mais informações sobre remessa e retorno" aria-expanded="false" aria-controls="returnHelpPopover">i</button>
+              <button class="info-help-button" id="returnHelpButton" type="button" data-info-help-button aria-label="Mais informações sobre remessa e retorno" aria-expanded="false" aria-controls="returnHelpPopover">i</button>
               <span class="info-help-popover hidden" id="returnHelpPopover" role="note">
                 <strong>Como funciona</strong>
                 <span>Remessa/retorno e DDA ficam separados por aba: <strong>Remessa/Retorno</strong> numa aba e <strong>DDA</strong> em outra, cada uma com sua lista/cards, seus totais e seu filtro, sem misturar. Dentro de cada aba, os lançamentos aparecem juntos, separados por vencimento; o arquivo de origem está na coluna <strong>Arquivo</strong>, e a leitura confere, lançamento a lançamento, se houve erro no processamento.</span>

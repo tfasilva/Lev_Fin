@@ -405,14 +405,13 @@ test("Remessa | Retorno: janela com automático, botão do banco e troca limpand
   assert.match(html, /só o Bradesco \(CNAB 240\) tem leitura mapeada/);
   assert.match(html, /parcela sai do Pendente/);
   assert.match(html, /sincronizar valida o Pago/);
-  // "?" abre no mouse/foco, fecha ao tirar, toque alterna, Esc fecha.
-  assert.match(app, /returnHelp\.addEventListener\("mouseenter"/);
-  assert.match(app, /returnHelp\.addEventListener\("mouseleave"/);
-  assert.match(app, /returnHelpButton\.addEventListener\("focus"/);
-  assert.match(app, /returnHelpButton\.addEventListener\("click"/);
-  assert.match(app, /event\.key === "Escape" && returnHelpOpen\(\)/);
+  // ⓘ balão unificado: hover mostra, sair esconde, toque fixa, Esc fecha.
+  assert.match(html, /id="returnHelpButton"[^>]*data-info-help-button/);
+  assert.match(app, /document\.addEventListener\("mouseover"/);
+  assert.match(app, /document\.addEventListener\("mouseout"/);
+  assert.match(app, /openInfoBalloon\(button, true\)/);
   assert.match(css, /\.info-help-button \{[^}]*border-radius: 50%/);
-  assert.doesNotMatch(css, /\.info-help-popover \{[^}]*position: absolute/);
+  assert.match(css, /\.info-help-popover \{[^}]*position: fixed;/s);
   // Banco é botão que abre as opções, automático como padrão.
   assert.match(html, /id="returnBankMenuButton"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"/);
   assert.match(html, /id="returnBankMenuValue">Automático<\/span>/);

@@ -272,15 +272,20 @@ test("ⓘ: explicação adicional no fim do título, tela só com o essencial", 
   assert.match(html, /id="balanceInfoPopover"[\s\S]*?atualize aqui o saldo real que está no banco/);
   /* Saldo anterior: título + ⓘ, valor/semana e estado curto. */
   assert.match(html, /Utilizar saldo anterior[\s\S]*?aria-controls="previousBalanceInfoPopover"/);
-  assert.match(html, /id="previousBalanceInfoPopover"[\s\S]*?nasce desticada porque movimento fora do controle/);
-  assert.match(html, /id="previousBalanceInfoPopover"[\s\S]*?pré-selecionado como ponto de partida editável/);
+  /* Dentro do ⓘ dessa caixa vai só a semana do saldo anterior. */
+  assert.match(html, /id="previousBalanceInfoPopover"[^>]*><span id="previousBalanceWeekInfo">Semana anterior<\/span><\/div>/);
+  assert.match(app, /Semana de \$\{shortBR\(candidate\.fromWeekKey\)\} a \$\{shortBR\(Core\.addDaysISO\(candidate\.fromWeekKey, 4\)\)\}/);
+  /* Formato dele em uma linha: Utilizar saldo anterior | R$ valor. */
+  assert.match(html, /<span>Utilizar saldo anterior \|<\/span> <strong id="previousBalanceValue">/);
   assert.match(html, /<small id="previousBalanceState">Não utilizado<\/small>/);
   /* ⓘ fora do label da caixa: clicar nele não tica/destica. */
   const mainLabel = html.slice(html.indexOf('class="previous-balance-main"'), html.indexOf('aria-controls="previousBalanceInfoPopover"'));
   assert.ok(mainLabel.indexOf("</label>") > -1 && mainLabel.indexOf("</label>") < mainLabel.indexOf("data-info-help-button"));
-  /* Painel no fluxo: abre inteiro, sem posição absoluta sobre filtros. */
-  assert.match(css, /\.info-help-popover \{[^}]*display: grid;/s);
-  assert.doesNotMatch(css, /\.info-help-popover \{[^}]*position: absolute/s);
+  /* Balão independente: por cima do conteúdo, sem empurrar layout. */
+  assert.match(css, /\.info-help-popover \{[^}]*position: fixed;[^}]*z-index: 1200;/s);
+  assert.match(app, /document\.addEventListener\("mouseover"/);
+  assert.match(app, /document\.addEventListener\("mouseout"/);
+  assert.match(app, /positionInfoBalloon/);
   assert.match(css, /\.info-help-button \{[^}]*border: 1\.5px solid var\(--blue\);[^}]*background: var\(--blue-pale\);[^}]*color: var\(--blue-badge-text\);/s);
   assert.match(app, /closest\("\[data-info-help-button\]"\)/);
   assert.match(app, /aria-expanded/);
@@ -362,4 +367,36 @@ test("falha ao gravar avisa claro e botão não finge Salvo", () => {
   assert.match(app, /nada foi atualizado\. Exporte um backup agora e tente de novo/);
   assert.match(app, /ainda há diferença pendente — o botão continua em Atualizar/);
   assert.match(app, /const buttonState = refreshSaveButton\(\);/);
+});
+
+test("ⓘ balão independente e caixa do tique em uma linha no formato dele", () => {
+  /* Balão por cima, sem empurrar layout; hover mostra, sair some,
+     toque fixa, Esc/clique fora fecham, acima se não couber abaixo. */
+  assert.match(css, /\.info-help-popover \{[^}]*position: fixed;[^}]*max-width: min\(420px, calc\(100vw - 16px\)\);[^}]*box-shadow:/s);
+  assert.match(app, /rect\.top - height - margin >= margin/);
+  assert.match(app, /infoBalloon\.pinned = true/);
+  assert.match(app, /event\.key === "Escape" && infoBalloon\.popover/);
+  /* Uma linha sem quebra: Utilizar saldo anterior | R$ valor. */
+  assert.match(css, /\.previous-balance-toggle-text \{[^}]*flex-direction: row;[^}]*white-space: nowrap;/s);
+  assert.match(app, /valueEl\.textContent = candidate\s*\? formatCentsBR\(candidate\.cents\)/);
+  /* Espaçamento proporcional da área do saldo/filtros. */
+  assert.match(css, /\.balance-box \{\s*grid-template-columns: minmax\(280px, auto\) 190px minmax\(360px, 470px\);\s*gap: 16px;/);
+  assert.match(css, /\.company-toolbar \{ gap: 14px; \}/);
+});
+
+test("sobras entre cards de saldo, aviso e Pré-visualização uniformes", () => {
+  assert.match(css, /\.table-bottom-bar \{ gap: 12px; margin-top: 12px; \}/);
+  assert.match(css, /\.totals-grid, \.overview \{ gap: 12px; \}/);
+  assert.match(css, /\.totals-warning \{ margin-top: 12px; line-height: 1\.5; \}/);
+  assert.match(css, /\.company-preview-panel \{ margin-top: 12px; \}/);
+  assert.match(css, /\.company-preview-body \{ gap: 12px; padding: 14px; \}/);
+});
+
+test("sobras em todo o site: escala única de espaçamento", () => {
+  assert.match(css, /\.panel \{ margin-bottom: 14px; padding: 18px; \}/);
+  assert.match(css, /\.panel-heading \{ margin-bottom: 12px; gap: 12px; \}/);
+  assert.match(css, /\.field-grid \{ gap: 12px; \}/);
+  assert.match(css, /\.company-tabs-container \{ margin-bottom: 12px; \}/);
+  assert.match(css, /\.history-list \{ gap: 10px; \}/);
+  assert.match(css, /\.settings-section \{ padding: 14px 0; \}/);
 });

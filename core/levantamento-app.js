@@ -2354,8 +2354,20 @@
         const valueEl = $("previousBalanceValue");
         if (valueEl) {
           valueEl.textContent = candidate
-            ? `${formatCentsBR(candidate.cents)} · semana de ${dateBR(candidate.fromWeekKey)}`
-            : "Saldo anterior não disponível";
+            ? formatCentsBR(candidate.cents)
+            : "—";
+        }
+        /* Dentro do ⓘ dessa caixa vai só a semana do saldo
+           anterior, no formato dele: Semana de DD/MM a DD/MM. */
+        const weekInfoEl = $("previousBalanceWeekInfo");
+        if (weekInfoEl) {
+          const shortBR = (iso) => {
+            const br = dateBR(iso);
+            return br ? br.slice(0, 5) : "";
+          };
+          weekInfoEl.textContent = candidate
+            ? `Semana de ${shortBR(candidate.fromWeekKey)} a ${shortBR(Core.addDaysISO(candidate.fromWeekKey, 4))}`
+            : "Semana anterior sem saldo disponível";
         }
         const stateEl = $("previousBalanceState");
         if (stateEl) {
@@ -6512,88 +6524,107 @@
           "remessa-retorno": $("returnTabRemessaRetornoCount"),
           dda: $("returnTabDdaCount")
         };
-        /* ⓘ no fim do título/frase, em todo o levantamento:
-           explicação adicional fora da tela, abrindo inteira no
-           fluxo (empurra o conteúdo, sem corte e sem sobrepor
-           filtros). Delegação no documento para alcançar também
-           bloco clonado (senhas). Clique/toque alterna, Esc e
-           clique fora fecham. */
+        /* ⓘ balão independente (pedido dele, 23/12/2026): passar
+           o mouse sobre o ⓘ mostra o balão por cima do conteúdo,
+           sem empurrar o layout; sair o mouse, desaparece. Toque/
+           clique fixa aberto e tocar de novo fecha (celular).
+           Balão inteiro visível: acima quando não couber abaixo,
+           preso às bordas da tela. Vale para todos os ⓘ, inclusive
+           remessa/retorno e senhas (delegação no documento). */
+        const infoBalloon = { button: null, popover: null, pinned: false, openedAt: 0 };
+        const positionInfoBalloon = () => {
+          const { button, popover } = infoBalloon;
+          if (!button || !popover || popover.classList.contains("hidden")) return;
+          const rect = button.getBoundingClientRect();
+          const width = popover.offsetWidth;
+          const height = popover.offsetHeight;
+          const margin = 8;
+          let left = rect.left + rect.width / 2 - width / 2;
+          left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
+          let top = rect.bottom + margin;
+          if (top + height > window.innerHeight - margin &&
+              rect.top - height - margin >= margin) {
+            top = rect.top - height - margin;
+          }
+          top = Math.max(margin, Math.min(top, window.innerHeight - height - margin));
+          popover.style.left = `${left}px`;
+          popover.style.top = `${top}px`;
+        };
+        const closeInfoBalloon = () => {
+          if (infoBalloon.popover) infoBalloon.popover.classList.add("hidden");
+          if (infoBalloon.button) infoBalloon.button.setAttribute("aria-expanded", "false");
+          infoBalloon.button = null;
+          infoBalloon.popover = null;
+          infoBalloon.pinned = false;
+        };
+        const openInfoBalloon = (button, pinned) => {
+          const popover = document.getElementById(button.getAttribute("aria-controls") || "");
+          if (!popover) return;
+          if (infoBalloon.button !== button) closeInfoBalloon();
+          infoBalloon.button = button;
+          infoBalloon.popover = popover;
+          infoBalloon.pinned = pinned;
+          if (popover.classList.contains("hidden")) infoBalloon.openedAt = Date.now();
+          popover.classList.remove("hidden");
+          button.setAttribute("aria-expanded", "true");
+          positionInfoBalloon();
+        };
+        document.addEventListener("mouseover", (event) => {
+          const button = event.target.closest("[data-info-help-button]");
+          if (button) {
+            if (infoBalloon.button !== button || infoBalloon.popover.classList.contains("hidden")) {
+              openInfoBalloon(button, infoBalloon.pinned && infoBalloon.button === button);
+            }
+            return;
+          }
+          if (infoBalloon.popover && !infoBalloon.pinned &&
+              !infoBalloon.popover.contains(event.target)) {
+            closeInfoBalloon();
+          }
+        });
+        document.addEventListener("mouseout", (event) => {
+          if (!infoBalloon.button || infoBalloon.pinned) return;
+          const leaving = event.target.closest("[data-info-help-button]");
+          const to = event.relatedTarget;
+          if (leaving === infoBalloon.button &&
+              !(to && infoBalloon.popover && infoBalloon.popover.contains(to))) {
+            closeInfoBalloon();
+          } else if (infoBalloon.popover && infoBalloon.popover.contains(event.target) &&
+              !(to && (infoBalloon.popover.contains(to) || to === infoBalloon.button))) {
+            closeInfoBalloon();
+          }
+        });
+        document.addEventListener("focusin", (event) => {
+          const button = event.target.closest && event.target.closest("[data-info-help-button]");
+          if (button) openInfoBalloon(button, infoBalloon.pinned && infoBalloon.button === button);
+        });
+        document.addEventListener("focusout", (event) => {
+          if (infoBalloon.button && !infoBalloon.pinned &&
+              event.target === infoBalloon.button) closeInfoBalloon();
+        });
         document.addEventListener("click", (event) => {
           const button = event.target.closest("[data-info-help-button]");
-          document.querySelectorAll("[data-info-help-button]").forEach((other) => {
-            const popover = document.getElementById(other.getAttribute("aria-controls") || "");
-            if (!popover) return;
-            if (other === button) {
-              const open = popover.classList.contains("hidden");
-              popover.classList.toggle("hidden", !open);
-              other.setAttribute("aria-expanded", String(open));
-            } else if (!popover.contains(event.target)) {
-              popover.classList.add("hidden");
-              other.setAttribute("aria-expanded", "false");
-            }
-          });
-        });
-        document.addEventListener("keydown", (event) => {
-          if (event.key !== "Escape") return;
-          document.querySelectorAll("[data-info-help-button]").forEach((button) => {
-            const popover = document.getElementById(button.getAttribute("aria-controls") || "");
-            if (popover && !popover.classList.contains("hidden")) {
-              popover.classList.add("hidden");
-              button.setAttribute("aria-expanded", "false");
-            }
-          });
-        });
-        /* Ajuda "?": passar o mouse (ou focar pelo teclado) abre o
-           pop-up com a informação completa e tirar o mouse (ou o
-           foco) fecha; no celular, tocar abre e tocar de novo fecha.
-           Esc fecha e devolve o foco ao "?". */
-        const returnHelp = $("returnHelp");
-        const returnHelpButton = $("returnHelpButton");
-        const returnHelpPopover = $("returnHelpPopover");
-        if (returnHelp && returnHelpButton && returnHelpPopover) {
-          let helpPinnedByTouch = false;
-          let helpOpenedAt = 0;
-          const setReturnHelpOpen = (open) => {
-            if (open && returnHelpPopover.classList.contains("hidden")) helpOpenedAt = Date.now();
-            returnHelpPopover.classList.toggle("hidden", !open);
-            returnHelpButton.setAttribute("aria-expanded", String(open));
-          };
-          const returnHelpOpen = () => !returnHelpPopover.classList.contains("hidden");
-          returnHelp.addEventListener("mouseenter", () => setReturnHelpOpen(true));
-          returnHelp.addEventListener("mouseleave", () => {
-            helpPinnedByTouch = false;
-            setReturnHelpOpen(false);
-          });
-          returnHelpButton.addEventListener("focus", () => setReturnHelpOpen(true));
-          returnHelp.addEventListener("focusout", (event) => {
-            if (!returnHelp.contains(event.relatedTarget)) setReturnHelpOpen(false);
-          });
-          returnHelpButton.addEventListener("click", () => {
-            /* No toque, mouseenter/focus disparam junto com o clique:
-               esse primeiro toque só fixa aberto (não fecha no mesmo
-               toque). Toque/clique seguinte alterna e fecha. */
-            if (returnHelpOpen() && !helpPinnedByTouch &&
-                Date.now() - helpOpenedAt < 600) {
-              helpPinnedByTouch = true;
+          if (button) {
+            /* No toque, mouseover/foco abrem junto com o clique:
+               esse primeiro toque só fixa aberto; o seguinte fecha. */
+            if (infoBalloon.button === button && !infoBalloon.pinned &&
+                Date.now() - infoBalloon.openedAt < 600) {
+              infoBalloon.pinned = true;
               return;
             }
-            helpPinnedByTouch = !returnHelpOpen();
-            setReturnHelpOpen(helpPinnedByTouch);
-          });
-          returnHelpButton.addEventListener("keydown", (event) => {
-            if (event.key === "Escape" && returnHelpOpen()) {
-              event.preventDefault();
-              helpPinnedByTouch = false;
-              setReturnHelpOpen(false);
-            }
-          });
-          document.addEventListener("click", (event) => {
-            if (returnHelpOpen() && !returnHelp.contains(event.target)) {
-              helpPinnedByTouch = false;
-              setReturnHelpOpen(false);
-            }
-          });
-        }
+            if (infoBalloon.button === button && infoBalloon.pinned) closeInfoBalloon();
+            else openInfoBalloon(button, true);
+            return;
+          }
+          if (infoBalloon.popover && !infoBalloon.popover.contains(event.target)) {
+            closeInfoBalloon();
+          }
+        });
+        document.addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && infoBalloon.popover) closeInfoBalloon();
+        });
+        window.addEventListener("resize", positionInfoBalloon);
+        window.addEventListener("scroll", positionInfoBalloon, true);
         /* Botões em linha (Banco, Visualização, Vencimento e Filtro):
            clicar abre as opções, clicar fora/Esc fecha, setas do
            teclado navegam e Enter/Espaço escolhe (botão nativo). */

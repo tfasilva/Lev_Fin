@@ -3601,3 +3601,105 @@ select.remittance-type-select.is-pending-method option,
   .payment-filters { grid-template-columns: auto 1fr 1fr; }
   .payment-filters .search-filter-box { grid-column: 1 / -1; max-width: none; }
 }
+
+/* ===== ⓘ balão + caixa do tique em uma linha (23/12/2026) =====
+   Balão independente por cima do conteúdo: não empurra layout,
+   aparece no hover/foco/toque e some ao sair. Posição calculada
+   no JS (acima quando não couber abaixo, preso às bordas). */
+.info-help-popover {
+  position: fixed;
+  z-index: 1200;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  margin: 0;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+.panel-heading .info-help-popover,
+.settings-section .info-help-popover { max-width: min(420px, calc(100vw - 16px)); }
+.period-panel .info-help-popover { flex-basis: auto; }
+
+/* Espaçamento da área do saldo/filtros: respiro proporcional
+   entre título, atualizado, valor, tique e filtros. */
+.company-toolbar { gap: 14px; }
+.balance-box {
+  grid-template-columns: minmax(280px, auto) 190px minmax(360px, 470px);
+  gap: 16px;
+  align-items: center;
+}
+.balance-label-group { gap: 5px; }
+.payment-filters { gap: 12px; }
+
+/* Caixa do tique em uma linha sem quebra, no formato dele:
+   "Utilizar saldo anterior | R$ valor" + estado curto + ⓘ. */
+.previous-balance-toggle {
+  min-height: 52px;
+  max-width: 470px;
+  padding: 8px 12px;
+}
+.previous-balance-row { align-items: center; gap: 10px; }
+.previous-balance-toggle-text {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+.previous-balance-toggle-text strong { font-size: 15px; }
+.previous-balance-toggle-text small {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  .balance-box { grid-template-columns: minmax(0, 1fr) 190px; }
+  .previous-balance-toggle { grid-column: 1 / -1; max-width: none; }
+}
+@media (max-width: 600px) {
+  .balance-box { grid-template-columns: minmax(0, 1fr); }
+  .previous-balance-toggle-text { flex-wrap: wrap; white-space: normal; }
+}
+
+/* Sobras entre cards e divisória (pedido dele, 23/12/2026):
+   ritmo único de respiro entre ações, cards de saldo, aviso e
+   Pré-visualização — sem buraco grande nem aperto. */
+.table-bottom-bar { gap: 12px; margin-top: 12px; }
+.quick-batch-actions { gap: 8px; }
+.totals-grid, .overview { gap: 12px; }
+.overview { margin-bottom: 14px; }
+.totals-item { height: 100%; padding: 10px 12px; }
+.totals-warning { margin-top: 12px; line-height: 1.5; }
+.company-preview-panel { margin-top: 12px; }
+.company-preview-heading { padding: 12px 14px; gap: 12px; }
+.company-preview-body { gap: 12px; padding: 14px; }
+.company-preview-header-box { padding: 12px; gap: 8px; }
+
+/* Sobras em todo o site (ampliação dele, 23/12/2026): escala
+   única de respiro — 14px entre seções, 12px entre blocos,
+   8px entre itens da mesma linha — sem redesenhar o layout. */
+.page-heading { margin-bottom: 14px; gap: 12px; }
+.panel { margin-bottom: 14px; padding: 18px; }
+.panel-heading { margin-bottom: 12px; gap: 12px; }
+.panel-heading .title-info-row,
+.settings-section .title-info-row { margin-bottom: 0; }
+.field-grid { gap: 12px; }
+.company-tabs-container { margin-bottom: 12px; }
+.company-tabs { gap: 8px; padding-bottom: 0; }
+.company-toolbar { gap: 12px; }
+.table-wrap { margin-top: 12px; }
+.settings-section { padding: 14px 0; }
+.settings-section:first-child { padding-top: 0; }
+.settings-actions { margin-top: 12px; }
+.backup-card { margin-top: 12px; padding: 14px; }
+.history-list { gap: 10px; }
+.history-item { padding: 12px 14px; gap: 12px; }
+.history-week-days { gap: 10px; }
+.custom-section-content { padding: 16px 18px; }
+details.custom-section { margin-bottom: 14px; }
+.print-dialog-content, .pdf-dialog-content { padding: 18px; }
+.company-preview-observation { margin-top: 0; }
+@media (max-width: 640px) {
+  .panel { padding: 14px; }
+  .custom-section-content { padding: 14px; }
+  .print-dialog-content, .pdf-dialog-content { padding: 14px; }
+}
