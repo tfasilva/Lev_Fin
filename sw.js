@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v60-20261223-fornecedor-historico";
+const CACHE_NAME = "levfin-v61-20261223-observacao-empresa";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261223-fornecedor-historico",
-  "./core/ocr-print.js?v=20261223-fornecedor-historico",
-  "./core/levantamento-app.js?v=20261223-fornecedor-historico",
-  "./core/levantamento.css?v=20261223-fornecedor-historico",
-  "./core/levantamento.html?v=20261223-fornecedor-historico",
+  "./core/finance-core.js?v=20261223-observacao-empresa",
+  "./core/ocr-print.js?v=20261223-observacao-empresa",
+  "./core/levantamento-app.js?v=20261223-observacao-empresa",
+  "./core/levantamento.css?v=20261223-observacao-empresa",
+  "./core/levantamento.html?v=20261223-observacao-empresa",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261223-fornecedor-historico",
+  "./host/pages/pages-bootstrap.js?v=20261223-observacao-empresa",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

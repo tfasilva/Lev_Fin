@@ -3977,7 +3977,7 @@
         const companyHasMovement = (company) => companyDayData(company).byDate.some((day) => day.payments.length || day.receipts.length);
         /* Observação do saldo por data, mesma do WhatsApp, sem a
            formatação de texto (negrito/itálico viram HTML simples). */
-        const observationForCompany = (company) => {
+        const observationForCompany = (company, companyIndex) => {
           const days = companyDayData(company).byDate.map((day) => ({
             date: day.date,
             hasMovement: Boolean(day.payments.length || day.receipts.length),
@@ -3986,7 +3986,9 @@
           if (!days.some((day) => day.hasMovement)) return "";
           const items = Core.whatsappBalanceObservationLines(days)
             .map((line) => `<li>${escapeHTML(line.replace(/[*_]/g, ""))}</li>`).join("");
-          return `<div class="pdf-observation"><h4>💰 Observação do saldo</h4><ul>${items}</ul></div>`;
+          const header = Core.companyObservationHeaderLines(company.name, companyIndex)
+            .map((line) => escapeHTML(line.replace(/[*_]/g, ""))).join("<br>");
+          return `<div class="pdf-observation"><h4>💰 Observação do saldo</h4><p>${header}</p><ul>${items}</ul></div>`;
         };
 
         const generatedAt = new Date().toLocaleString("pt-BR");
@@ -4052,7 +4054,7 @@
                 </div>
                 ${outNote}
                 <div class="pdf-dates">${datesForCompany(company) || '<div class="pdf-empty">Sem lançamentos no período.</div>'}</div>
-                ${observationForCompany(company)}
+                ${observationForCompany(company, selectedIndexes[index] ?? index)}
               </article>`;
             }).join("")}
           </section>`;
@@ -4659,7 +4661,11 @@
           hasMovement: Boolean(day.payments.length || day.receipts.length),
           balanceAfterCents: day.balanceAfterCents
         }));
-        const lines = Core.whatsappBalanceObservationLines(days);
+        const companyIndex = Math.max(0, state.draft.companies.indexOf(company));
+        const lines = [
+          ...Core.companyObservationHeaderLines(company.name, companyIndex),
+          ...Core.whatsappBalanceObservationLines(days)
+        ];
         lines.push(WHATSAPP_SEPARATOR);
         lines.push(`💵 Saldo após pagamentos em aberto: *${formatCentsBR(summary.afterOpenCents)}*`);
         if (byDate.some((day) => day.receipts.length)) {
@@ -5183,6 +5189,11 @@
             });
           });
           rows.push([]);
+          rows.push(["OBSERVAÇÃO DO SALDO"]);
+          segment.companies.forEach((company, index) => {
+            calculateCompanyObservation(company).split("\n").forEach((line) => rows.push([line]));
+            rows.push([]);
+          });
         });
         const csvContent = "\uFEFF" + rows.map((row) =>
           row.map((cell) => `"${csvSafeCell(cell).replace(/"/g, '""')}"`).join(";")

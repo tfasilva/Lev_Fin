@@ -364,3 +364,17 @@ test("total do dia só com mais de um método, somando todos os métodos do dia"
   assert.match(app, /methodGroupCount > 1/);
   assert.match(app, /\.pdf-total-row td \{[^}]*padding-top: 12px;/);
 });
+
+test("observação do saldo abre com número, empresa em negrito e divisória", () => {
+  assert.deepEqual(Core.companyObservationHeaderLines("EMPRESA TESTE", 1), [
+    "2️⃣ *EMPRESA TESTE*",
+    "─".repeat(27)
+  ]);
+  const data = reportData(); data.name = "EMPRESA TESTE";
+  const text = Core.whatsappCompanyReportLines(data).join("\n");
+  assert.match(text, /💰 \*Observação do saldo:\*\n1️⃣ \*EMPRESA TESTE\*\n─{27}\n📅/);
+  // Tela/cópia, PDF e Excel usam o mesmo cabeçalho por empresa.
+  assert.match(app, /Core\.companyObservationHeaderLines\(company\.name, companyIndex\)/);
+  assert.match(app, /observationForCompany\(company, selectedIndexes\[index\] \?\? index\)/);
+  assert.match(app, /rows\.push\(\["OBSERVAÇÃO DO SALDO"\]\)/);
+});

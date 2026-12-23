@@ -2485,6 +2485,13 @@
     });
   }
 
+  /* Cabeçalho da Observação do Saldo (pedido dele, 23/12/2026):
+     número em emoji da posição, nome em negrito e divisória de
+     27 caracteres, igual em tela, WhatsApp, PDF e Excel. */
+  function companyObservationHeaderLines(name, index) {
+    return [`${(index || 0) + 1}️⃣ *${name || "Empresa"}*`, WHATSAPP_SEPARATOR];
+  }
+
   function whatsappCompanyReportLines(input) {
     const data = input || {};
     const days = Array.isArray(data.days) ? data.days : [];
@@ -2596,6 +2603,7 @@
     });
     lines.push(WHATSAPP_SEPARATOR);
     lines.push("💰 *Observação do saldo:*");
+    lines.push(...companyObservationHeaderLines(data.name, data.index));
     lines.push(...whatsappBalanceObservationLines(days));
     return lines;
   }
@@ -3257,6 +3265,7 @@
     mergeExternalSeed,
     WHATSAPP_SEPARATOR,
     whatsappBalanceObservationLines,
+    companyObservationHeaderLines,
     whatsappCompanyReportLines,
     cleanBarcode,
     parseBradescoReturnFile,
