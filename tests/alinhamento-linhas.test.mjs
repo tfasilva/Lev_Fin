@@ -43,3 +43,10 @@ test("área do saldo e filtros alinhados em grade, período centralizado", () =>
   assert.match(css, /\.field-grid\.period-grid \{\s*justify-content: center;/s);
   assert.match(css, /\.period-grid \.field label \{ text-align: center; \}/);
 });
+
+test("busca do histórico na linha do título, alinhada à direita", () => {
+  const html = readFileSync(new URL("../core/levantamento.html", import.meta.url), "utf8");
+  assert.ok(html.includes('class="panel-heading history-heading"'));
+  assert.match(css, /\.history-heading \{\s*display: flex;\s*align-items: center;\s*justify-content: space-between;/s);
+  assert.match(css, /#historySearchInput \{\s*flex: 0 1 420px;[^}]*margin: 0 0 0 auto;/s);
+});

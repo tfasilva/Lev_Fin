@@ -3494,3 +3494,27 @@ select.remittance-type-select.is-pending-method option,
   .payment-filters-label { text-align: left; }
   .field-grid.period-grid { justify-content: stretch; }
 }
+
+/* Busca do histórico na linha do título, alinhada à direita
+   (pedido dele): mesma altura/centro vertical, sem esticar. */
+.history-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.history-heading-main { min-width: 0; }
+.history-heading .title-info-row { margin-bottom: 0; }
+#historySearchInput {
+  flex: 0 1 420px;
+  width: 420px;
+  max-width: 100%;
+  height: var(--touch-height);
+  min-height: var(--touch-height);
+  margin: 0 0 0 auto;
+  align-self: center;
+}
+@media (max-width: 600px) {
+  #historySearchInput { flex: 1 1 100%; width: 100%; margin-left: 0; }
+}
