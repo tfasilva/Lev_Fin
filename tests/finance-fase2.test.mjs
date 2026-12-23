@@ -15,7 +15,7 @@ test("parser único de moeda devolve centavos inteiros", () => {
   assert.equal(Core.parseMoneyToCents("1.234"), 123400); // milhar
   assert.equal(Core.parseMoneyToCents("1234.56"), 123456);
   assert.equal(Core.parseMoneyToCents("1,5"), 150);
-  assert.equal(Core.parseMoneyToCents("1,234"), 123); // decimal com 3 casas arredonda
+  assert.equal(Core.parseMoneyToCents("1,234"), null); // 3 casas: sem arredondamento (23/12/2026)
   assert.equal(Core.parseMoneyToCents("0,10") + Core.parseMoneyToCents("0,20"), 30);
   assert.equal(Core.parseMoneyToCents("abc"), null);
   assert.equal(Core.parseMoneyToCents(""), null);
