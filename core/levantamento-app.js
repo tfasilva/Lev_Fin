@@ -893,16 +893,15 @@
         return dateBR(isoDate);
       }
 
-      /* Formatação de Moeda Brasileira */
-      function formatCurrencyBR(value) {
-        return Core.formatMoneyBR(value);
-      }
+      /* Formatação de Moeda Brasileira: centavos inteiros, 2 casas,
+         sem arredondamento em nenhuma exibição. */
       function formatCentsBR(cents) {
         return Core.formatCentsBR(cents);
       }
 
-      function formatPaymentAmount(value) {
-        return value === "" || value === null || value === undefined ? "" : formatCurrencyBR(Number(value) || 0);
+      function formatPaymentAmount(item) {
+        if (!item || (item.amount === "" && !Number.isSafeInteger(item.amountCents))) return "";
+        return formatCentsBR(Core.amountCentsOf(item));
       }
 
       function parsePaymentAmount(value) {
@@ -2099,7 +2098,7 @@
                 <input aria-label="Data do recebimento" type="date" data-field="date" value="${escapeHTML(receipt.date || "")}"${isExternalItem(receipt) ? " readonly title=\"Vencimento vindo do gestão\"" : ""}>
               </td>
               <td data-label="Valor (R$)">
-                <input aria-label="Valor" type="text" inputmode="numeric" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(receipt.amount))}"${isExternalItem(receipt) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
+                <input aria-label="Valor" type="text" inputmode="numeric" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(receipt))}"${isExternalItem(receipt) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
               </td>
               <td class="description-cell" data-label="Cliente / Origem | Histórico">
                 <div class="detail-fields"><input aria-label="Cliente / Origem" type="text" maxlength="300" placeholder="Cliente / Origem" data-field="supplier" title="${escapeHTML(ensureDetailParts(receipt).supplier || "")}" value="${escapeHTML(ensureDetailParts(receipt).supplier || "")}"${isExternalItem(receipt) ? " readonly" : ""}><input aria-label="Histórico do recebimento" type="text" maxlength="300" placeholder="Histórico" data-field="history" title="${escapeHTML(receipt.history || "")}" value="${escapeHTML(receipt.history || "")}"${isExternalItem(receipt) ? " readonly" : ""}></div>
@@ -2162,7 +2161,7 @@
           if (field === "amount") {
             input.addEventListener("blur", () => {
               const receipt = getCompanyReceipts(state.draft.companies[state.activeCompany])[Number(input.closest("[data-receipt]").dataset.receipt)];
-              input.value = formatPaymentAmount(receipt.amount);
+              input.value = formatPaymentAmount(receipt);
             });
           }
         });
@@ -2192,11 +2191,11 @@
           });
         });
 
-        const total = receiptTotals(company);
+        const total = receiptTotalsCents(company);
         const totalEl = $("companyReceiptsTotals");
         if (totalEl) totalEl.innerHTML = `
           <div class="totals-grid totals-grid--single">
-            <div class="totals-item tone-receipt"><span class="totals-label">Recebimentos Previstos</span><span class="totals-value">${formatCurrencyBR(total)}</span></div>
+            <div class="totals-item tone-receipt"><span class="totals-label">Recebimentos Previstos</span><span class="totals-value">${formatCentsBR(total)}</span></div>
           </div>`;
       }
 
@@ -2251,8 +2250,8 @@
         }
         const totalEl = $("companyReceiptsTotals");
         if (totalEl) {
-          const t = receiptTotals(company);
-          totalEl.innerHTML = `<div class="totals-grid totals-grid--single"><div class="totals-item tone-receipt"><span class="totals-label">Recebimentos Previstos</span><span class="totals-value">${formatCurrencyBR(t)}</span></div></div>`;
+          const t = receiptTotalsCents(company);
+          totalEl.innerHTML = `<div class="totals-grid totals-grid--single"><div class="totals-item tone-receipt"><span class="totals-label">Recebimentos Previstos</span><span class="totals-value">${formatCentsBR(t)}</span></div></div>`;
         }
         renderOverview();
         updateWhatsAppPreview();
@@ -2384,7 +2383,7 @@
       function renderPayments() {
         const company = state.draft.companies[state.activeCompany];
         Core.normalizePreviousBalanceChoice(company);
-        $("balanceInput").value = (company.balance !== undefined && company.balance !== null && company.balance !== "") ? formatCurrencyBR(company.balance) : "";
+        $("balanceInput").value = (company.balance !== undefined && company.balance !== null && company.balance !== "") ? formatCentsBR(Core.balanceCentsOf(company)) : "";
         const balUpdatedEl = $("balanceUpdatedAt");
         if (balUpdatedEl) {
           /* Anterior ticado nunca parece saldo atualizado sozinho;
@@ -2447,7 +2446,7 @@
 
         paymentsToRender.forEach((payment) => {
           const date = payment.dueDate || "";
-          const amount = Core.amountCentsOf(payment) / 100;
+          const amount = Core.amountCentsOf(payment);
           dateTotals.set(date, (dateTotals.get(date) || 0) + amount);
           if (!dateByStatus.has(date)) dateByStatus.set(date, {});
           const statusMap = dateByStatus.get(date);
@@ -2492,7 +2491,7 @@
                 <div class="payment-subtotal-method-content">
                   <span class="payment-subtotal-method-item" data-subtotal-key="${escapeHTML(currentGroupKey)}">
                     <span>↳ Subtotal (${escapeHTML(subtotalLabelText)}):</span>
-                    <strong>${formatCurrencyBR(dateMethodTotals.get(currentGroupKey) || 0)}</strong>
+                    <strong>${formatCentsBR(dateMethodTotals.get(currentGroupKey) || 0)}</strong>
                   </span>
                 </div>
               </td>
@@ -2504,7 +2503,7 @@
             .map((s) => {
               const val = (dateByStatus.get(payment.dueDate || "") || {})[s.id] || 0;
               const tone = s.countAs === "paid" ? "tone-paid" : s.countAs === "authorized" ? "tone-authorized" : "tone-open";
-              return `<div class="day-total-chip ${tone} clickable-filter" data-status-filter="${escapeHTML(s.id)}" data-status-id="${escapeHTML(s.id)}"><span class="day-total-chip-label">${escapeHTML(s.label)}</span><strong>${formatCurrencyBR(val)}</strong></div>`;
+              return `<div class="day-total-chip ${tone} clickable-filter" data-status-filter="${escapeHTML(s.id)}" data-status-id="${escapeHTML(s.id)}"><span class="day-total-chip-label">${escapeHTML(s.label)}</span><strong>${formatCentsBR(val)}</strong></div>`;
             }).join("");
           return `${dayHeaderHtml}
             <tr data-payment="${originalIndex}">
@@ -2512,7 +2511,7 @@
                 <input aria-label="Vencimento" type="date" data-field="dueDate" value="${escapeHTML(payment.dueDate || "")}"${isExternalItem(payment) ? " readonly title=\"Vencimento vindo do gestão\"" : ""}>
               </td>
               <td data-label="Valor (R$)">
-                <input aria-label="Valor" type="text" inputmode="numeric" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(payment.amount))}"${isExternalItem(payment) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
+                <input aria-label="Valor" type="text" inputmode="numeric" placeholder="R$ 0,00" data-field="amount" value="${escapeHTML(formatPaymentAmount(payment))}"${isExternalItem(payment) ? " readonly title=\"Valor vindo do gestão\"" : ""}>
               </td>
               <td class="description-cell" data-label="Fornecedor | Histórico">
                 <div class="detail-fields">
@@ -2555,7 +2554,7 @@
                   <div class="day-total-title">TOTAIS DE ${escapeHTML(dateLabel)}</div>
                   <div class="day-total-metrics">
                     ${statusTotalsHtml}
-                    <div class="day-total-chip is-overall"><span class="day-total-chip-label">Total Geral</span><strong data-day-total="overall">${formatCurrencyBR(dateTotals.get(payment.dueDate || "") || 0)}</strong></div>
+                    <div class="day-total-chip is-overall"><span class="day-total-chip-label">Total Geral</span><strong data-day-total="overall">${formatCentsBR(dateTotals.get(payment.dueDate || "") || 0)}</strong></div>
                   </div>
                 </div>
               </td>
@@ -2639,7 +2638,7 @@
             input.addEventListener("input", updatePaymentDateTotals);
             input.addEventListener("blur", () => {
               const payment = company.payments[Number(input.closest("[data-payment]").dataset.payment)];
-              input.value = formatPaymentAmount(payment.amount);
+              input.value = formatPaymentAmount(payment);
               updatePaymentDateTotals();
             });
           }
@@ -3944,7 +3943,7 @@
               <td class="pdf-col-method">${escapeHTML(methodText)}</td>
             </tr>`;
           };
-          const totalsBy = (list) => list.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0) / 100;
+          const totalsBy = (list) => list.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
           const byKind = (kind) => payments.filter((p) => statusCountAs(p.status) === kind);
           /* Total do dia só com mais de um método/grupo, como no
              WhatsApp: com um único grupo ele só repetiria o subtotal. */
@@ -3956,7 +3955,7 @@
           })).size;
           const footer = (list, label) => {
             if (!list.length) return "";
-            return `<tr class="pdf-subtotal-row"><td colspan="4">${escapeHTML(label)}</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(list))}</td></tr>`;
+            return `<tr class="pdf-subtotal-row"><td colspan="4">${escapeHTML(label)}</td><td class="pdf-col-amount">${formatCentsBR(totalsBy(list))}</td></tr>`;
           };
           return `
             <table class="pdf-table">
@@ -3966,7 +3965,7 @@
                 ${footer(byKind("paid"), "✅ Pago")}
                 ${footer(byKind("authorized"), "✳️ Autorizado")}
                 ${footer(byKind("open"), "✴️ A Autorizar")}
-                ${methodGroupCount > 1 ? `<tr class="pdf-total-row"><td colspan="4">Total do dia</td><td class="pdf-col-amount">${formatCurrencyBR(totalsBy(payments))}</td></tr>` : ""}
+                ${methodGroupCount > 1 ? `<tr class="pdf-total-row"><td colspan="4">Total do dia</td><td class="pdf-col-amount">${formatCentsBR(totalsBy(payments))}</td></tr>` : ""}
               </tfoot>
             </table>`;
         };
@@ -3974,13 +3973,13 @@
         const datesForCompany = (company) => getRelevantPaymentDates(company).map((date) => {
           const payments = (company.payments || []).filter((payment) => payment.dueDate === date);
           const dayReceipts = getCompanyReceipts(company).filter((r) => (r.date || "") === date);
-          const receiptTotal = dayReceipts.reduce((sum, r) => sum + Core.amountCentsOf(r), 0) / 100;
+          const receiptTotal = dayReceipts.reduce((sum, r) => sum + Core.amountCentsOf(r), 0);
           return `<div class="pdf-date-group">
             <div class="pdf-date-heading">
               <span>${escapeHTML(dateBR(date))}</span>
-              <span class="pdf-date-meta">${payments.length ? `${payments.length} lançamento(s)` : "Sem movimentação"}${payments.length ? ` · ${formatCentsBR(payments.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0))}` : ""}${receiptTotal ? ` · 📥 ${formatCurrencyBR(receiptTotal)}` : ""}</span>
+              <span class="pdf-date-meta">${payments.length ? `${payments.length} lançamento(s)` : "Sem movimentação"}${payments.length ? ` · ${formatCentsBR(payments.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0))}` : ""}${receiptTotal ? ` · 📥 ${formatCentsBR(receiptTotal)}` : ""}</span>
             </div>
-            ${receiptTotal ? `<div class="pdf-receipt-note">📥 Recebimentos previstos nesta data: <strong>${formatCurrencyBR(receiptTotal)}</strong>${dayReceipts.length ? ` (${dayReceipts.map((r) => `${escapeHTML(formatCentsBR(Core.amountCentsOf(r)))} ${escapeHTML(r.description || "")}`).join(" · ")})` : ""}</div>` : ""}
+            ${receiptTotal ? `<div class="pdf-receipt-note">📥 Recebimentos previstos nesta data: <strong>${formatCentsBR(receiptTotal)}</strong>${dayReceipts.length ? ` (${dayReceipts.map((r) => `${escapeHTML(formatCentsBR(Core.amountCentsOf(r)))} ${escapeHTML(r.description || "")}`).join(" · ")})` : ""}</div>` : ""}
             ${rowsForDate(payments)}
           </div>`;
         }).join("");
@@ -4678,8 +4677,8 @@
         return Array.isArray(company.receipts) ? company.receipts : (company.receipts = []);
       }
 
-      function receiptTotals(company) {
-        return companyFinance(company).receiptsCents / 100;
+      function receiptTotalsCents(company) {
+        return companyFinance(company).receiptsCents;
       }
 
       function getReceiptDates(company) {
@@ -4689,14 +4688,16 @@
       /* Observação do saldo: breve resumo por data dizendo se o saldo
          cobre os vencimentos ou se vai faltar dinheiro, e quanto falta.
          Mesmo saldo corrido do relatório (companyDayData). */
-      function calculateCompanyReceiptObservation(company) {
+      function calculateCompanyReceiptObservation(company, companyIndexInput) {
         const { summary, byDate } = companyDayData(company);
         const days = byDate.map((day) => ({
           date: day.date,
           hasMovement: Boolean(day.payments.length || day.receipts.length),
           balanceAfterCents: day.balanceAfterCents
         }));
-        const companyIndex = Math.max(0, state.draft.companies.indexOf(company));
+        const companyIndex = Number.isSafeInteger(companyIndexInput) && companyIndexInput >= 0
+          ? companyIndexInput
+          : Math.max(0, state.draft.companies.indexOf(company));
         const lines = [
           ...Core.companyObservationHeaderLines(company.name, companyIndex),
           ...Core.whatsappBalanceObservationLines(days)
@@ -4709,8 +4710,8 @@
         return lines.join("\n");
       }
 
-      function calculateCompanyObservation(company) {
-        return calculateCompanyReceiptObservation(company);
+      function calculateCompanyObservation(company, companyIndex) {
+        return calculateCompanyReceiptObservation(company, companyIndex);
       }
 
       /* Dados do dia da empresa para a mensagem e o cartão do WhatsApp:
@@ -4729,19 +4730,12 @@
         const todayISO = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
         const dates = getRelevantPaymentDates(company);
         const focusDate = dates.find((date) => date >= todayISO) || dates[dates.length - 1] || "";
-        let runningCents = summary.balanceCents;
-        const byDate = dates.map((date) => {
-          const payments = (company.payments || []).filter((payment) => payment.dueDate === date);
-          const receipts = getCompanyReceipts(company).filter((receipt) => receipt.date === date);
-          const payableCents = payments.reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
-          const openCents = payments.filter(countsAgainstBalance)
-            .reduce((sum, payment) => sum + Core.amountCentsOf(payment), 0);
-          const receiptCents = receipts.filter((receipt) => receipt.jaNoSaldo !== true)
-            .reduce((sum, receipt) => sum + Core.amountCentsOf(receipt), 0);
-          runningCents += receiptCents - openCents;
-          return { date, payments, receipts, payableCents, openCents, receiptCents, balanceAfterCents: runningCents };
-        });
-        const pendingPayments = (company.payments || []).filter((payment) => statusCountAs(payment.status) === "open");
+        /* Saldo corrido do núcleo, em centavos inteiros: o mesmo
+           número da observação, do WhatsApp, do PDF e do Excel. */
+        const byDate = Core.companyDayBalances(company,
+          (payment) => statusCountAs(payment.status), companyPeriodOf(company));
+        const pendingPayments = (company.payments || []).filter((payment) =>
+          statusCountAs(payment.status) === "open" && dates.includes(payment.dueDate));
         const insufficient = byDate.filter((day) => day.balanceAfterCents < 0);
         return { summary, dates, focusDate, byDate, pendingPayments, insufficient, countsAgainstBalance };
       }
@@ -5226,7 +5220,7 @@
           rows.push([]);
           rows.push(["OBSERVAÇÃO DO SALDO"]);
           segment.companies.forEach((company, index) => {
-            calculateCompanyObservation(company).split("\n").forEach((line) => rows.push([line]));
+            calculateCompanyObservation(company, index).split("\n").forEach((line) => rows.push([line]));
             rows.push([]);
           });
         });
@@ -6030,7 +6024,7 @@
         });
         $("balanceInput").addEventListener("blur", () => {
           readActiveCompany(false);
-          $("balanceInput").value = formatCurrencyBR(state.draft.companies[state.activeCompany].balance);
+          $("balanceInput").value = formatCentsBR(Core.balanceCentsOf(state.draft.companies[state.activeCompany]));
           refreshSaveButton();
         });
         const previousBalanceInput = $("usePreviousBalanceInput");

@@ -3,8 +3,9 @@
    a observação, o PDF e o Excel usarem exatamente o mesmo número, e para
    os testes em Node exercitarem a regra sem executar o app inteiro.
 
-   Dinheiro é sempre centavos inteiros aqui dentro. Valores legados em
-   reais (float) são convertidos uma única vez, com arredondamento. */
+   Dinheiro é sempre centavos inteiros aqui dentro, sem
+   arredondamento em nenhuma etapa (exigência do Thiago,
+   23/12/2026): valor que não é centavo exato não entra. */
 (function (global) {
   "use strict";
 
@@ -17,12 +18,19 @@
      - "1.234" / "1.234.567"           -> ponto é milhar, valor inteiro
      - "1234.56"                       -> ponto decimal (1-2 casas)
      - "1234"                          -> inteiro em reais (NÃO divide por 100)
-     - "1,234"                         -> decimal com 3 casas, arredonda p/ centavos
+     - "1,234"                         -> 3 casas não é centavo exato: null
+       (sem arredondamento; "1,230" é exato e vale 123)
      Com { ocr: true }, confusões comuns de leitura (O->0, l/I->1) são aceitas. */
   function parseMoneyToCents(value, options) {
     if (value === null || value === undefined) return null;
     if (typeof value === "number") {
-      return Number.isFinite(value) ? roundHalfUp(value * 100) : null;
+      if (!Number.isFinite(value)) return null;
+      const scaled = value * 100;
+      const nearest = Math.round(scaled);
+      // Float legado de centavo exato (1234.56) volta ao centavo;
+      // valor com fração de centavo (1.234) não arredonda: null.
+      return Math.abs(scaled - nearest) < 1e-6 && Number.isSafeInteger(nearest)
+        ? nearest : null;
     }
     let text = String(value).trim();
     if (!text) return null;
@@ -38,7 +46,9 @@
       const intPart = parts[0].replace(/\./g, "");
       const decPart = parts[1];
       if (!/^\d+$/.test(intPart) || !/^\d+$/.test(decPart)) return null;
-      cents = Number(intPart) * 100 + roundHalfUp(Number("0." + decPart) * 100);
+      // Sem arredondamento: casa além da 2ª só entra se for zero.
+      if (decPart.length > 2 && /[1-9]/.test(decPart.slice(2))) return null;
+      cents = Number(intPart) * 100 + Number(decPart.slice(0, 2).padEnd(2, "0"));
     } else if (/^\d{1,3}(?:\.\d{3})+\.\d{1,2}$/.test(body)) {
       // Milhar já formatado + ponto decimal: "44.806.71" = 44.806,71.
       const at = body.lastIndexOf(".");
@@ -113,10 +123,11 @@
   }
 
   function formatMoneyBR(valueReais) {
-    if (valueReais === null || valueReais === undefined || valueReais === "" || Number.isNaN(Number(valueReais))) {
+    if (valueReais === null || valueReais === undefined || valueReais === "") {
       return "R$ 0,00";
     }
-    return formatCentsBR(roundHalfUp(Number(valueReais) * 100));
+    const cents = parseMoneyToCents(valueReais);
+    return formatCentsBR(cents === null ? 0 : cents);
   }
 
   /* Hora da atualização do saldo: campo novo em ISO; legado
@@ -501,6 +512,44 @@
       });
     });
     return total;
+  }
+
+  /* Saldo corrido por data (observação do saldo): parte do saldo
+     bancário atual e, dia a dia, soma o recebimento previsto do
+     dia e subtrai o que conta contra o saldo naquele dia (em
+     aberto + pago depois da atualização; pago já debitado não
+     subtrai de novo). Último dia = saldo projetado com
+     recebimentos; sem recebimentos, = saldo após pagamentos em
+     aberto. Centavos inteiros, sem arredondamento. */
+  function companyDayBalances(company, statusKind, period) {
+    const kindOf = typeof statusKind === "function" ? statusKind : () => "open";
+    const updatedMs = balanceUpdatedAtMs(company || {});
+    const countsAgainstBalance = (payment) => {
+      if (kindOf(payment) !== "paid") return true;
+      const paidMs = paidAtMs(payment);
+      return paidMs !== null && updatedMs !== null && paidMs > updatedMs;
+    };
+    const payments = company && Array.isArray(company.payments) ? company.payments : [];
+    const receipts = company && Array.isArray(company.receipts) ? company.receipts : [];
+    const movementDates = [
+      ...payments.map((payment) => payment && payment.dueDate),
+      ...receipts.map((receipt) => receipt && receipt.date)
+    ];
+    let runningCents = balanceCentsOf(company || {});
+    return detailDates(period, movementDates).map((date) => {
+      const dayPayments = payments.filter((payment) => payment && payment.dueDate === date);
+      const dayReceipts = receipts.filter((receipt) => receipt && receipt.date === date);
+      const payableCents = dayPayments.reduce((sum, payment) => sum + amountCentsOf(payment), 0);
+      const openCents = dayPayments.filter(countsAgainstBalance)
+        .reduce((sum, payment) => sum + amountCentsOf(payment), 0);
+      const receiptCents = dayReceipts.filter((receipt) => receipt.jaNoSaldo !== true)
+        .reduce((sum, receipt) => sum + amountCentsOf(receipt), 0);
+      runningCents += receiptCents - openCents;
+      return {
+        date, payments: dayPayments, receipts: dayReceipts,
+        payableCents, openCents, receiptCents, balanceAfterCents: runningCents
+      };
+    });
   }
 
   function addDaysISO(isoDate, days) {
@@ -3218,6 +3267,7 @@
     inPeriod,
     hasPeriod,
     companySummary,
+    companyDayBalances,
     sumSummaries,
     addDaysISO,
     isWeekendISO,
