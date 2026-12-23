@@ -3544,3 +3544,44 @@ select.remittance-type-select.is-pending-method option,
     padding-inline: 7px;
   }
 }
+
+/* Período tudo na mesma linha (pedido dele, 23/12/2026): título,
+   datas, horário de corte e botão alinhados, rótulo junto da caixa
+   sem empilhar, dimensionado ao conteúdo. Tela estreita quebra
+   alinhado, sem sobreposição. */
+.period-panel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+}
+.period-panel .panel-heading { margin-bottom: 0; flex: none; }
+.period-panel .title-info-row { margin-bottom: 0; flex-wrap: nowrap; }
+.period-panel .panel-title { white-space: nowrap; }
+.period-panel .info-help-popover { flex-basis: 100%; }
+.field-grid.period-grid {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 10px 16px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.period-grid .field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.period-grid .field label {
+  text-align: left;
+  white-space: nowrap;
+}
+.period-grid .field input[type="date"] { width: 168px; }
+.period-grid .field input[type="time"] { width: 118px; }
+.period-auto-field label { display: none; }
+@media (max-width: 640px) {
+  .period-grid .field { flex-wrap: wrap; }
+  .period-grid .field input[type="date"],
+  .period-grid .field input[type="time"] { width: 100%; }
+}
