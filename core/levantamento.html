@@ -60,7 +60,7 @@
     </section>
 
     <!-- Período de Referência -->
-    <section class="panel">
+    <section class="panel period-panel">
       <div class="panel-heading">
         <div>
           <div class="title-info-row">
@@ -113,12 +113,12 @@
           <!-- label + timestamp empilhados em coluna -->
           <div class="balance-label-group">
             <div class="balance-title-row">
-              <label for="balanceInput" id="balanceInputLabel">💰 Saldo bancário atual (pagos já debitados) (R$):</label>
+              <label for="balanceInput" id="balanceInputLabel">💰 Saldo bancário atual (R$):</label>
               <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre o saldo bancário atual" aria-expanded="false" aria-controls="balanceInfoPopover">i</button>
             </div>
             <span class="balance-updated-at" id="balanceUpdatedAt" title="Data e hora da última atualização do saldo">--</span>
             <div class="info-help-popover hidden" id="balanceInfoPopover" role="note">
-              <span>Informe o saldo do banco agora: pagamentos já pagos até esta atualização não são subtraídos de novo.</span>
+              <span>Pagos já debitados: informe o saldo do banco agora — pagamentos já pagos até esta atualização não são subtraídos de novo.</span>
               <span>Atualizando de novo no mesmo dia, o saldo do banco já vem com os pagos subtraídos. Se entrou ou saiu dinheiro fora do controle, atualize aqui o saldo real que está no banco.</span>
             </div>
           </div>
@@ -160,10 +160,10 @@
             <option value="amount-asc">Menor valor</option>
             <option value="description-asc">Descrição A-Z</option>
           </select>
-        </div>
         <div class="search-filter-box">
           <span class="search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg></span>
           <input id="searchPaymentsInput" type="text" placeholder="Filtrar lançamentos (descrição, valor...)">
+        </div>
         </div>
       </div>
 

@@ -3528,19 +3528,76 @@ select.remittance-type-select.is-pending-method option,
 @media (min-width: 1101px) {
   .table-wrap:has(#paymentRows),
   .table-wrap:has(#receiptRows) {
-    width: calc(100% + 28px);
-    margin-inline: -14px;
+    width: calc(100% + 40px);
+    margin-inline: -20px;
   }
-  #paymentRows td.description-cell,
-  #receiptRows td.description-cell {
-    padding-inline: 2px;
+  #paymentRows tr[data-payment] > td.description-cell,
+  #receiptRows tr[data-receipt] > td.description-cell {
+    padding-inline: 0;
   }
   #paymentRows .detail-fields,
   #receiptRows .detail-fields {
-    gap: 4px;
+    gap: 3px;
   }
   #paymentRows td.description-cell input,
   #receiptRows td.description-cell input {
-    padding-inline: 7px;
+    padding-inline: 6px;
   }
+}
+
+/* Período tudo na mesma linha (pedido dele, 23/12/2026): título,
+   datas, horário de corte e botão alinhados, rótulo junto da caixa
+   sem empilhar, dimensionado ao conteúdo. Tela estreita quebra
+   alinhado, sem sobreposição. */
+.period-panel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+}
+.period-panel .panel-heading { margin-bottom: 0; flex: none; }
+.period-panel .title-info-row { margin-bottom: 0; flex-wrap: nowrap; }
+.period-panel .panel-title { white-space: nowrap; }
+.period-panel .info-help-popover { flex-basis: 100%; }
+.field-grid.period-grid {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 10px 16px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.period-grid .field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.period-grid .field label {
+  text-align: left;
+  white-space: nowrap;
+}
+.period-grid .field input[type="date"] { width: 168px; }
+.period-grid .field input[type="time"] { width: 118px; }
+.period-auto-field label { display: none; }
+@media (max-width: 640px) {
+  .period-grid .field { flex-wrap: wrap; }
+  .period-grid .field input[type="date"],
+  .period-grid .field input[type="time"] { width: 100%; }
+}
+
+/* Saldo e filtros em linha (especificação dele, 23/12/2026):
+   título sem quebra com ⓘ no fim, atualizado embaixo, valor e
+   tique na linha do título; filtros e busca na mesma linha. */
+.balance-box {
+  grid-template-columns: minmax(300px, auto) 184px minmax(300px, 380px);
+  align-items: center;
+}
+.balance-title-row label { white-space: nowrap; flex: none; }
+.balance-label-group { justify-content: center; }
+.payment-filters .search-filter-box { min-width: 0; }
+@media (max-width: 900px) {
+  .balance-box { grid-template-columns: minmax(0, 1fr) 184px; }
+  .payment-filters { grid-template-columns: auto 1fr 1fr; }
+  .payment-filters .search-filter-box { grid-column: 1 / -1; max-width: none; }
 }

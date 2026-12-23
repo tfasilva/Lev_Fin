@@ -31,7 +31,7 @@ test("caixa do método alinhada entre Remessa, Pendente e manual", () => {
   assert.match(css, /#paymentRows tr\[data-payment\] input,\s*#paymentRows tr\[data-payment\] select,[^}]*height: var\(--control-height\);/s);
 });
 
-test("área do saldo e filtros alinhados em grade, período centralizado", () => {
+test("área do saldo e filtros alinhados em grade, período em uma linha", () => {
   // Print de 23/12/2026: título quebrando com ⓘ flutuando, campo
   // em altura diferente, busca longe à direita.
   assert.match(css, /\.balance-box \{\s*display: grid;\s*grid-template-columns: minmax\(260px, 320px\) 184px minmax\(300px, 380px\);/s);
@@ -39,9 +39,11 @@ test("área do saldo e filtros alinhados em grade, período centralizado", () =>
   assert.match(css, /\.balance-box > \.balance-input-wrap > input \{[^}]*min-height: 64px;/s);
   assert.match(css, /\.previous-balance-toggle \{\s*height: 100%;\s*min-height: 64px;/s);
   assert.match(css, /\.payment-filters \{\s*display: grid;\s*grid-template-columns: auto 190px 210px minmax\(220px, 420px\);/s);
-  // Período centralizado na caixa, como ele pediu.
-  assert.match(css, /\.field-grid\.period-grid \{\s*justify-content: center;/s);
-  assert.match(css, /\.period-grid \.field label \{ text-align: center; \}/);
+  // Período tudo na mesma linha, como ele pediu depois.
+  assert.match(css, /\.period-panel \{\s*display: flex;\s*align-items: center;\s*flex-wrap: wrap;/s);
+  assert.match(css, /\.field-grid\.period-grid \{\s*display: flex;\s*align-items: center;\s*flex-wrap: wrap;/s);
+  assert.match(css, /\.period-grid \.field \{\s*display: flex;\s*align-items: center;/s);
+  assert.match(css, /\.period-grid \.field label \{\s*text-align: left;\s*white-space: nowrap;/s);
 });
 
 test("busca do histórico na linha do título, alinhada à direita", () => {
@@ -55,10 +57,10 @@ test("Fornecedor | Histórico ganha largura sem mexer nas demais colunas", () =>
   // Print de 23/12/2026: borda lateral grande e texto cortando.
   // Só a área da tabela avança sobre o respiro do painel e as
   // caixas perdem respiro interno; descrição absorve o ganho.
-  assert.match(css, /@media \(min-width: 1101px\) \{\s*\.table-wrap:has\(#paymentRows\),\s*\.table-wrap:has\(#receiptRows\) \{\s*width: calc\(100% \+ 28px\);\s*margin-inline: -14px;/s);
-  assert.match(css, /#paymentRows td\.description-cell,\s*#receiptRows td\.description-cell \{\s*padding-inline: 2px;/s);
-  assert.match(css, /#paymentRows \.detail-fields,\s*#receiptRows \.detail-fields \{\s*gap: 4px;/s);
-  assert.match(css, /#paymentRows td\.description-cell input,\s*#receiptRows td\.description-cell input \{\s*padding-inline: 7px;/s);
+  assert.match(css, /@media \(min-width: 1101px\) \{\s*\.table-wrap:has\(#paymentRows\),\s*\.table-wrap:has\(#receiptRows\) \{\s*width: calc\(100% \+ 40px\);\s*margin-inline: -20px;/s);
+  assert.match(css, /#paymentRows tr\[data-payment\] > td\.description-cell,\s*#receiptRows tr\[data-receipt\] > td\.description-cell \{\s*padding-inline: 0;/s);
+  assert.match(css, /#paymentRows \.detail-fields,\s*#receiptRows \.detail-fields \{\s*gap: 3px;/s);
+  assert.match(css, /#paymentRows td\.description-cell input,\s*#receiptRows td\.description-cell input \{\s*padding-inline: 6px;/s);
   // Demais colunas intactas nas larguras definidas.
   assert.match(css, /\.payment-col-date \{ width: 132px; \}/);
   assert.match(css, /\.payment-col-amount \{ width: 122px; \}/);
