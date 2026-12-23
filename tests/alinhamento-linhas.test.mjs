@@ -57,10 +57,10 @@ test("Fornecedor | Histórico ganha largura sem mexer nas demais colunas", () =>
   // Print de 23/12/2026: borda lateral grande e texto cortando.
   // Só a área da tabela avança sobre o respiro do painel e as
   // caixas perdem respiro interno; descrição absorve o ganho.
-  assert.match(css, /@media \(min-width: 1101px\) \{\s*\.table-wrap:has\(#paymentRows\),\s*\.table-wrap:has\(#receiptRows\) \{\s*width: calc\(100% \+ 28px\);\s*margin-inline: -14px;/s);
-  assert.match(css, /#paymentRows td\.description-cell,\s*#receiptRows td\.description-cell \{\s*padding-inline: 2px;/s);
-  assert.match(css, /#paymentRows \.detail-fields,\s*#receiptRows \.detail-fields \{\s*gap: 4px;/s);
-  assert.match(css, /#paymentRows td\.description-cell input,\s*#receiptRows td\.description-cell input \{\s*padding-inline: 7px;/s);
+  assert.match(css, /@media \(min-width: 1101px\) \{\s*\.table-wrap:has\(#paymentRows\),\s*\.table-wrap:has\(#receiptRows\) \{\s*width: calc\(100% \+ 40px\);\s*margin-inline: -20px;/s);
+  assert.match(css, /#paymentRows tr\[data-payment\] > td\.description-cell,\s*#receiptRows tr\[data-receipt\] > td\.description-cell \{\s*padding-inline: 0;/s);
+  assert.match(css, /#paymentRows \.detail-fields,\s*#receiptRows \.detail-fields \{\s*gap: 3px;/s);
+  assert.match(css, /#paymentRows td\.description-cell input,\s*#receiptRows td\.description-cell input \{\s*padding-inline: 6px;/s);
   // Demais colunas intactas nas larguras definidas.
   assert.match(css, /\.payment-col-date \{ width: 132px; \}/);
   assert.match(css, /\.payment-col-amount \{ width: 122px; \}/);
