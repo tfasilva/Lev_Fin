@@ -3518,3 +3518,29 @@ select.remittance-type-select.is-pending-method option,
 @media (max-width: 600px) {
   #historySearchInput { flex: 1 1 100%; width: 100%; margin-left: 0; }
 }
+
+/* Fornecedor | Histórico com mais largura útil (pedido dele,
+   23/12/2026): a borda lateral do painel estava grande e o texto
+   cortava no meio. Só a área da tabela avança sobre parte desse
+   respiro e as duas caixas perdem respiro interno; as demais
+   colunas mantêm as larguras atuais e a descrição (width: auto)
+   absorve todo o ganho, sem mover saldo, filtros nem totais. */
+@media (min-width: 1101px) {
+  .table-wrap:has(#paymentRows),
+  .table-wrap:has(#receiptRows) {
+    width: calc(100% + 28px);
+    margin-inline: -14px;
+  }
+  #paymentRows td.description-cell,
+  #receiptRows td.description-cell {
+    padding-inline: 2px;
+  }
+  #paymentRows .detail-fields,
+  #receiptRows .detail-fields {
+    gap: 4px;
+  }
+  #paymentRows td.description-cell input,
+  #receiptRows td.description-cell input {
+    padding-inline: 7px;
+  }
+}
