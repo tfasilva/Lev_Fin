@@ -88,5 +88,5 @@ test("máscara única em toda caixa de valor, nunca em busca/código/data", asyn
   assert.ok(html.includes('id="balanceInput" type="text" inputmode="numeric"'));
   assert.ok(!html.includes('id="searchPaymentsInput" type="text" inputmode="numeric"'));
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-  assert.match(sw, /levfin-v57-20261223-saldo-anterior-botao/);
+  assert.match(sw, /levfin-v58-20261223-saldo-anterior-layout/);
 });

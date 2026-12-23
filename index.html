@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-title" content="LevFin">
   <meta name="mobile-web-app-capable" content="yes">
   <script src="host/pages/theme-init.js?v=20261212-layout-ocr"></script>
-  <link rel="stylesheet" href="core/levantamento.css?v=20261223-saldo-anterior-botao">
+  <link rel="stylesheet" href="core/levantamento.css?v=20261223-saldo-anterior-layout">
   <link rel="stylesheet" href="host/pages/pages.css?v=20261212-layout-ocr">
 </head>
 <body>
@@ -92,8 +92,11 @@
        Entra no espaço hostAuthSettings do fragmento do núcleo. -->
   <template id="hostAuthSettingsTemplate">
       <section class="settings-section" aria-label="Senhas de acesso">
-        <h4 class="settings-section-title">Senhas de Acesso (Master e Operacional)</h4>
-        <p class="settings-section-description">Informe a senha Master atual e preencha somente a(s) nova(s) senha(s) que deseja trocar. Mínimo de 8 caracteres; Master e Operacional devem ser diferentes. As senhas não são gravadas em texto claro.</p>
+        <div class="title-info-row">
+          <h4 class="settings-section-title">Senhas de Acesso (Master e Operacional)</h4>
+          <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre as senhas de acesso" aria-expanded="false" aria-controls="passwordsInfoPopover">i</button>
+        </div>
+        <div class="info-help-popover hidden" id="passwordsInfoPopover" role="note"><span>Informe a senha Master atual e preencha somente a(s) nova(s) senha(s) que deseja trocar. Mínimo de 8 caracteres; Master e Operacional devem ser diferentes. As senhas não são gravadas em texto claro.</span></div>
         <div class="password-change-grid">
           <label>Senha Master atual
             <span class="password-field"><input id="changeCurrentMasterPasswordInput" type="password" autocomplete="current-password"><button type="button" class="password-toggle" data-target="changeCurrentMasterPasswordInput" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false"><svg class="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><svg class="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button></span>
@@ -117,10 +120,10 @@
       </section>
   </template>
 
-  <script src="core/finance-core.js?v=20261223-saldo-anterior-botao" defer></script>
-  <script src="core/ocr-print.js?v=20261223-saldo-anterior-botao" defer></script>
-  <script src="core/levantamento-app.js?v=20261223-saldo-anterior-botao" defer></script>
+  <script src="core/finance-core.js?v=20261223-saldo-anterior-layout" defer></script>
+  <script src="core/ocr-print.js?v=20261223-saldo-anterior-layout" defer></script>
+  <script src="core/levantamento-app.js?v=20261223-saldo-anterior-layout" defer></script>
   <script src="host/pages/pages-adapters.js?v=20261212-layout-ocr" defer></script>
-  <script src="host/pages/pages-bootstrap.js?v=20261223-saldo-anterior-botao" defer></script>
+  <script src="host/pages/pages-bootstrap.js?v=20261223-saldo-anterior-layout" defer></script>
 </body>
 </html>

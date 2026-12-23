@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v57-20261223-saldo-anterior-botao";
+const CACHE_NAME = "levfin-v58-20261223-saldo-anterior-layout";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261223-saldo-anterior-botao",
-  "./core/ocr-print.js?v=20261223-saldo-anterior-botao",
-  "./core/levantamento-app.js?v=20261223-saldo-anterior-botao",
-  "./core/levantamento.css?v=20261223-saldo-anterior-botao",
-  "./core/levantamento.html?v=20261223-saldo-anterior-botao",
+  "./core/finance-core.js?v=20261223-saldo-anterior-layout",
+  "./core/ocr-print.js?v=20261223-saldo-anterior-layout",
+  "./core/levantamento-app.js?v=20261223-saldo-anterior-layout",
+  "./core/levantamento.css?v=20261223-saldo-anterior-layout",
+  "./core/levantamento.html?v=20261223-saldo-anterior-layout",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261223-saldo-anterior-botao",
+  "./host/pages/pages-bootstrap.js?v=20261223-saldo-anterior-layout",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

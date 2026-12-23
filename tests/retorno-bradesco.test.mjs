@@ -399,7 +399,7 @@ test("Remessa | Retorno: janela com automático, botão do banco e troca limpand
   assert.doesNotMatch(html, /Remessa\|Retorno/);
   // Frase curta só com o principal; o restante no pop-up do "?".
   assert.match(html, /class="return-file-intro">Selecione ou arraste um ou vários arquivos: o banco é detectado pelo arquivo e nada é gravado sem a sua confirmação\./);
-  assert.match(html, /id="returnHelpButton"[^>]*aria-expanded="false"[^>]*aria-controls="returnHelpPopover">\?<\/button>/);
+  assert.match(html, /class="info-help-button" id="returnHelpButton"[^>]*aria-expanded="false"[^>]*aria-controls="returnHelpPopover">i<\/button>/);
   assert.match(html, /id="returnHelpPopover"[^>]*role="note"/);
   assert.match(html, /Remessa\/retorno e DDA ficam separados por aba/);
   assert.match(html, /só o Bradesco \(CNAB 240\) tem leitura mapeada/);
@@ -411,8 +411,8 @@ test("Remessa | Retorno: janela com automático, botão do banco e troca limpand
   assert.match(app, /returnHelpButton\.addEventListener\("focus"/);
   assert.match(app, /returnHelpButton\.addEventListener\("click"/);
   assert.match(app, /event\.key === "Escape" && returnHelpOpen\(\)/);
-  assert.match(css, /\.return-help-button \{[^}]*border-radius: 50%/);
-  assert.match(css, /\.return-help-popover \{[^}]*position: absolute/);
+  assert.match(css, /\.info-help-button \{[^}]*border-radius: 50%/);
+  assert.doesNotMatch(css, /\.info-help-popover \{[^}]*position: absolute/);
   // Banco é botão que abre as opções, automático como padrão.
   assert.match(html, /id="returnBankMenuButton"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"/);
   assert.match(html, /id="returnBankMenuValue">Automático<\/span>/);

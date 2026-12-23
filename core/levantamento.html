@@ -4,9 +4,11 @@
      no gestão, esse bloco não existe. -->
     <!-- Page Heading -->
     <section class="page-heading">
-      <div>
+      <div class="title-info-row">
         <h1>Levantamento Diário</h1>
-        <p class="subtitle">Organize saldos bancários, autorizações e remessas das suas empresas.</p>
+        <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre o levantamento diário" aria-expanded="false" aria-controls="pageInfoPopover">i</button>
+      </div>
+      <div class="info-help-popover hidden" id="pageInfoPopover" role="note"><span>Organize saldos bancários, autorizações e remessas das suas empresas.</span></div>
       </div>
       <div class="actions">
         <button class="button" id="newReportButton" type="button" title="Novo Levantamento">＋ Novo</button>
@@ -61,8 +63,11 @@
     <section class="panel">
       <div class="panel-heading">
         <div>
-          <h2 class="panel-title">📅 Período do Levantamento</h2>
-          <p class="panel-description">O período <strong>da empresa selecionada</strong> segue a semana útil, de segunda a sexta: na semana atual, a data inicial é o dia atual (se hoje é terça, começa na terça) e a data final é a sexta-feira. Ao abrir um relatório de outra semana, as datas são as da semana dele: semana que vem abre de segunda a sexta dela, e semana já passada abre de segunda a sexta da semana à qual o relatório pertencia. O horário de corte é a hora em que você copiar os dados da empresa para enviar. As caixas ficam abertas: ajustar as datas na mão pausa o automático nesta empresa, e o salvamento continua considerando a semana toda. Estando numa semana e abrindo outra semana (pelo histórico ou trocando o período), abre uma caixa perguntando se os lançamentos das duas semanas ficam <strong>juntos</strong> (um levantamento só, compartilhando o saldo de cima) ou <strong>separados</strong> (cada semana seu relatório; a caixa <strong>Utilizar saldo anterior</strong> nasce desticada, porque movimento fora do controle pode fazer o saldo calculado não bater com o banco — você digita o saldo real, e só ticando é que a sobra da semana anterior é pré-selecionada como ponto de partida editável).</p>
+          <div class="title-info-row">
+            <h2 class="panel-title">📅 Período do Levantamento</h2>
+            <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre o período do levantamento" aria-expanded="false" aria-controls="periodInfoPopover">i</button>
+          </div>
+          <div class="info-help-popover hidden" id="periodInfoPopover" role="note"><span>O período <strong>da empresa selecionada</strong> segue a semana útil, de segunda a sexta: na semana atual, a data inicial é o dia atual (se hoje é terça, começa na terça) e a data final é a sexta-feira. Ao abrir um relatório de outra semana, as datas são as da semana dele: semana que vem abre de segunda a sexta dela, e semana já passada abre de segunda a sexta da semana à qual o relatório pertencia. O horário de corte é a hora em que você copiar os dados da empresa para enviar. As caixas ficam abertas: ajustar as datas na mão pausa o automático nesta empresa, e o salvamento continua considerando a semana toda. Estando numa semana e abrindo outra semana (pelo histórico ou trocando o período), abre uma caixa perguntando se os lançamentos das duas semanas ficam <strong>juntos</strong> (um levantamento só, compartilhando o saldo de cima) ou <strong>separados</strong> (cada semana seu relatório; a caixa <strong>Utilizar saldo anterior</strong> nasce desticada, porque movimento fora do controle pode fazer o saldo calculado não bater com o banco — você digita o saldo real, e só ticando é que a sobra da semana anterior é pré-selecionada como ponto de partida editável).</span></div>
         </div>
       </div>
       <div class="field-grid period-grid">
@@ -89,8 +94,11 @@
     <section class="panel">
       <div class="panel-heading">
         <div>
-          <h2 class="panel-title">🏢 Lançamentos por Empresa</h2>
-          <p class="panel-description">Selecione a empresa, informe o saldo disponível e lance os pagamentos com status e remessa.</p>
+          <div class="title-info-row">
+            <h2 class="panel-title">🏢 Lançamentos por Empresa</h2>
+            <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre os lançamentos por empresa" aria-expanded="false" aria-controls="companiesInfoPopover">i</button>
+          </div>
+          <div class="info-help-popover hidden" id="companiesInfoPopover" role="note"><span>Selecione a empresa, informe o saldo disponível e lance os pagamentos com status e remessa.</span></div>
         </div>
       </div>
 
@@ -104,21 +112,36 @@
         <div class="balance-box">
           <!-- label + timestamp empilhados em coluna -->
           <div class="balance-label-group">
-            <label for="balanceInput" id="balanceInputLabel">💰 Saldo bancário atual (pagos já debitados) (R$):</label>
+            <div class="balance-title-row">
+              <label for="balanceInput" id="balanceInputLabel">💰 Saldo bancário atual (pagos já debitados) (R$):</label>
+              <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre o saldo bancário atual" aria-expanded="false" aria-controls="balanceInfoPopover">i</button>
+            </div>
             <span class="balance-updated-at" id="balanceUpdatedAt" title="Data e hora da última atualização do saldo">--</span>
-            <span class="balance-help">Informe o saldo do banco agora: pagamentos já pagos até esta atualização não são subtraídos de novo.</span>
+            <div class="info-help-popover hidden" id="balanceInfoPopover" role="note">
+              <span>Informe o saldo do banco agora: pagamentos já pagos até esta atualização não são subtraídos de novo.</span>
+              <span>Atualizando de novo no mesmo dia, o saldo do banco já vem com os pagos subtraídos. Se entrou ou saiu dinheiro fora do controle, atualize aqui o saldo real que está no banco.</span>
+            </div>
           </div>
           <!-- campo de entrada ao lado do grupo de label -->
           <div class="balance-input-wrap">
             <input id="balanceInput" type="text" inputmode="numeric" placeholder="R$ 0,00">
-            <label class="previous-balance-toggle" id="previousBalanceToggleWrap" for="usePreviousBalanceInput" title="Inicialmente não utiliza: digite o saldo real do banco. Ticando, o saldo anterior é pré-selecionado como ponto de partida editável.">
-              <input id="usePreviousBalanceInput" type="checkbox">
-              <span class="previous-balance-toggle-text">
-                <span>Utilizar saldo anterior</span>
-                <strong id="previousBalanceValue">Saldo anterior não disponível</strong>
-                <small id="previousBalanceState">Não utilizado — digite o saldo real do banco</small>
-              </span>
-            </label>
+            <div class="previous-balance-toggle" id="previousBalanceToggleWrap">
+              <div class="previous-balance-row">
+                <label class="previous-balance-main" for="usePreviousBalanceInput">
+                  <input id="usePreviousBalanceInput" type="checkbox">
+                  <span class="previous-balance-toggle-text">
+                    <span>Utilizar saldo anterior</span>
+                    <strong id="previousBalanceValue">Saldo anterior não disponível</strong>
+                    <small id="previousBalanceState">Não utilizado</small>
+                  </span>
+                </label>
+                <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre utilizar o saldo anterior" aria-expanded="false" aria-controls="previousBalanceInfoPopover">i</button>
+              </div>
+              <div class="info-help-popover hidden" id="previousBalanceInfoPopover" role="note">
+                <span>Inicialmente não utiliza: a caixa nasce desticada porque movimento fora do controle pode fazer o saldo calculado não bater com o banco. Desticada, digite o saldo real do banco.</span>
+                <span>Ticando, o saldo anterior é pré-selecionado como ponto de partida editável para você conferir se bate. Editar depois do tique não destica nem volta sozinho; desticando depois de ajustar, o saldo real digitado fica.</span>
+              </div>
+            </div>
           </div>
         </div>
         <div class="payment-filters">
@@ -271,8 +294,11 @@
     <section class="panel" id="receiptsPanel">
       <div class="panel-heading">
         <div>
-          <h2 class="panel-title">📥 Previsão de Recebimentos</h2>
-          <p class="panel-description">Lance as entradas previstas (recebimentos de clientes, depósitos, transferências). Elas entram na projeção de saldo por data.</p>
+          <div class="title-info-row">
+            <h2 class="panel-title">📥 Previsão de Recebimentos</h2>
+            <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre a previsão de recebimentos" aria-expanded="false" aria-controls="receiptsInfoPopover">i</button>
+          </div>
+          <div class="info-help-popover hidden" id="receiptsInfoPopover" role="note"><span>Lance as entradas previstas (recebimentos de clientes, depósitos, transferências). Elas entram na projeção de saldo por data.</span></div>
         </div>
       </div>
       <div class="table-wrap">
@@ -311,8 +337,11 @@
     <section class="panel" id="historySection">
       <div class="panel-heading">
         <div>
-          <h2 class="panel-title">🗂️ Histórico de Levantamentos Salvos</h2>
-          <p class="panel-description">Histórico armazenado localmente neste navegador (IndexedDB, em texto claro). Ao virar o dia, o dia anterior é salvo aqui e a área de trabalho abre no dia atual. Período que atravessa mais de uma semana é salvo como um relatório por semana. Levantamentos ativos ficam acima; semana que já passou com pendência desce para os dias anteriores, visível e sem fechar. Dia sem pendência fica fechado por semana, só com o sintético; use + para detalhes e − para fechar. Salvar cria uma nova versão, sem sobrescrever o original. Apagar lançamento/dia em cima não apaga embaixo: antes de apagar, o levantamento atual fica preservado aqui no histórico/semana.</p>
+          <div class="title-info-row">
+            <h2 class="panel-title">🗂️ Histórico de Levantamentos Salvos</h2>
+            <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre o histórico de levantamentos salvos" aria-expanded="false" aria-controls="historyInfoPopover">i</button>
+          </div>
+          <div class="info-help-popover hidden" id="historyInfoPopover" role="note"><span>Histórico armazenado localmente neste navegador (IndexedDB, em texto claro). Ao virar o dia, o dia anterior é salvo aqui e a área de trabalho abre no dia atual. Período que atravessa mais de uma semana é salvo como um relatório por semana. Levantamentos ativos ficam acima; semana que já passou com pendência desce para os dias anteriores, visível e sem fechar. Dia sem pendência fica fechado por semana, só com o sintético; use + para detalhes e − para fechar. Salvar cria uma nova versão, sem sobrescrever o original. Apagar lançamento/dia em cima não apaga embaixo: antes de apagar, o levantamento atual fica preservado aqui no histórico/semana.</span></div>
           <input id="historySearchInput" type="search" placeholder="Buscar no histórico (data ou empresa)..." aria-label="Buscar no histórico">
         </div>
       </div>
@@ -329,8 +358,11 @@
       </summary>
       <div class="custom-section-content" id="settingsContent">
         <section class="settings-section" aria-label="Empresas e bancos">
-          <h4 class="settings-section-title">🏦 Empresas e Bancos</h4>
-          <p class="settings-section-description">Informe o nome de cada empresa e o banco correspondente (conforme a quantidade de empresas).</p>
+          <div class="title-info-row">
+            <h4 class="settings-section-title">🏦 Empresas e Bancos</h4>
+            <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre empresas e bancos" aria-expanded="false" aria-controls="settingsCompaniesInfoPopover">i</button>
+          </div>
+          <div class="info-help-popover hidden" id="settingsCompaniesInfoPopover" role="note"><span>Informe o nome de cada empresa e o banco correspondente (conforme a quantidade de empresas).</span></div>
           <div class="settings-grid" id="settingsGrid"></div>
           <div class="settings-actions">
             <button class="button small primary" id="saveCompanyNamesBtn" type="button">Salvar Empresas e Bancos</button>
@@ -340,8 +372,11 @@
         </section>
 
         <section class="settings-section" aria-label="Situações dos lançamentos">
-          <h4 class="settings-section-title">Situações dos Lançamentos</h4>
-          <p class="settings-section-description">Inclua, altere ou exclua situações. Defina se o método no banco/remessa é obrigatório e como a situação conta nos totais (em aberto, autorizado ou pago).</p>
+          <div class="title-info-row">
+            <h4 class="settings-section-title">Situações dos Lançamentos</h4>
+            <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre as situações dos lançamentos" aria-expanded="false" aria-controls="statusConfigInfoPopover">i</button>
+          </div>
+          <div class="info-help-popover hidden" id="statusConfigInfoPopover" role="note"><span>Inclua, altere ou exclua situações. Defina se o método no banco/remessa é obrigatório e como a situação conta nos totais (em aberto, autorizado ou pago).</span></div>
           <div id="statusConfigList" class="config-list"></div>
           <div class="settings-actions">
             <button class="button small" id="addStatusBtn" type="button">＋ Adicionar Situação</button>
@@ -349,8 +384,11 @@
         </section>
 
         <section class="settings-section" aria-label="Métodos no banco e remessa">
-          <h4 class="settings-section-title">Métodos no Banco / Remessa</h4>
-          <p class="settings-section-description">Inclua, altere ou exclua métodos e defina se exigem data de remessa.</p>
+          <div class="title-info-row">
+            <h4 class="settings-section-title">Métodos no Banco / Remessa</h4>
+            <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre métodos no banco e remessa" aria-expanded="false" aria-controls="methodsConfigInfoPopover">i</button>
+          </div>
+          <div class="info-help-popover hidden" id="methodsConfigInfoPopover" role="note"><span>Inclua, altere ou exclua métodos e defina se exigem data de remessa.</span></div>
           <div id="remittanceConfigList" class="config-list"></div>
           <div class="settings-actions">
             <button class="button small" id="addRemittanceBtn" type="button">＋ Adicionar Método</button>
@@ -362,8 +400,11 @@
         </section>
 
         <section class="settings-section backup-card" aria-label="Cópia de segurança">
-          <h4 class="settings-section-title">Cópia de Segurança (Backup Completo)</h4>
-          <p class="settings-section-description">Exporte os relatórios salvos e configurações para um arquivo JSON, ou restaure em outro computador. Só restaure arquivos de fonte confiável.</p>
+          <div class="title-info-row">
+            <h4 class="settings-section-title">Cópia de Segurança (Backup Completo)</h4>
+            <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre a cópia de segurança" aria-expanded="false" aria-controls="backupInfoPopover">i</button>
+          </div>
+          <div class="info-help-popover hidden" id="backupInfoPopover" role="note"><span>Exporte os relatórios salvos e configurações para um arquivo JSON, ou restaure em outro computador. Só restaure arquivos de fonte confiável.</span></div>
           <p class="backup-warning" role="note">⚠️ O arquivo de backup é <strong>texto claro, sem criptografia</strong>: qualquer pessoa com o arquivo lê os dados. Guarde em local privado.</p>
           <p class="backup-last" id="lastBackupAt">Último backup baixado neste navegador: nenhum registro.</p>
           <div class="settings-actions">
@@ -381,8 +422,11 @@
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">
         <div>
-          <h3 id="pdfDialogTitle">Salvar levantamento em PDF</h3>
-          <p>Selecione uma ou mais empresas. Na janela de impressão, escolha “Salvar como PDF”.</p>
+          <div class="title-info-row">
+            <h3 id="pdfDialogTitle">Salvar levantamento em PDF</h3>
+            <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre salvar em PDF" aria-expanded="false" aria-controls="pdfInfoPopover">i</button>
+          </div>
+          <div class="info-help-popover hidden" id="pdfInfoPopover" role="note"><span>Selecione uma ou mais empresas. Na janela de impressão, escolha “Salvar como PDF”.</span></div>
         </div>
         <button class="button small" id="closePdfDialogButton" type="button">Fechar</button>
       </div>
@@ -425,8 +469,11 @@
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">
         <div>
-          <h3 id="addPaymentDateTitle">Nova Parcela</h3>
-          <p>Preencha os dados da parcela para já organizar o lançamento na ordem correta.</p>
+          <div class="title-info-row">
+            <h3 id="addPaymentDateTitle">Nova Parcela</h3>
+            <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre a nova parcela" aria-expanded="false" aria-controls="newPaymentInfoPopover">i</button>
+          </div>
+          <div class="info-help-popover hidden" id="newPaymentInfoPopover" role="note"><span>Preencha os dados da parcela para já organizar o lançamento na ordem correta.</span></div>
         </div>
         <button class="button small" id="closeAddPaymentDateButton" type="button">Fechar</button>
       </div>
@@ -487,8 +534,12 @@
     <div class="pdf-dialog-content">
       <div class="print-dialog-heading">
         <div>
-          <h3 id="barcodeTitle">🧾 Código de Barras sem Espaços</h3>
-          <p>Cole o código de barras ou a linha digitável na caixa abaixo — ou envie a imagem do código de barras ou do boleto inteiro, que a leitura preenche a caixa sozinha, só depois de conferir o dígito verificador. Os espaços, pontos e hífens saem automaticamente e o código limpo aparece na caixa seguinte, só com os dígitos na mesma ordem. Ao copiar, a janela recolhe. Não fica gravado no histórico nem no backup.</p>
+          <div class="title-info-row">
+            <h3 id="barcodeTitle">🧾 Código de Barras sem Espaços</h3>
+            <button class="info-help-button" type="button" data-info-help-button aria-label="Mais informações sobre o código de barras sem espaços" aria-expanded="false" aria-controls="barcodeInfoPopover">i</button>
+          </div>
+          <div class="info-help-popover hidden" id="barcodeInfoPopover" role="note"><span>Cole o código de barras ou a linha digitável na caixa abaixo — ou envie a imagem do código de barras ou do boleto inteiro, que a leitura preenche a caixa sozinha, só depois de conferir o dígito verificador. Os espaços, pontos e hífens saem automaticamente e o código limpo aparece na caixa seguinte, só com os dígitos na mesma ordem. Ao copiar, a janela recolhe. Não fica gravado no histórico nem no backup.</span></div>
+          <p>Cole o código ou envie a imagem do boleto.</p>
         </div>
         <button class="button small print-dialog-close" id="closeBarcodeButton" type="button" aria-label="Fechar janela do código de barras">Fechar</button>
       </div>
@@ -524,8 +575,8 @@
           <h3 id="returnFileTitle">📄 Remessa | Retorno</h3>
           <p class="return-file-intro">Selecione ou arraste um ou vários arquivos: o banco é detectado pelo arquivo e nada é gravado sem a sua confirmação.
             <span class="return-help" id="returnHelp">
-              <button class="return-help-button" id="returnHelpButton" type="button" aria-label="Mais informações sobre remessa e retorno" aria-expanded="false" aria-controls="returnHelpPopover">?</button>
-              <span class="return-help-popover hidden" id="returnHelpPopover" role="note">
+              <button class="info-help-button" id="returnHelpButton" type="button" aria-label="Mais informações sobre remessa e retorno" aria-expanded="false" aria-controls="returnHelpPopover">i</button>
+              <span class="info-help-popover hidden" id="returnHelpPopover" role="note">
                 <strong>Como funciona</strong>
                 <span>Remessa/retorno e DDA ficam separados por aba: <strong>Remessa/Retorno</strong> numa aba e <strong>DDA</strong> em outra, cada uma com sua lista/cards, seus totais e seu filtro, sem misturar. Dentro de cada aba, os lançamentos aparecem juntos, separados por vencimento; o arquivo de origem está na coluna <strong>Arquivo</strong>, e a leitura confere, lançamento a lançamento, se houve erro no processamento.</span>
                 <span>O banco é detectado automaticamente pelo código no arquivo; se preferir, escolha manualmente no botão <strong>Banco</strong>. Por ora só o Bradesco (CNAB 240) tem leitura mapeada: arquivo de outro banco é avisado sem fingir leitura, e outros bancos entram quando o layout deles for mapeado.</span>

@@ -47,5 +47,5 @@ test("data da prévia de leitura reorganiza ao sair da caixa, não digitando", (
 });
 
 test("cache/service worker versionados para a correção chegar no Pages", () => {
-  assert.match(sw, /levfin-v57-20261223-saldo-anterior-botao/);
+  assert.match(sw, /levfin-v58-20261223-saldo-anterior-layout/);
 });
