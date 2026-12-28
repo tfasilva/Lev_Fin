@@ -15,9 +15,12 @@ const doc = readFileSync(join(raiz, 'docs/propagacao-gestao.md'), 'utf8');
 // enviado pela integração (permissão Workflows), o conteúdo exato vive no
 // apêndice da documentação e o contrato é conferido nele.
 const caminhoWorkflow = join(raiz, '.github/workflows/propagar-nucleo-gestao.yml');
-const workflow = existsSync(caminhoWorkflow)
-  ? readFileSync(caminhoWorkflow, 'utf8')
-  : (doc.match(/````yaml\n([\s\S]*?)\n````/)?.[1] ?? '');
+// O contrato vigente é o do apêndice: o arquivo do workflow só muda
+// quando o Thiago cola o conteúdo novo (a integração não tem permissão
+// Workflows), então conferir o arquivo antigo travaria a propagação.
+const workflow = doc.match(/````yaml\n([\s\S]*?)\n````/)?.[1] ?? '';
+const workflowArquivo = existsSync(caminhoWorkflow)
+  ? readFileSync(caminhoWorkflow, 'utf8') : '';
 const readme = readFileSync(join(raiz, 'README.md'), 'utf8');
 
 test('dispara em merge na main e em execução manual', () => {
@@ -66,4 +69,17 @@ test('documentação traz o passo único de ativação e a regra de ouro', () =>
   assert.match(doc, /Pull requests: Read and write/);
   assert.match(doc, /só nasce neste repositório/);
   assert.match(readme, /docs\/propagacao-gestao\.md/);
+});
+
+test('falha do token é nomeada por causa, sem imprimir o valor', () => {
+  assert.match(workflow, /Conferir acesso do token ao gestão/);
+  assert.match(workflow, /Token sem acesso ao LevvFinn/);
+  assert.match(workflow, /Token sem permissão de Pull requests/);
+  assert.match(workflow, /Token sem permissão de escrita \(Contents\)/);
+  assert.match(workflow, /Se a execução ficar vermelha/);
+  assert.match(doc, /## Se a execução ficar vermelha/);
+  assert.match(doc, /execução verde sem PR/);
+  if (workflowArquivo) {
+    assert.match(workflowArquivo, /secrets\.LEVVFINN_PROPAGACAO_TOKEN/);
+  }
 });
