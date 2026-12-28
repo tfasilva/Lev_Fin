@@ -2575,10 +2575,10 @@
       lines.push(`💵 Saldo Inicial: *${formatCentsBR(data.balanceCents)}*`);
       lines.push(`> ⚠️ ${data.balanceOriginLabel || PRE_APPLIED_BALANCE_LABEL} (não é saldo atualizado no banco)`);
     } else {
+      /* Pedido do Thiago (28/12/2026): nos dados da empresa não vai
+         a linha "Saldo anterior não utilizado" — desticado é o
+         normal; só o anterior UTILIZADO é avisado, acima. */
       lines.push(`💵 Saldo Atual: *${formatCentsBR(data.balanceCents)}*`);
-      if (data.previousBalanceNotUsedLabel) {
-        lines.push(`> ${data.previousBalanceNotUsedLabel}`);
-      }
     }
     lines.push(`${data.finalCents >= 0 ? "🟢" : "🔴"} Saldo Final: *${formatCentsBR(data.finalCents)}*`);
     var hasReceipts = data.hasReceipts === true ||

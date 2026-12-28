@@ -1,14 +1,14 @@
-const CACHE_NAME = "levfin-v65-20261223-caixas-conteudo";
+const CACHE_NAME = "levfin-v66-20261228-saldo-dados-empresa";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./core/finance-core.js?v=20261223-caixas-conteudo",
-  "./core/ocr-print.js?v=20261223-caixas-conteudo",
-  "./core/levantamento-app.js?v=20261223-caixas-conteudo",
-  "./core/levantamento.css?v=20261223-caixas-conteudo",
-  "./core/levantamento.html?v=20261223-caixas-conteudo",
+  "./core/finance-core.js?v=20261228-saldo-dados-empresa",
+  "./core/ocr-print.js?v=20261228-saldo-dados-empresa",
+  "./core/levantamento-app.js?v=20261228-saldo-dados-empresa",
+  "./core/levantamento.css?v=20261228-saldo-dados-empresa",
+  "./core/levantamento.html?v=20261228-saldo-dados-empresa",
   "./host/pages/pages-adapters.js?v=20261212-layout-ocr",
-  "./host/pages/pages-bootstrap.js?v=20261223-caixas-conteudo",
+  "./host/pages/pages-bootstrap.js?v=20261228-saldo-dados-empresa",
   "./host/pages/pages.css?v=20261212-layout-ocr",
   "./host/pages/theme-init.js?v=20261212-layout-ocr",
   "./manifest.webmanifest",

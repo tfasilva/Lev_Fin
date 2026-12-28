@@ -165,13 +165,13 @@ test("WhatsApp usa os mesmos números desticado e ticado", () => {
     }).join("\n");
   };
   assert.match(data(report.companies[0]), /Saldo Atual: \*R\$ 0,00\*/);
-  assert.match(data(report.companies[0]), /Saldo anterior não utilizado/);
+  assert.doesNotMatch(data(report.companies[0]), /Saldo anterior não utilizado/);
   Core.setUsePreviousBalance(report.companies[0], true);
   assert.match(data(report.companies[0]), /Saldo Inicial: \*R\$ 700,00\*/);
   assert.match(data(report.companies[0]), /Saldo anterior utilizado/);
-  assert.match(app, /previousBalanceNotUsedLabel/);
-  assert.match(app, /previousBalanceChoiceLabel/);
-  assert.match(app, /Anterior não utilizado/);
+  assert.doesNotMatch(app, /previousBalanceNotUsedLabel/);
+  assert.doesNotMatch(app, /previousBalanceChoiceLabel/);
+  assert.doesNotMatch(app, /Anterior não utilizado/);
 });
 
 test("botão: novo Salvar, salvo Salvo, alterado Atualizar, desfazer volta Salvo", () => {
