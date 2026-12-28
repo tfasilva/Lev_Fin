@@ -150,5 +150,5 @@ test("janela: enviar, arrastar e colar imagem no mesmo modal, sem quebrar o cola
   assert.match(app, /navigator\.clipboard\.readText\(\)/);
   assert.match(app, /Copiado ✓[\s\S]*barcodeDialog\.close\(\)/);
   const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-  assert.match(sw, /levfin-v51-20261221-codigo-barras-imagem/);
+  assert.match(sw, /levfin-v67-20261228-propagacao-segredo/);
 });

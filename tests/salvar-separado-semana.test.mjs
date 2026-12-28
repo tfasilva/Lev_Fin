@@ -392,8 +392,8 @@ test("itens idênticos legítimos não somem nem duplicam ao separar", () => {
 });
 
 test("cache v55 salvar-separado-semana nas referências", () => {
-  assert.match(sw, /levfin-v66-20261228-saldo-dados-empresa/);
-  assert.match(sw, /core\/levantamento-app\.js\?v=20261228-saldo-dados-empresa/);
-  assert.match(index, /core\/finance-core\.js\?v=20261228-saldo-dados-empresa/);
-  assert.match(bootstrap, /VERSION_QUERY = "20261228-saldo-dados-empresa"/);
+  assert.match(sw, /levfin-v67-20261228-propagacao-segredo/);
+  assert.match(sw, /core\/levantamento-app\.js\?v=20261228-propagacao-segredo/);
+  assert.match(index, /core\/finance-core\.js\?v=20261228-propagacao-segredo/);
+  assert.match(bootstrap, /VERSION_QUERY = "20261228-propagacao-segredo"/);
 });

@@ -71,13 +71,17 @@ outras pessoas não têm acesso a ele. A Action só dispara em push na
 
 ## Se a execução ficar vermelha (sem PR no gestão)
 
-Execução vermelha com o segredo já criado quer dizer: o segredo
-**chega** ao workflow (senão ela terminaria verde com o aviso amarelo
-de não ativada), mas o **token não consegue trabalhar no LevvFinn** —
-vencido, revogado, criado para outro repositório ou sem uma das duas
-permissões. Foi o caso da execução #22, em 28/12/2026: testes do
-núcleo passando, nenhuma branch e nenhum PR de ponteiro criados no
-gestão, ponteiro `modules/levantamento` ainda não registrado.
+Primeiro confira se o segredo existe em **Repository secrets** com o
+nome exato `LEVVFINN_PROPAGACAO_TOKEN`. Na execução #22, em
+28/12/2026, ele ainda não existia — e a execução ficou vermelha porque
+os testes do núcleo falharam antes da propagação: o teste da leitura
+de imagem do código de barras estava no repositório, mas a
+implementação tinha se perdido em rodadas seguintes e a expectativa de
+cache estava antiga. Vermelho, sozinho, **não prova** que o token é
+inválido: olhe o passo vermelho. Se os testes passarem e o passo de
+acesso/push/PR falhar, aí sim o token não consegue trabalhar no
+LevvFinn — vencido, revogado, criado para outro repositório ou sem uma
+das duas permissões.
 
 O passo vermelho nomeia a causa:
 
@@ -95,8 +99,9 @@ Correção (só o Thiago, uns 5 minutos, sem mandar valor nenhum no chat):
    com prazo de validade que você controle (anote a data: quando
    vencer, a propagação volta a ficar vermelha do mesmo jeito).
 2. No **Lev_Fin** → **Settings** → **Secrets and variables** →
-   **Actions**, edite o segredo **`LEVVFINN_PROPAGACAO_TOKEN`** e cole
-   o token novo (mesmo nome; não crie outro segredo).
+   **Actions**, crie ou edite o segredo de repositório
+   **`LEVVFINN_PROPAGACAO_TOKEN`** e cole o token novo (mesmo nome;
+   não crie outro segredo nem segredo de ambiente).
 3. **Actions** → **Propagar núcleo para o gestão** → **Run workflow**.
    Deu certo quando nasce um **PR draft** no LevvFinn trocando só o
    ponteiro `modules/levantamento` — execução verde sem PR e sem aviso
