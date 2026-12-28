@@ -69,6 +69,45 @@ Segredo de Actions não aparece em código, log nem PR, e pull requests de
 outras pessoas não têm acesso a ele. A Action só dispara em push na
 `main` deste repositório e em execução manual sua.
 
+## Se a execução ficar vermelha (sem PR no gestão)
+
+Execução vermelha com o segredo já criado quer dizer: o segredo
+**chega** ao workflow (senão ela terminaria verde com o aviso amarelo
+de não ativada), mas o **token não consegue trabalhar no LevvFinn** —
+vencido, revogado, criado para outro repositório ou sem uma das duas
+permissões. Foi o caso da execução #22, em 28/12/2026: testes do
+núcleo passando, nenhuma branch e nenhum PR de ponteiro criados no
+gestão, ponteiro `modules/levantamento` ainda não registrado.
+
+O passo vermelho nomeia a causa:
+
+- **Token sem acesso ao LevvFinn** — o token não enxerga o repositório
+  do gestão (vencido/revogado/outro repositório);
+- **Token sem permissão de Pull requests** — enxerga, mas não lista PR;
+- **Token sem permissão de escrita (Contents)** — lê, mas não empurra a
+  branch do ponteiro.
+
+Correção (só o Thiago, uns 5 minutos, sem mandar valor nenhum no chat):
+
+1. Gere um token novo igual ao passo 1–3 da ativação acima:
+   fine-grained, **Only select repositories → somente `LevvFinn`**,
+   **Contents: Read and write** e **Pull requests: Read and write**,
+   com prazo de validade que você controle (anote a data: quando
+   vencer, a propagação volta a ficar vermelha do mesmo jeito).
+2. No **Lev_Fin** → **Settings** → **Secrets and variables** →
+   **Actions**, edite o segredo **`LEVVFINN_PROPAGACAO_TOKEN`** e cole
+   o token novo (mesmo nome; não crie outro segredo).
+3. **Actions** → **Propagar núcleo para o gestão** → **Run workflow**.
+   Deu certo quando nasce um **PR draft** no LevvFinn trocando só o
+   ponteiro `modules/levantamento` — execução verde sem PR e sem aviso
+   de ponteiro já atualizado **não** é propagação provada.
+4. Depois de confirmar o PR novo, revogue o token antigo em
+   **Settings → Developer settings → Fine-grained tokens**.
+
+Enquanto isso não for feito, melhoria do Lev_Fin **não** chega ao
+módulo do gestão sozinha — o Pages segue atualizado, o gestão fica na
+versão antiga do núcleo.
+
 ## Enquanto a ativação não for feita
 
 Nada quebra: a cada merge na `main`, a Action roda os testes do núcleo e
@@ -152,6 +191,26 @@ jobs:
       - name: Rodar os testes do núcleo
         run: node --test tests/*.test.mjs
 
+      # Diagnóstico nomeado (28/12/2026, execução #22 vermelha sem PR
+      # nem branch no gestão): o segredo existe, então a falha está no
+      # acesso do token ao LevvFinn. Este passo separa as causas em vez
+      # de deixar um erro genérico no checkout/push/PR. Nunca imprime o
+      # valor do token.
+      - name: Conferir acesso do token ao gestão
+        if: steps.ativacao.outputs.ativo == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.LEVVFINN_PROPAGACAO_TOKEN }}
+        run: |
+          if ! gh api "repos/$GESTAO_REPO" --jq '.full_name' >/dev/null 2>&1; then
+            echo "::error title=Token sem acesso ao LevvFinn::O segredo LEVVFINN_PROPAGACAO_TOKEN existe, mas o token não enxerga o repositório $GESTAO_REPO (vencido, revogado ou criado para outro repositório). Gere um fine-grained token novo só para o LevvFinn, com Contents: Read and write e Pull requests: Read and write, e atualize o segredo com o mesmo nome. Passo a passo: docs/propagacao-gestao.md (seção Se a execução ficar vermelha). Nunca cole o valor do token no chat."
+            exit 1
+          fi
+          if ! gh pr list --repo "$GESTAO_REPO" --state open --limit 1 >/dev/null 2>&1; then
+            echo "::error title=Token sem permissão de Pull requests::O token enxerga o $GESTAO_REPO, mas não consegue listar PRs. Gere um fine-grained token novo só para o LevvFinn, com Contents: Read and write e Pull requests: Read and write, e atualize o segredo LEVVFINN_PROPAGACAO_TOKEN. Passo a passo: docs/propagacao-gestao.md (seção Se a execução ficar vermelha)."
+            exit 1
+          fi
+          echo "Token com acesso ao $GESTAO_REPO e permissão de PR conferidos."
+
       - name: Baixar o LevvFinn (gestão)
         if: steps.ativacao.outputs.ativo == 'true'
         uses: actions/checkout@v4
@@ -221,7 +280,10 @@ jobs:
           # copiar nenhum arquivo do núcleo para dentro do gestão.
           git -C gestao update-index --add --cacheinfo "160000,$novo,$SUBMODULE_PATH"
           git -C gestao commit -m "Atualiza núcleo do levantamento para $rotulo_novo ($curto)"
-          git -C gestao push origin "$branch"
+          if ! git -C gestao push origin "$branch"; then
+            echo "::error title=Token sem permissão de escrita (Contents)::O token lê o $GESTAO_REPO, mas não conseguiu empurrar a branch $branch. Gere um fine-grained token novo só para o LevvFinn, com Contents: Read and write e Pull requests: Read and write, e atualize o segredo LEVVFINN_PROPAGACAO_TOKEN. Passo a passo: docs/propagacao-gestao.md (seção Se a execução ficar vermelha)."
+            exit 1
+          fi
 
           corpo="$(mktemp)"
           {
@@ -262,4 +324,18 @@ jobs:
               gh pr close "$numero" --repo "$GESTAO_REPO" \
                 --comment "Substituído por $url, que já traz o núcleo mais recente ($rotulo_novo). Nada foi mergeado automaticamente." || true
             done
+
+      - name: Resumo da falha (o que conferir)
+        if: failure()
+        run: |
+          {
+            echo "## Propagação não concluída"
+            echo
+            echo "Nenhum PR de ponteiro foi aberto no LevvFinn nesta execução."
+            echo "O passo vermelho acima nomeia a causa. Se for o token:"
+            echo "1. Gere um fine-grained token novo só para o LevvFinn (Contents: Read and write + Pull requests: Read and write)."
+            echo "2. Atualize o segredo LEVVFINN_PROPAGACAO_TOKEN neste repositório (Settings → Secrets and variables → Actions), sem colar o valor no chat."
+            echo "3. Rode de novo: Actions → Propagar núcleo para o gestão → Run workflow."
+            echo "Detalhe: docs/propagacao-gestao.md, seção Se a execução ficar vermelha."
+          } >> "$GITHUB_STEP_SUMMARY"
 ````
