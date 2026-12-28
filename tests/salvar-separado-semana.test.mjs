@@ -370,12 +370,12 @@ test("saídas coerentes com o modo de cima: junto um bloco, separado por semana"
     days: []
   }).join("\n");
   assert.match(lines, /💵 Saldo Atual: \*R\$ 0,00\*/);
-  assert.match(lines, /Saldo anterior não utilizado/);
+  assert.doesNotMatch(lines, /Saldo anterior não utilizado/);
   assert.doesNotMatch(lines, /Saldo Inicial/);
   // PDF/Excel leem os mesmos segmentos do modo de cima.
   assert.match(app, /const segments = outputSegments\(state\.draft\);/);
   assert.match(app, /SEMANAS JUNTAS \$\{dateBR\(segment\.startDate\)\} A \$\{dateBR\(segment\.endDate\)\} — UM LEVANTAMENTO SÓ, SALDO COMPARTILHADO/);
-  assert.match(app, /previousBalanceNotUsedLabel/);
+  assert.doesNotMatch(app, /previousBalanceNotUsedLabel/);
   assert.match(app, /Saldo anterior não utilizado/);
 });
 
@@ -392,8 +392,8 @@ test("itens idênticos legítimos não somem nem duplicam ao separar", () => {
 });
 
 test("cache v55 salvar-separado-semana nas referências", () => {
-  assert.match(sw, /levfin-v65-20261223-caixas-conteudo/);
-  assert.match(sw, /core\/levantamento-app\.js\?v=20261223-caixas-conteudo/);
-  assert.match(index, /core\/finance-core\.js\?v=20261223-caixas-conteudo/);
-  assert.match(bootstrap, /VERSION_QUERY = "20261223-caixas-conteudo"/);
+  assert.match(sw, /levfin-v66-20261228-saldo-dados-empresa/);
+  assert.match(sw, /core\/levantamento-app\.js\?v=20261228-saldo-dados-empresa/);
+  assert.match(index, /core\/finance-core\.js\?v=20261228-saldo-dados-empresa/);
+  assert.match(bootstrap, /VERSION_QUERY = "20261228-saldo-dados-empresa"/);
 });

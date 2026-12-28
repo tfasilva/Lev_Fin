@@ -1968,7 +1968,7 @@
               <strong>Resumo da conferência por data</strong>
               <span>Os valores são atualizados enquanto você corrige os campos.</span>
             </div>
-            <span>${Core.isPreAppliedBalance(company) ? Core.balanceOriginLabel(company) : Core.previousBalanceCandidate(company) ? "Saldo bancário atual · saldo anterior não utilizado" : "Saldo bancário atual"}: <strong>${formatCentsBR(bankBalanceCents)}</strong></span>
+            <span>${Core.isPreAppliedBalance(company) ? Core.balanceOriginLabel(company) : "Saldo bancário atual"}: <strong>${formatCentsBR(bankBalanceCents)}</strong></span>
           </div>
           <div class="ocr-summary-dates">${dateRows || '<div class="ocr-summary-empty">Informe valores válidos para visualizar o resumo.</div>'}</div>
           <div class="ocr-summary-totals">
@@ -2922,9 +2922,7 @@
           overallBalanceLabel.textContent = companies.some((company) =>
               Core.isPreAppliedBalance(company))
             ? "Saldo inicial (saldo anterior utilizado)"
-            : companies.some((company) => Core.previousBalanceCandidate(company))
-              ? "Saldo bancário atual · anterior não utilizado"
-              : "Saldo bancário atual";
+            : "Saldo bancário atual";
         }
         $("overallGeneral").textContent = formatCentsBR(total.payableCents);
         $("overallOpen").textContent = formatCentsBR(total.openForBalanceCents);
@@ -3037,7 +3035,7 @@
           const rows = paymentRows + receiptRows;
           return `<div class="history-detail-company">
             <strong class="history-detail-company-name">${escapeHTML(company.name || `Empresa ${index + 1}`)}</strong>
-            ${Core.previousBalanceChoiceLabel(company) ? `<div class="history-detail-line">${Core.isPreAppliedBalance(company) ? "⚠️" : "ℹ️"} Saldo ${escapeHTML(formatCentsBR(Core.balanceCentsOf(company)))} — ${escapeHTML(Core.previousBalanceChoiceLabel(company).toLowerCase())}${!Core.isPreAppliedBalance(company) && Core.previousBalanceCandidate(company) ? ` (${escapeHTML(formatCentsBR(Core.previousBalanceCandidate(company).cents))} da semana de ${escapeHTML(dateBR(Core.previousBalanceCandidate(company).fromWeekKey))} só para conferência)` : ""}.</div>` : ""}
+            ${Core.isPreAppliedBalance(company) ? `<div class="history-detail-line">⚠️ Saldo ${escapeHTML(formatCentsBR(Core.balanceCentsOf(company)))} — ${escapeHTML(Core.balanceOriginLabel(company).toLowerCase())}.</div>` : ""}
             ${fc ? syntheticMetricsHtml(fc) : ""}
             ${rows ? `<div class="history-detail-table-wrap"><table class="history-detail-table">
               <thead><tr><th>Data</th><th>Valor</th><th>Descrição</th><th>Situação</th></tr></thead>
@@ -3115,9 +3113,6 @@
           const companies = report.companies || [];
           if (companies.some((company) => Core.isPreAppliedBalance(company))) {
             return ` · ⚠️ ${Core.PRE_APPLIED_BALANCE_LABEL}`;
-          }
-          if (companies.some((company) => Core.previousBalanceCandidate(company))) {
-            return ` · ${Core.PREVIOUS_BALANCE_NOT_USED_LABEL}`;
           }
           return "";
         };
@@ -3991,14 +3986,10 @@
         const balanceKpiLabel = (company) => company
           ? (Core.isPreAppliedBalance(company)
               ? Core.balanceOriginLabel(company)
-              : Core.previousBalanceCandidate(company)
-                ? "Saldo bancário atual · anterior não utilizado"
-                : "Saldo bancário atual")
+              : "Saldo bancário atual")
           : (companies.some((item) => Core.isPreAppliedBalance(item))
               ? "Saldo bancário atual / inicial com anterior utilizado"
-              : companies.some((item) => Core.previousBalanceCandidate(item))
-                ? "Saldo bancário atual · anterior não utilizado"
-                : "Saldo bancário atual");
+              : "Saldo bancário atual");
         const kpiCards = (summary, hasReceipts, company = null) => `
               <div class="pdf-kpi-card tone-balance"><span class="pdf-kpi-label">${escapeHTML(balanceKpiLabel(company))}</span><strong class="pdf-kpi-value">${formatCentsBR(summary.balanceCents)}</strong></div>
               <div class="pdf-kpi-card tone-general"><span class="pdf-kpi-label">Total Geral</span><strong class="pdf-kpi-value">${formatCentsBR(summary.payableCents)}</strong></div>
@@ -4065,7 +4056,7 @@
                   <div>
                     <h2>${companyNumber}. ${escapeHTML(company.name || `Empresa ${companyNumber}`)}</h2>
                     ${companyBank ? `<p class="pdf-company-bank">${escapeHTML(companyBank)}</p>` : ""}
-                    <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · Corte ${escapeHTML(companyPeriod.referenceTime)}` : ""}${Core.isJoinedWeeksReport(state.draft) ? " · Semanas juntas — um levantamento só, saldo compartilhado" : ""}${Core.previousBalanceChoiceLabel(company) ? ` · ${Core.isPreAppliedBalance(company) ? "⚠️" : "ℹ️"} ${escapeHTML(Core.previousBalanceChoiceLabel(company))}${!Core.isPreAppliedBalance(company) && Core.previousBalanceCandidate(company) ? ` (${escapeHTML(formatCentsBR(Core.previousBalanceCandidate(company).cents))} só para conferência)` : ""}` : ""}</p>
+                    <p class="pdf-company-period">Período: ${escapeHTML(dateBR(companyPeriod.startDate))} a ${escapeHTML(dateBR(companyPeriod.endDate))}${companyPeriod.referenceTime ? ` · Corte ${escapeHTML(companyPeriod.referenceTime)}` : ""}${Core.isJoinedWeeksReport(state.draft) ? " · Semanas juntas — um levantamento só, saldo compartilhado" : ""}${Core.isPreAppliedBalance(company) ? ` · ⚠️ ${escapeHTML(Core.balanceOriginLabel(company))}` : ""}</p>
                   </div>
                 </div>`;
               /* Empresa sem lançamento continua no relatório, mas
@@ -4803,9 +4794,6 @@
             : "",
           balancePreApplied: Core.isPreAppliedBalance(company),
           balanceOriginLabel: Core.balanceOriginLabel(company),
-          previousBalanceNotUsedLabel: !Core.isPreAppliedBalance(company) &&
-              Core.previousBalanceCandidate(company)
-            ? Core.PREVIOUS_BALANCE_NOT_USED_LABEL : "",
           balanceCents: summary.balanceCents,
           finalCents: summary.afterOpenCents,
           projectedCents: summary.projectedCents,
@@ -4906,9 +4894,7 @@
         ctx.fillStyle = muted; ctx.font = "500 32px system-ui, sans-serif";
         ctx.fillText(Core.isPreAppliedBalance(company)
           ? `Saldo Inicial (anterior utilizado): ${formatCentsBR(summary.balanceCents)}`
-          : Core.previousBalanceCandidate(company)
-            ? `Saldo Atual: ${formatCentsBR(summary.balanceCents)} · Anterior não utilizado`
-            : `Saldo Atual: ${formatCentsBR(summary.balanceCents)}`, 56, y + 6); y += 58;
+          : `Saldo Atual: ${formatCentsBR(summary.balanceCents)}`, 56, y + 6); y += 58;
         if (pendingPayments.length || insufficient.length) {
           ctx.fillStyle = amber; ctx.font = "700 34px system-ui, sans-serif";
           if (pendingPayments.length) { ctx.fillText(`Pendências: ${pendingPayments.length} · ${formatCentsBR(summary.pendingCents)}`, 56, y); y += 50; }
@@ -5173,9 +5159,7 @@
               money(summary.balanceCents),
               Core.isPreAppliedBalance(company)
                 ? `${Core.balanceOriginLabel(company)} (ponto de partida editável)`
-                : Core.previousBalanceCandidate(company)
-                  ? `${Core.PREVIOUS_BALANCE_NOT_USED_LABEL} (${formatCentsBR(Core.previousBalanceCandidate(company).cents)} da semana de ${dateBR(Core.previousBalanceCandidate(company).fromWeekKey)} só para conferência)`
-                  : Core.balanceUpdatedAtMs(company) !== null ? "Atualizado no banco" : "Não atualizado",
+                : Core.balanceUpdatedAtMs(company) !== null ? "Atualizado no banco" : "Não atualizado",
               money(summary.payableCents), money(summary.paidCents),
               money(summary.openForBalanceCents), money(summary.receiptsCents),
               money(summary.afterOpenCents), money(summary.projectedCents)

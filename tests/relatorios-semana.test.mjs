@@ -124,5 +124,5 @@ test("tela: ativos acima de dias anteriores, divisão no salvar e nas saídas", 
   assert.match(app, /outputSegments\(state\.draft\)\.forEach\(\(segment\) => \{\n\s+segment\.companies\.forEach/);
   assert.match(app, /pdfSegmentRendering/);
   assert.match(app, /SEMANA \$\{dateBR\(segment\.startDate\)\}/);
-  assert.match(sw, /levfin-v65-20261223-caixas-conteudo/);
+  assert.match(sw, /levfin-v66-20261228-saldo-dados-empresa/);
 });

@@ -310,7 +310,7 @@ test("WhatsApp coerente nos dois modos: junto um bloco, separado desticado não 
     days: []
   }).join("\n");
   assert.match(separateLines, /💵 Saldo Atual: \*R\$ 0,00\*/);
-  assert.match(separateLines, /Saldo anterior não utilizado/);
+  assert.doesNotMatch(separateLines, /Saldo anterior não utilizado/);
   assert.doesNotMatch(separateLines, /Saldo Inicial/);
   // App alimenta o formatador e as saídas pelo mesmo conjunto.
   assert.match(app, /balancePreApplied: Core\.isPreAppliedBalance\(company\)/);
@@ -319,10 +319,10 @@ test("WhatsApp coerente nos dois modos: junto um bloco, separado desticado não 
   assert.match(app, /const segments = Core\.reportOutputSegments\(\{/);
 });
 
-test("PDF e Excel coerentes: mesmo conjunto, anterior não utilizado e semanas juntas", () => {
+test("PDF e Excel coerentes: mesmo conjunto, sem anterior não utilizado e semanas juntas", () => {
   assert.match(app, /const segments = outputSegments\(state\.draft\);/);
-  assert.match(app, /anterior não utilizado/);
-  assert.match(app, /previousBalanceChoiceLabel/);
+  assert.doesNotMatch(app, /· anterior não utilizado/);
+  assert.doesNotMatch(app, /previousBalanceChoiceLabel/);
   assert.match(app, /Semanas juntas — um levantamento só, saldo compartilhado/);
   assert.match(app, /SEMANAS JUNTAS \$\{dateBR\(segment\.startDate\)\} A \$\{dateBR\(segment\.endDate\)\} — UM LEVANTAMENTO SÓ, SALDO COMPARTILHADO/);
   assert.match(app, /`SEMANA \$\{dateBR\(segment\.startDate\)\} A \$\{dateBR\(segment\.endDate\)\}`/);
@@ -386,11 +386,11 @@ test("nenhuma opção perde lançamento: separado preserva em cima embaixo antes
 });
 
 test("cache v55 nas referências", () => {
-  assert.match(sw, /levfin-v65-20261223-caixas-conteudo/);
-  assert.match(sw, /core\/levantamento-app\.js\?v=20261223-caixas-conteudo/);
-  assert.match(index, /core\/finance-core\.js\?v=20261223-caixas-conteudo/);
-  assert.match(index, /core\/levantamento\.css\?v=20261223-caixas-conteudo/);
-  assert.match(bootstrap, /VERSION_QUERY = "20261223-caixas-conteudo"/);
+  assert.match(sw, /levfin-v66-20261228-saldo-dados-empresa/);
+  assert.match(sw, /core\/levantamento-app\.js\?v=20261228-saldo-dados-empresa/);
+  assert.match(index, /core\/finance-core\.js\?v=20261228-saldo-dados-empresa/);
+  assert.match(index, /core\/levantamento\.css\?v=20261228-saldo-dados-empresa/);
+  assert.match(bootstrap, /VERSION_QUERY = "20261228-saldo-dados-empresa"/);
 });
 
 test("semana separada do conjunto traz só os itens dela e nasce desticada", () => {
