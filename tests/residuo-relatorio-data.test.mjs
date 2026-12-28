@@ -282,7 +282,7 @@ test("Erro 1e: vazia mais nova só ressuscita preservada; vazia legítima preval
 });
 
 test("saídas leem o estado corrigido e cache sobe para 20261222", () => {
-  assert.match(sw, /levfin-v66-20261228-saldo-dados-empresa/);
-  assert.match(index, /core\/levantamento-app\.js\?v=20261228-saldo-dados-empresa/);
-  assert.match(index, /core\/finance-core\.js\?v=20261228-saldo-dados-empresa/);
+  assert.match(sw, /levfin-v67-20261228-propagacao-segredo/);
+  assert.match(index, /core\/levantamento-app\.js\?v=20261228-propagacao-segredo/);
+  assert.match(index, /core\/finance-core\.js\?v=20261228-propagacao-segredo/);
 });

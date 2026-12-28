@@ -79,6 +79,8 @@ test('falha do token é nomeada por causa, sem imprimir o valor', () => {
   assert.match(workflow, /Se a execução ficar vermelha/);
   assert.match(doc, /## Se a execução ficar vermelha/);
   assert.match(doc, /execução verde sem PR/);
+  assert.match(doc, /Repository secrets/);
+  assert.match(doc, /Vermelho, sozinho, \*\*não prova\*\*/);
   if (workflowArquivo) {
     assert.match(workflowArquivo, /secrets\.LEVVFINN_PROPAGACAO_TOKEN/);
   }
